@@ -1,0 +1,33 @@
+"""Local-only git snapshots. Repo lives outside the vault (separate git-dir), no remote."""
+from __future__ import annotations
+import subprocess, zipfile
+from pathlib import Path
+
+
+def _git(git_dir: str, vault: str, *args: str) -> str:
+    cmd = ["git", "--git-dir", git_dir, "--work-tree", vault, "-c", "user.name=gardener",
+           "-c", "user.email=gardener@localhost", "-c", "core.quotepath=off", *args]
+    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def snapshot(git_dir: str, vault: str, label: str) -> str:
+    """Commit the whole vault state (idempotent; allows empty). Returns the commit sha."""
+    gd = Path(git_dir)
+    if not (gd / "HEAD").exists():
+        gd.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(gd)], check=True)
+        (gd / "info").mkdir(exist_ok=True)
+        (gd / "info" / "exclude").write_text(".obsidian/workspace*.json\n.trash/\n*.icloud\n")
+    _git(git_dir, vault, "add", "-A")
+    _git(git_dir, vault, "commit", "-q", "--allow-empty", "-m", label)
+    return _git(git_dir, vault, "rev-parse", "HEAD")
+
+
+def zip_fallback(vault: str, out_zip: str) -> str:
+    base = Path(vault)
+    Path(out_zip).parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in base.rglob("*"):
+            if p.is_file() and ".trash" not in p.parts:
+                z.write(p, p.relative_to(base).as_posix())
+    return out_zip

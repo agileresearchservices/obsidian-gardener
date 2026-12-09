@@ -6,6 +6,9 @@ from pathlib import Path
 from temporalio import activity
 from .drift import detect_drift, render_report
 from .models import DriftConfig, DriftReport, Finding, Proposal
+from .applier import apply_move
+from .settle import check_settled, find_conflicts
+from .snapshot import snapshot
 from .planner import parse_rules, plan_reorg, validate
 from .vault import scan_vault
 
@@ -32,3 +35,30 @@ async def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig
     allowed = parse_rules((root / rules_note).read_text(encoding="utf-8"))
     notes = scan_vault(vault_path, cfg.ignore_dirs)
     return [p for p in plan_reorg(notes, cfg, allowed) if validate(p, allowed)]
+
+
+# --- write-side activities: run ONLY on the control laptop's WRITE_QUEUE worker ---
+
+@activity.defn
+async def snapshot_activity(git_dir: str, vault_path: str, label: str) -> str:
+    return snapshot(git_dir, vault_path, label)
+
+
+@activity.defn
+async def conflicts_activity(vault_path: str) -> list[str]:
+    return find_conflicts(vault_path)
+
+
+@activity.defn
+async def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for p in batch:
+        activity.heartbeat(p.id)
+        out[p.id] = apply_move(vault_path, p) if p.action == "move" else "skipped:unsupported_action"
+    return out
+
+
+@activity.defn
+async def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: float) -> list[str]:
+    state, detail = check_settled(vault_path, baseline, quiet_seconds)
+    return [state, *detail]

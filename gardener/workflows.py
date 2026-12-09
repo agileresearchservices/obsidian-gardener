@@ -5,10 +5,12 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from .activities import plan_reorg_activity, run_drift_scan, write_report
+    from .activities import (apply_batch_activity, conflicts_activity, plan_reorg_activity, run_drift_scan,
+                             settle_activity, snapshot_activity, write_report)
     from .models import DriftConfig, Proposal
 
 SLOW_QUEUE = "gardener-slow"
+WRITE_QUEUE = "gardener-write"  # served only by the control laptop: the single writer
 
 
 @dataclass
@@ -46,6 +48,8 @@ class ReorgInput:
     rules_note: str = "Folder Rules.md"
     config: DriftConfig | None = None
     approval_timeout_days: int = 14
+    git_dir: str = ""  # set to also apply approved moves in batches
+    batch_size: int = 5
 
 
 @dataclass
@@ -87,4 +91,65 @@ class ReorgPlanWorkflow:
             for p in self._props.values():
                 if p.status == "pending":
                     p.status = "expired"
-        return [p for p in self._props.values() if p.status == "approved"]
+        approved = [p for p in self._props.values() if p.status == "approved"]
+        if inp.git_dir and approved:
+            await workflow.execute_child_workflow(
+                ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size),
+                id=f"{workflow.info().workflow_id}-apply")
+        return approved
+
+
+@dataclass
+class ApplyInput:
+    vault_path: str
+    git_dir: str
+    proposals: list[Proposal]
+    batch_size: int = 5
+    quiet_seconds: float = 30
+    settle_poll_seconds: int = 20
+    settle_max_polls: int = 30
+
+
+@dataclass
+class ApplyResult:
+    results: dict[str, str]
+    halted: str = ""  # empty = completed; else why it stopped
+
+
+@workflow.defn
+class ApplyBatchesWorkflow:
+    """snapshot -> apply batch -> snapshot -> wait for iCloud to settle -> next batch.
+    Halts (never pushes on) if a new conflict copy appears or iCloud never settles."""
+
+    def __init__(self) -> None:
+        self.done: dict[str, str] = {}
+
+    @workflow.query
+    def progress(self) -> dict[str, str]:
+        return self.done
+
+    @workflow.run
+    async def run(self, inp: ApplyInput) -> ApplyResult:
+        opts = dict(task_queue=WRITE_QUEUE, start_to_close_timeout=timedelta(minutes=5))
+        ps = [p for p in inp.proposals if p.status == "approved"]
+        for i in range(0, len(ps), inp.batch_size):
+            batch = ps[i:i + inp.batch_size]
+            n = i // inp.batch_size + 1
+            baseline = await workflow.execute_activity(conflicts_activity, inp.vault_path, **opts)
+            await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"before batch {n}"], **opts)
+            res = await workflow.execute_activity(
+                apply_batch_activity, args=[inp.vault_path, batch],
+                heartbeat_timeout=timedelta(minutes=1), retry_policy=RetryPolicy(maximum_attempts=5), **opts)
+            self.done.update(res)
+            await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"after batch {n}"], **opts)
+            for _ in range(inp.settle_max_polls):
+                await workflow.sleep(timedelta(seconds=inp.settle_poll_seconds))
+                state, *detail = await workflow.execute_activity(
+                    settle_activity, args=[inp.vault_path, baseline, inp.quiet_seconds], **opts)
+                if state == "settled":
+                    break
+                if state == "conflict":
+                    return ApplyResult(self.done, f"conflict copies after batch {n}: {detail}")
+            else:
+                return ApplyResult(self.done, f"iCloud did not settle after batch {n}")
+        return ApplyResult(self.done)

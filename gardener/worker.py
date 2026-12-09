@@ -1,16 +1,23 @@
-"""Run: python -m gardener.worker  (TEMPORAL_ADDRESS defaults to localhost:7233)."""
+"""Run: GARDENER_ROLE=control|slow python -m gardener.worker   (TEMPORAL_ADDRESS default localhost:7233)
+control = the single writer laptop (workflows + write activities); slow = read-only helpers."""
 import asyncio, os
 from temporalio.client import Client
 from temporalio.worker import Worker
-from .activities import plan_reorg_activity, run_drift_scan, write_report
-from .workflows import SLOW_QUEUE, DriftDetectorWorkflow, ReorgPlanWorkflow
+from . import activities as a
+from .workflows import SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, DriftDetectorWorkflow, ReorgPlanWorkflow
+
+READ = [a.run_drift_scan, a.write_report, a.plan_reorg_activity]
+WRITE = [a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]
 
 
 async def main() -> None:
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
-    worker = Worker(client, task_queue=SLOW_QUEUE, workflows=[DriftDetectorWorkflow, ReorgPlanWorkflow],
-                    activities=[run_drift_scan, write_report, plan_reorg_activity])
-    await worker.run()
+    role = os.getenv("GARDENER_ROLE", "control")
+    wfs = [DriftDetectorWorkflow, ReorgPlanWorkflow, ApplyBatchesWorkflow]
+    workers = [Worker(client, task_queue=SLOW_QUEUE, workflows=wfs if role == "control" else [], activities=READ)]
+    if role == "control":
+        workers.append(Worker(client, task_queue=WRITE_QUEUE, activities=WRITE))
+    await asyncio.gather(*(w.run() for w in workers))
 
 
 if __name__ == "__main__":
