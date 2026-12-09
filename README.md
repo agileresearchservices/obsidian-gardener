@@ -8,4 +8,4 @@ Plain Temporal (Python). `DriftDetectorWorkflow` scans a vault, writes `drift-<s
     .venv/bin/python -m gardener.worker
     .venv/bin/python -m gardener.schedule <vault_path> <report_dir>   # weekly
 
-Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approve yes <wf> "link:*"`. OpenSearch is used when `opensearch_url` is set (unverified against a real index); otherwise a local TF-IDF stand-in.
+Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approve yes <wf> "link:*"`. Set `opensearch_url` (e.g. http://localhost:9201) to use the hybrid-obsidian-mcp index (`obsidian_notes` + `_docs`; its `file_path` values must match this vault). Otherwise a local TF-IDF stand-in is used.

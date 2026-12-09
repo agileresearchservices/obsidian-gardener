@@ -52,7 +52,7 @@ class ReorgInput:
     batch_size: int = 5
     mode: str = "reorg"  # reorg | links
     opensearch_url: str = ""
-    opensearch_index: str = "vault"
+    opensearch_index: str = "obsidian_notes"
     min_score: float = 0.25
     max_links_per_note: int = 5
 
