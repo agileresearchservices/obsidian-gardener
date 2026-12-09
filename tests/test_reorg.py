@@ -1,0 +1,73 @@
+import uuid
+from datetime import timedelta
+import pytest
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+from gardener.activities import plan_reorg_activity, run_drift_scan, write_report
+from gardener.planner import parse_rules
+from gardener.workflows import SLOW_QUEUE, Decision, DriftDetectorWorkflow, ReorgInput, ReorgPlanWorkflow
+
+RULES = "# Rules\n\n## Folders\n- projects\n- people\n\n## Other\n- ignored\n"
+
+
+def vault(tmp):
+    (tmp / "projects").mkdir(); (tmp / "inbox").mkdir(); (tmp / "people").mkdir()
+    (tmp / "Folder Rules.md").write_text(RULES)
+    (tmp / "projects/a.md").write_text("x")
+    (tmp / "projects/b.md").write_text("y")
+    (tmp / "inbox/n1.md").write_text("[[a]] [[b]]")
+    (tmp / "inbox/n2.md").write_text("[[a]]")
+    (tmp / "inbox/n3.md").write_text("no hints")
+    (tmp / "inbox/n4.md").write_text("#people/bob")
+    return tmp
+
+
+def test_parse_rules():
+    assert parse_rules(RULES) == ["projects", "people"]
+
+
+async def run_wf(tmp, drive):
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[DriftDetectorWorkflow, ReorgPlanWorkflow],
+                          activities=[run_drift_scan, write_report, plan_reorg_activity]):
+            h = await env.client.start_workflow(ReorgPlanWorkflow.run, ReorgInput(str(tmp), approval_timeout_days=3),
+                                                id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            return await drive(env, h)
+
+
+async def wait_pending(h):
+    import asyncio
+    for _ in range(50):
+        try:
+            p = await h.query(ReorgPlanWorkflow.pending)
+            if p:
+                return p
+        except Exception:
+            pass
+        await asyncio.sleep(0.1)
+    raise AssertionError("no pending")
+
+
+async def test_partial_approval_then_expiry(tmp_path):
+    async def drive(env, h):
+        p = await wait_pending(h)
+        assert {x.id for x in p} == {"move:inbox/n1.md", "move:inbox/n2.md", "move:inbox/n4.md"}
+        await h.signal(ReorgPlanWorkflow.decide, Decision(["move:inbox/n1.md"], True))
+        await h.signal(ReorgPlanWorkflow.decide, Decision(["move:inbox/n2.md"], False))
+        return await h.result()  # n4 never decided -> expires after 3 days (time skipped)
+    res = await run_wf(vault(tmp_path), drive)
+    assert [(p.id, p.payload["to"]) for p in res] == [("move:inbox/n1.md", "projects/n1.md")]
+    assert (tmp_path / "inbox/n1.md").exists(), "plan must not touch the vault"
+
+
+async def test_all_approved_finishes_early(tmp_path):
+    async def drive(env, h):
+        p = await wait_pending(h)
+        await h.signal(ReorgPlanWorkflow.decide, Decision([x.id for x in p], True))
+        return await h.result()
+    res = await run_wf(vault(tmp_path), drive)
+    assert len(res) == 3
