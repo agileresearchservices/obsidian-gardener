@@ -5,7 +5,7 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from .activities import (apply_batch_activity, conflicts_activity, plan_reorg_activity, run_drift_scan,
+    from .activities import (apply_batch_activity, conflicts_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
                              settle_activity, snapshot_activity, write_report)
     from .models import DriftConfig, Proposal
 
@@ -50,6 +50,11 @@ class ReorgInput:
     approval_timeout_days: int = 14
     git_dir: str = ""  # set to also apply approved moves in batches
     batch_size: int = 5
+    mode: str = "reorg"  # reorg | links
+    opensearch_url: str = ""
+    opensearch_index: str = "vault"
+    min_score: float = 0.25
+    max_links_per_note: int = 5
 
 
 @dataclass
@@ -79,9 +84,15 @@ class ReorgPlanWorkflow:
 
     @workflow.run
     async def run(self, inp: ReorgInput) -> list["Proposal"]:
-        props = await workflow.execute_activity(
-            plan_reorg_activity, args=[inp.vault_path, inp.rules_note, inp.config or DriftConfig()],
-            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
+        if inp.mode == "links":
+            props = await workflow.execute_activity(
+                plan_links_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.opensearch_url,
+                                           inp.opensearch_index, inp.min_score, inp.max_links_per_note],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30))
+        else:
+            props = await workflow.execute_activity(
+                plan_reorg_activity, args=[inp.vault_path, inp.rules_note, inp.config or DriftConfig()],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
         self._props = {p.id: p for p in props}
         try:
             await workflow.wait_condition(

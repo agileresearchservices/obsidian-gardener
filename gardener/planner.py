@@ -45,3 +45,22 @@ def validate(p: Proposal, allowed: list[str]) -> bool:
     if p.action == "move":
         return PurePosixPath(p.payload.get("to", "")).parts[:1] and PurePosixPath(p.payload["to"]).parts[0] in allowed
     return True
+
+
+def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_note: int = 5) -> list[Proposal]:
+    """Propose 'Related' links. Guardrails: no self/existing links, score threshold, <= max_per_note per note.
+    (Archived notes never appear: scan_vault skips them.)"""
+    out: list[Proposal] = []
+    for n in notes:
+        existing = set(n.links)
+        picked = 0
+        for c in searcher.related(n, limit=max_per_note * 3):
+            if picked >= max_per_note or c.score < min_score:
+                break
+            if c.target.lower() in existing or c.target.lower() == n.title.lower():
+                continue
+            why = ", ".join(f"{k} {v:g}" for k, v in c.signals.items() if v)
+            out.append(Proposal(id=f"link:{n.path}->{c.target}", action="add_link", target=n.path,
+                                reason=f"{c.target} looks related ({why})", payload={"link": c.target}, confidence=c.score))
+            picked += 1
+    return out

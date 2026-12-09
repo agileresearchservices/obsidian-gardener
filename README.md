@@ -8,4 +8,4 @@ Plain Temporal (Python). `DriftDetectorWorkflow` scans a vault, writes `drift-<s
     .venv/bin/python -m gardener.worker
     .venv/bin/python -m gardener.schedule <vault_path> <report_dir>   # weekly
 
-Next: `Proposal` approval signal (models.py already defines Proposal), then batch apply.
+Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approve yes <wf> "link:*"`. OpenSearch is used when `opensearch_url` is set (unverified against a real index); otherwise a local TF-IDF stand-in.

@@ -6,10 +6,11 @@ from pathlib import Path
 from temporalio import activity
 from .drift import detect_drift, render_report
 from .models import DriftConfig, DriftReport, Finding, Proposal
-from .applier import apply_move
+from .applier import apply_add_link, apply_move
 from .settle import check_settled, find_conflicts
 from .snapshot import snapshot
-from .planner import parse_rules, plan_reorg, validate
+from .planner import parse_rules, plan_links, plan_reorg, validate
+from .search import LocalSearcher, OpenSearchSearcher
 from .vault import scan_vault
 
 
@@ -54,7 +55,12 @@ async def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[s
     out: dict[str, str] = {}
     for p in batch:
         activity.heartbeat(p.id)
-        out[p.id] = apply_move(vault_path, p) if p.action == "move" else "skipped:unsupported_action"
+        if p.action == "move":
+            out[p.id] = apply_move(vault_path, p)
+        elif p.action == "add_link":
+            out[p.id] = apply_add_link(vault_path, p)
+        else:
+            out[p.id] = "skipped:unsupported_action"
     return out
 
 
@@ -62,3 +68,12 @@ async def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[s
 async def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: float) -> list[str]:
     state, detail = check_settled(vault_path, baseline, quiet_seconds)
     return [state, *detail]
+
+
+@activity.defn
+async def plan_links_activity(vault_path: str, cfg: DriftConfig, opensearch_url: str, index: str,
+                              min_score: float, max_per_note: int) -> list[Proposal]:
+    """Read-only. Uses OpenSearch if a URL is given, else the local stand-in searcher."""
+    notes = scan_vault(vault_path, cfg.ignore_dirs)
+    searcher = OpenSearchSearcher(opensearch_url, index, notes) if opensearch_url else LocalSearcher(notes)
+    return plan_links(notes, searcher, min_score, max_per_note)

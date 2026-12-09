@@ -40,3 +40,23 @@ def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", 
         if n != t:
             md.write_text(n, encoding="utf-8")
     return "applied"
+
+
+_REL = re.compile(r"^## Related\s*\n", re.M)
+
+
+def apply_add_link(vault: str, p: Proposal) -> str:
+    """Add [[link]] to a '## Related' section at the end of the note. Idempotent."""
+    path = Path(vault) / p.target
+    if not path.exists():
+        return "skipped:source_missing"
+    link = f"[[{p.payload['link']}]]"
+    text = path.read_text(encoding="utf-8")
+    if link in text:
+        return "already_applied"
+    if _REL.search(text):
+        text = text.rstrip("\n") + f"\n- {link}\n"  # Related must be the last section
+    else:
+        text = text.rstrip("\n") + f"\n\n## Related\n- {link}\n"
+    path.write_text(text, encoding="utf-8")
+    return "applied"

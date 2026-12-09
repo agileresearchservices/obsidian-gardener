@@ -24,7 +24,7 @@ def parse_note(rel: str, text: str) -> Note:
     stem = Path(rel).stem
     links = sorted({Path(t.strip()).name.lower() for t in _WIKI.findall(body)})
     tags = sorted(set(_TAG.findall(body)) | {str(t) for t in (fm.get("tags") or []) if isinstance(fm.get("tags"), list)})
-    return Note(path=rel, title=stem, links=links, tags=tags, frontmatter=fm, size=len(text))
+    return Note(path=rel, title=stem, links=links, tags=tags, frontmatter=fm, size=len(text), body=body)
 
 
 def scan_vault(root: str, ignore_dirs: list[str]) -> list[Note]:

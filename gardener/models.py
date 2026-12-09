@@ -12,6 +12,7 @@ class Note:
     tags: list[str] = field(default_factory=list)
     frontmatter: dict = field(default_factory=dict)
     size: int = 0
+    body: str = ""  # text without frontmatter; filled by scan_vault
 
 
 @dataclass
