@@ -3,9 +3,10 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
-    from .activities import (apply_batch_activity, collect_judge_batch_activity, conflicts_activity, index_vault_activity, judge_batch_status_activity,
+    from .activities import (apply_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, mark_seen_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity,
                              judge_links_activity, plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
                              settle_activity, snapshot_activity, submit_judge_batch_activity, write_report)
     from .models import DriftConfig, Proposal
@@ -52,7 +53,7 @@ class ReorgInput:
     approval_timeout_days: int = 14
     git_dir: str = ""  # set to also apply approved moves in batches
     batch_size: int = 5
-    mode: str = "reorg"  # reorg | links | frontmatter
+    mode: str = "reorg"  # reorg | links | frontmatter | propagate
     opensearch_url: str = ""
     opensearch_index: str = "obsidian_notes"
     min_score: float | None = None  # None = the chosen backend's default (sqlite 0.45, others 0.25)
@@ -66,6 +67,8 @@ class ReorgInput:
     batch_poll_minutes: int = 5
     batch_max_wait_hours: int = 25  # batches expire after 24h; give up (keep heuristics) shortly after
     llm_min_value: int = 4
+    state_path: str = ""  # propagate mode: file (outside the vault) remembering which notes were already propagated
+    propagate_include_existing: bool = False  # propagate mode: treat every note as changed on the very first run
     llm_cache_path: str = ""  # verdict cache file (outside the vault); "" = judge every pair every run
 
 
@@ -122,6 +125,29 @@ class ReorgPlanWorkflow:
             args=[inp.vault_path, cfg, props, handle, inp.llm_min_value, inp.llm_cache_path, inp.llm_model],
             task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=RetryPolicy(maximum_attempts=3))
 
+    async def _propagate(self, inp: "ReorgInput") -> list["Proposal"]:
+        if not inp.state_path:
+            raise ApplicationError("propagate mode needs state_path", non_retryable=True)
+        cfg = inp.config or DriftConfig()
+        changed = await workflow.execute_activity(
+            detect_changes_activity, args=[inp.vault_path, cfg, inp.state_path, inp.propagate_include_existing],
+            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
+        if not changed:
+            return []
+        if inp.search_backend == "sqlite":
+            await workflow.execute_activity(
+                index_vault_activity, args=[inp.vault_path, cfg, inp.sqlite_path, inp.ollama_url, inp.embed_model],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=RetryPolicy(maximum_attempts=3))
+        plan = await workflow.execute_activity(
+            plan_propagation_activity,
+            args=[inp.vault_path, cfg, changed, inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model,
+                  inp.opensearch_url, inp.opensearch_index, inp.min_score, inp.llm_model, workflow.now().strftime("%Y-%m-%d")],
+            task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=30), retry_policy=RetryPolicy(maximum_attempts=2))
+        await workflow.execute_activity(  # proposals are now durable in this workflow: don't re-propose these changes
+            mark_seen_activity, args=[inp.vault_path, cfg, inp.state_path, plan.processed],
+            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=5))
+        return plan.proposals
+
     @workflow.run
     async def run(self, inp: ReorgInput) -> list["Proposal"]:
         if inp.mode == "links":
@@ -137,6 +163,8 @@ class ReorgPlanWorkflow:
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30))
             if inp.llm_model and props:
                 props = await self._judge(inp, props)
+        elif inp.mode == "propagate":
+            props = await self._propagate(inp)
         elif inp.mode == "frontmatter":
             props = await workflow.execute_activity(
                 plan_frontmatter_activity, args=[inp.vault_path, inp.config or DriftConfig()],

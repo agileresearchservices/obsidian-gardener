@@ -26,3 +26,14 @@ expired request keeps that note's heuristic proposals tagged "(unjudged)". Empty
 Verdict cache: set `llm_cache_path=<file outside the vault>` to remember every judged (source, candidate) pair, kept or
 rejected. Only new or changed pairs are sent next run; editing either note's excerpt, changing the model or the
 prompt re-judges automatically, entries expire after 90 days, and failed or expired requests are never cached.
+
+## Frontmatter cleanup (Phase 3) and change propagation (Phase 4)
+`mode="frontmatter"`: adds missing required keys that have a default (`DriftConfig.frontmatter_defaults`, skipped in
+`frontmatter_no_default_folders`) and normalizes `tags`. All vault writes are byte-exact (`gardener/rawio.py`).
+
+`mode="propagate"` (needs `state_path`, `llm_model`): the first run only records a baseline; later runs find new or
+edited notes, have Claude extract each one's decisions, search for older notes they affect, and propose a dated
+`> [!update]` addendum (placed before a trailing `## Related`) plus `updated` / `lifecycle` (`stale` | `superseded`) /
+`superseded_by` frontmatter. `status` is deliberately not used: vaults often use it for something else (e.g. `unread`).
+Each changed note sends its first 4000 chars plus 900 chars of each candidate to the Anthropic API. Gardener's own
+addenda never count as changes. A failed note is retried next run; approved addenda are idempotent (marker comment).

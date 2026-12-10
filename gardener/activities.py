@@ -6,9 +6,10 @@ from dataclasses import asdict
 from pathlib import Path
 from temporalio import activity
 from .drift import detect_drift, render_report
-from .models import DriftConfig, DriftReport, Finding, Proposal
+from .models import DriftConfig, DriftReport, Finding, PropagationPlan, Proposal
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
+from .propagate import ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
 from .snapshot import snapshot
 from .planner import parse_rules, plan_links, plan_reorg, validate
@@ -74,6 +75,8 @@ async def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[s
             out[p.id] = apply_add_link(vault_path, p)
         elif p.action == "set_frontmatter":
             out[p.id] = apply_set_frontmatter(vault_path, p)
+        elif p.action == "add_addendum":
+            out[p.id] = apply_add_addendum(vault_path, p)
         else:
             out[p.id] = "skipped:unsupported_action"
     return out
@@ -171,3 +174,39 @@ async def collect_judge_batch_activity(vault_path: str, cfg: DriftConfig, propos
         if cache:
             cache.close()
     return apply_verdicts(notes, proposals, merge(cached, fresh), min_value)
+
+
+@activity.defn
+async def detect_changes_activity(vault_path: str, cfg: DriftConfig, state_path: str, include_existing: bool = False) -> list[str]:
+    """Paths of notes new or edited since the last run. The first run only records a baseline (returns nothing)."""
+    store = ChangeStore(state_path)
+    try:
+        return [n.path for n in detect_changes(scan_vault(vault_path, cfg.ignore_dirs), store, include_existing)]
+    finally:
+        store.close()
+
+
+@activity.defn
+async def plan_propagation_activity(vault_path: str, cfg: DriftConfig, changed: list[str], search_backend: str, sqlite_path: str,
+                                    ollama_url: str, embed_model: str, opensearch_url: str, opensearch_index: str,
+                                    min_score: float | None, model: str, today: str) -> PropagationPlan:
+    """Per changed note: find candidate older notes (same search backends as link planning), have Claude extract the
+    note's decisions and judge each candidate, and propose dated addenda. Sends the changed note's first 4000 chars
+    and 900 chars of each candidate to the Anthropic API."""
+    notes = scan_vault(vault_path, cfg.ignore_dirs)
+    searcher = make_searcher(search_backend, notes, opensearch_url=opensearch_url, opensearch_index=opensearch_index,
+                             sqlite_path=sqlite_path, embed=_embedder(ollama_url, embed_model))
+    if min_score is None:
+        min_score = getattr(searcher, "default_min_score", 0.25)
+    props, processed = plan_propagation(notes, changed, searcher, PropagationJudge(model or DEFAULT_MODEL), today, min_score)
+    return PropagationPlan(props, processed)
+
+
+@activity.defn
+async def mark_seen_activity(vault_path: str, cfg: DriftConfig, state_path: str, paths: list[str]) -> None:
+    store = ChangeStore(state_path)
+    try:
+        want = set(paths)
+        store.mark([n for n in scan_vault(vault_path, cfg.ignore_dirs) if n.path in want])
+    finally:
+        store.close()

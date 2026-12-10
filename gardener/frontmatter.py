@@ -10,6 +10,13 @@ from .rawio import SkipFile, load, save
 
 _FM = re.compile(r"\A---\n(.*?)\n---\n?", re.S)
 _MISSING = object()
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATE_KEYS = {"date", "updated", "created", "captured", "published"}
+
+
+def _plain(v):
+    """Comparable form: YAML parses 2026-12-10 to a date object, payloads carry ISO strings."""
+    return v.isoformat() if hasattr(v, "isoformat") else v
 
 
 def normalize_tag(tag: str) -> str:
@@ -38,8 +45,10 @@ def plan_frontmatter(notes: list[Note], cfg: DriftConfig) -> list[Proposal]:
         setv: dict = {}
         expect: dict = {}
         why: list[str] = []
+        top = n.path.split("/")[0].lower() if "/" in n.path else ""
+        no_defaults = top in {f.lower() for f in cfg.frontmatter_no_default_folders}
         for key in cfg.required_frontmatter:
-            if key not in fm and key in cfg.frontmatter_defaults:
+            if key not in fm and key in cfg.frontmatter_defaults and not no_defaults:
                 setv[key] = cfg.frontmatter_defaults[key]
                 expect[key] = None
                 why.append(f"add {key}: {cfg.frontmatter_defaults[key]}")
@@ -56,7 +65,10 @@ def plan_frontmatter(notes: list[Note], cfg: DriftConfig) -> list[Proposal]:
     return out
 
 
-def _dump(v) -> str:
+def _dump(v, key: str = "") -> str:
+    if key in DATE_KEYS and isinstance(v, str) and _ISO_DATE.match(v):
+        return v  # an unquoted ISO date is a date property in Obsidian; quoting would make it text
+
     s = yaml.safe_dump(v, default_flow_style=True, width=10**6, allow_unicode=True).strip()
     return s[:-4].strip() if s.endswith("\n...") else s
 
@@ -66,7 +78,7 @@ def _is_continuation(line: str) -> bool:
 
 
 def _set_key(lines: list[str], key: str, value) -> list[str]:
-    new = f"{key}: {_dump(value)}"
+    new = f"{key}: {_dump(value, key)}"
     pat = re.compile(rf"^{re.escape(key)}\s*:")
     for i, line in enumerate(lines):
         if pat.match(line):
@@ -101,9 +113,9 @@ def apply_set_frontmatter(vault: str, p: Proposal) -> str:
         if loaded is not None and not isinstance(loaded, dict):
             return "skipped:invalid_frontmatter"
         current = loaded or {}
-    if all(current.get(k, _MISSING) == v for k, v in setv.items()):
+    if all(_plain(current.get(k, _MISSING)) == _plain(v) for k, v in setv.items()):
         return "already_applied"
-    if any(current.get(k) != expect.get(k) for k in setv):
+    if any(_plain(current.get(k)) != _plain(expect.get(k)) for k in setv):
         return "skipped:changed_since_plan"
     if m:
         lines = m.group(1).split("\n")
@@ -112,11 +124,11 @@ def apply_set_frontmatter(vault: str, p: Proposal) -> str:
         new_text = "---\n" + "\n".join(lines) + "\n---\n" + text[m.end():] if text[m.end() - 1:m.end()] == "\n" \
             else "---\n" + "\n".join(lines) + "\n---" + text[m.end():]
     else:
-        lines = [f"{k}: {_dump(v)}" for k, v in setv.items()]
+        lines = [f"{k}: {_dump(v, k)}" for k, v in setv.items()]
         new_text = "---\n" + "\n".join(lines) + "\n---\n" + text
     check = _FM.match(new_text)
     try:
-        ok = check is not None and all((yaml.safe_load(check.group(1)) or {}).get(k, _MISSING) == v for k, v in setv.items())
+        ok = check is not None and all(_plain((yaml.safe_load(check.group(1)) or {}).get(k, _MISSING)) == _plain(v) for k, v in setv.items())
     except yaml.YAMLError:
         ok = False
     if not ok:

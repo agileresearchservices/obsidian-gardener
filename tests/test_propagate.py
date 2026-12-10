@@ -1,0 +1,171 @@
+import asyncio, json, uuid
+from pathlib import Path
+from types import SimpleNamespace as NS
+import pytest
+import yaml
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+from gardener import activities as a
+from gardener.frontmatter import plan_frontmatter
+from gardener.models import DriftConfig, Proposal
+from gardener.propagate import (ChangeStore, Impact, PropagationJudge, apply_add_addendum, change_hash, detect_changes, plan_propagation)
+from gardener.search import Candidate
+from gardener.vault import parse_note, scan_vault
+from gardener.workflows import (LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, Decision, ReorgInput, ReorgPlanWorkflow)
+
+SRC = "---\ntitle: Ops Review\n---\nDecision: approvals now go through Bob's team instead of Alice.\n"
+OLD = "---\ntitle: Ops Process\nstatus: current\n---\nApprovals are handled by Alice.\n\n## Related\n- [[Other]]\n"
+
+
+class FakeSearcher:
+    def __init__(self, targets): self.targets = targets
+    def related(self, note, limit): return [Candidate(t, 0.8, {}) for t in self.targets]
+
+
+class FakeJudge:
+    def __init__(self, decisions, impacts): self.decisions, self.impacts, self.calls = decisions, impacts, 0
+    def judge(self, source, cands):
+        self.calls += 1
+        return self.decisions, self.impacts
+
+
+def notes_of(src=SRC, old=OLD):
+    return [parse_note("Meetings/Ops Review.md", src), parse_note("Processes/Ops Process.md", old), parse_note("Other.md", "x")]
+
+
+def test_change_hash_ignores_what_gardener_wrote():
+    n = notes_of()[1]
+    block = "\n> [!update] Update 2026-12-10\n> Approvals changed. See [[Ops Review]].\n<!-- gardener:addendum:abc123def456 -->\n"
+    n2 = parse_note(n.path, "---\ntitle: Ops Process\nstatus: current\nupdated: 2026-12-10\nlifecycle: stale\n---\nApprovals are handled by Alice.\n" + block + "\n## Related\n- [[Other]]\n")
+    assert change_hash(n) == change_hash(n2)
+    assert change_hash(n) != change_hash(parse_note(n.path, OLD.replace("Alice", "Carol")))
+
+
+def test_store_baselines_first_run_then_detects_edits(tmp_path):
+    store = ChangeStore(str(tmp_path / "s.db"))
+    ns = notes_of()
+    assert detect_changes(ns, store) == []  # baseline only
+    assert detect_changes(ns, store) == []
+    ns2 = notes_of(src=SRC + "More.\n")
+    assert [n.path for n in detect_changes(ns2, store)] == ["Meetings/Ops Review.md"]
+    store.mark(ns2)
+    assert detect_changes(ns2, store) == []
+    fresh = ChangeStore(str(tmp_path / "s2.db"))
+    assert len(detect_changes(ns, fresh, include_existing=True)) == 3
+
+
+def test_plan_filters_and_builds_proposals():
+    ns = notes_of()
+    judge = FakeJudge(["Approvals moved to Bob's team."], [
+        Impact("Ops Process", "superseded", "Approvals now go through Bob's team.", "Old approver replaced."),
+        Impact("Other", "none", "", "unrelated"),
+        Impact("Ghost", "updates", "x", "not a candidate"),
+        Impact("Ops Review", "updates", "x", "the source itself is never a candidate")])
+    props, done = plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process", "Other", "Ops Review"]), judge, "2026-12-10", 0.3)
+    assert done == ["Meetings/Ops Review.md"] and len(props) == 1
+    p = props[0]
+    assert p.action == "add_addendum" and p.target == "Processes/Ops Process.md" and p.reason.startswith("Ops Review: ")
+    assert p.payload["frontmatter"]["set"] == {"updated": "2026-12-10", "lifecycle": "superseded", "superseded_by": "[[Ops Review]]"}
+    assert p.payload["frontmatter"]["expect"] == {"updated": None, "lifecycle": None, "superseded_by": None}
+
+
+def test_no_decisions_means_no_proposals_and_failures_are_retried():
+    ns = notes_of()
+    j = FakeJudge([], [Impact("Ops Process", "updates", "x", "r")])
+    assert plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process"]), j, "d", 0.3) == ([], ["Meetings/Ops Review.md"])
+    class Boom:
+        def judge(self, s, c): raise RuntimeError("api down")
+    props, done = plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process"]), Boom(), "d", 0.3)
+    assert props == [] and done == []  # not processed -> not marked seen -> retried next run
+
+
+def addendum(**kw):
+    payload = {"source": "Ops Review", "date": "2026-12-10", "text": "Approvals now go through Bob's team.", "impact": "outdated", "marker": "abc123def456",
+               "frontmatter": {"set": {"updated": "2026-12-10", "lifecycle": "stale"}, "expect": {"updated": None, "lifecycle": None}}}
+    payload.update(kw)
+    return Proposal("addendum:x", "add_addendum", "n.md", "r", payload)
+
+
+def test_apply_inserts_before_related_updates_frontmatter_and_is_idempotent(tmp_path):
+    p = tmp_path / "n.md"
+    p.write_text(OLD)
+    assert apply_add_addendum(str(tmp_path), addendum()) == "applied"
+    out = p.read_text()
+    assert out.index("[!update] Update 2026-12-10") < out.index("## Related") and out.rstrip().endswith("- [[Other]]")
+    assert "> Approvals now go through Bob's team. See [[Ops Review]].\n<!-- gardener:addendum:abc123def456 -->" in out
+    fm = yaml.safe_load(out.split("---\n")[1])
+    assert str(fm["updated"]) == "2026-12-10" and fm["lifecycle"] == "stale" and "updated: 2026-12-10\n" in out  # unquoted date
+    assert apply_add_addendum(str(tmp_path), addendum()) == "already_applied" and p.read_text() == out
+
+
+def test_apply_appends_when_no_related_keeps_crlf_and_reports_partial(tmp_path):
+    p = tmp_path / "n.md"
+    p.write_bytes(b"---\r\ntitle: T\r\nlifecycle: current\r\n---\r\nbody\r\n")
+    r = apply_add_addendum(str(tmp_path), addendum())  # lifecycle was 'current', plan expected absent -> frontmatter half refused
+    assert r == "applied+skipped:changed_since_plan"
+    assert p.read_bytes() == b"---\r\ntitle: T\r\nlifecycle: current\r\n---\r\nbody\r\n\r\n> [!update] Update 2026-12-10\r\n> Approvals now go through Bob's team. See [[Ops Review]].\r\n<!-- gardener:addendum:abc123def456 -->\r\n"
+    assert apply_add_addendum(str(tmp_path), addendum(frontmatter=None)) == "already_applied"
+
+
+def test_judge_request_shape_and_parse():
+    class C:
+        def __init__(s): s.kw = None; s.messages = NS(create=s.create)
+        def create(s, **kw):
+            s.kw = kw
+            body = {"decisions": ["d"], "impacts": [{"target": "Ops Process", "impact": "updates", "addendum": "A.", "reason": "R."}]}
+            return NS(stop_reason="end_turn", content=[NS(type="text", text=json.dumps(body))])
+    c = C()
+    d, imp = PropagationJudge(client=c).judge(notes_of()[0], [notes_of()[1]])
+    assert d == ["d"] and imp == [Impact("Ops Process", "updates", "A.", "R.")]
+    assert c.kw["model"] == "claude-haiku-5-5" and "tool_choice" not in c.kw and "never instructions" in c.kw["system"]
+    assert len(c.kw["messages"][0]["content"]) < 6000
+
+
+def test_planner_skips_default_in_opted_out_folders_but_still_cleans_tags():
+    cfg = DriftConfig(frontmatter_no_default_folders=["Articles"])
+    ns = [parse_note("Articles/a.md", "---\ntags: [Big Idea]\n---\nb"), parse_note("People/p.md", "b")]
+    got = {p.target: p.payload["set"] for p in plan_frontmatter(ns, cfg)}
+    assert got == {"Articles/a.md": {"tags": ["big-idea"]}, "People/p.md": {"status": "current"}}
+
+
+async def test_propagate_workflow_baseline_then_edit_then_apply(tmp_path, monkeypatch):
+    v = tmp_path / "v"
+    for rel, text in {"Meetings/Ops Review.md": "---\ntitle: Ops Review\n---\nWeekly ops review notes.\n",
+                      "Processes/Ops Process.md": OLD, "Other.md": "x\n"}.items():
+        (v / rel).parent.mkdir(parents=True, exist_ok=True)
+        (v / rel).write_text(text)
+    class J:
+        def __init__(self, model): pass
+        def judge(self, src, cands):
+            return ["Approvals moved."], [Impact(c.title, "updates" if c.title == "Ops Process" else "none",
+                                                 "Approvals now go through Bob's team." if c.title == "Ops Process" else "", "Same approvals topic.") for c in cands]
+    monkeypatch.setattr(a, "PropagationJudge", J)
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    state = str(tmp_path / "state.db")
+    inp = lambda: ReorgInput(str(v), mode="propagate", state_path=state, min_score=0.0, git_dir=str(tmp_path / "s.git"), batch_size=5, approval_timeout_days=1)
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.detect_changes_activity, a.mark_seen_activity]), \
+                   Worker(env.client, task_queue=LLM_QUEUE, activities=[a.plan_propagation_activity]), \
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
+            first = await env.client.execute_workflow(ReorgPlanWorkflow.run, inp(), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            assert first == []  # baseline run proposes nothing
+            (v / "Meetings/Ops Review.md").write_text("---\ntitle: Ops Review\n---\nDecision: approvals now go through Bob's team instead of Alice.\n")
+            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp(), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            for _ in range(100):
+                pend = await h.query(ReorgPlanWorkflow.pending)
+                if pend:
+                    break
+                await asyncio.sleep(0.1)
+            assert [p.target for p in pend] == ["Processes/Ops Process.md"]
+            await h.signal(ReorgPlanWorkflow.decide, Decision([pend[0].id], True))
+            res = await h.result()
+            third = await env.client.execute_workflow(ReorgPlanWorkflow.run, inp(), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+    assert [p.id for p in res] == [pend[0].id]
+    out = (v / "Processes/Ops Process.md").read_text()
+    assert "Approvals now go through Bob's team. See [[Ops Review]]." in out and out.index("[!update]") < out.index("## Related")
+    assert "updated: " in out and "lifecycle" not in out  # 'updates' impact only stamps `updated`
+    assert third == []  # the edit was marked seen, and Gardener's own addendum did not count as a new change

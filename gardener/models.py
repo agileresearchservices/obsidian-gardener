@@ -41,9 +41,16 @@ class DriftConfig:
     required_frontmatter: list[str] = field(default_factory=lambda: ["status"])
     ignore_dirs: list[str] = field(default_factory=lambda: [".obsidian", ".git", ".trash", "archive"])
     frontmatter_defaults: dict[str, str] = field(default_factory=lambda: {"status": "current"})  # filled when a required key is missing
+    frontmatter_no_default_folders: list[str] = field(default_factory=list)  # top-level folders where defaults are never added (e.g. a folder whose `status` means something else)
 
 
 @dataclass
 class DriftReport:
     note_count: int
     findings: list[Finding]
+
+
+@dataclass
+class PropagationPlan:
+    proposals: list[Proposal]
+    processed: list[str]  # changed notes fully handled; only these are marked seen
