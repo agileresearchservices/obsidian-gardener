@@ -148,7 +148,7 @@ async def test_propagate_workflow_baseline_then_edit_then_apply(tmp_path, monkey
     inp = lambda: ReorgInput(str(v), mode="propagate", search_backend="local", state_path=state, min_score=0.0, propagate_quiet_minutes=0, git_dir=str(tmp_path / "s.git"), batch_size=5, approval_timeout_days=1)
     async with env:
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.detect_changes_activity, a.mark_seen_activity]), \
+                          activities=[a.detect_changes_activity, a.mark_seen_activity, a.filter_rejected_activity, a.record_decisions_activity]), \
                    Worker(env.client, task_queue=LLM_QUEUE, activities=[a.plan_propagation_activity]), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
             first = await env.client.execute_workflow(ReorgPlanWorkflow.run, inp(), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)

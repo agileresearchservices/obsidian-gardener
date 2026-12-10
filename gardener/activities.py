@@ -9,6 +9,7 @@ from .drift import detect_drift, render_report
 from .models import DriftConfig, DriftReport, Finding, PropagationPlan, Proposal
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
+from .decisions import DecisionStore, drop_rejected
 from .privacy import is_private, sendable_links
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
@@ -227,5 +228,24 @@ async def mark_seen_activity(state_path: str, judged: dict[str, str]) -> None:
     store = ChangeStore(state_path)
     try:
         store.mark_hashes(judged)
+    finally:
+        store.close()
+
+
+@activity.defn
+async def filter_rejected_activity(state_path: str, proposals: list[Proposal]) -> list[Proposal]:
+    """Drop proposals the user already rejected (they are never proposed again)."""
+    store = DecisionStore(state_path)
+    try:
+        return drop_rejected(proposals, store.rejected())
+    finally:
+        store.close()
+
+
+@activity.defn
+async def record_decisions_activity(state_path: str, proposals: list[Proposal], auto_ids: list[str]) -> None:
+    store = DecisionStore(state_path)
+    try:
+        store.record(proposals, set(auto_ids))
     finally:
         store.close()

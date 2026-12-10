@@ -1,24 +1,72 @@
 """CLI approval channel.
-  python -m gardener.approve list <workflow_id>
-  python -m gardener.approve yes|no <workflow_id> <proposal_id>...   (ids may be prefixes ending in '*', e.g. 'move:inbox/*')"""
+  python -m gardener.approve list <workflow_id> [--full]       grouped view (one decision per group); --full lists every proposal
+  python -m gardener.approve yes|no <workflow_id> <proposal_id>...   (ids may be prefixes ending in '*', e.g. 'move:inbox/*')
+  python -m gardener.approve yes|no <workflow_id> --group <text>     every proposal whose group label contains <text>
+  python -m gardener.approve stats [--state ~/.gardener/state.db]    approved/rejected/auto counts per action"""
 import asyncio, os, sys
+from collections import defaultdict
 from temporalio.client import Client
+from .decisions import DecisionStore, group_label
 from .workflows import Decision, ReorgPlanWorkflow
 
 
+def describe(p) -> str:
+    d = p.payload
+    if p.action == "add_addendum":
+        return f"[{d['impact']}] (under: {d.get('section') or 'end of note'}) {d['text']}"
+    if p.action == "set_frontmatter":
+        return f"set {d['set']}"
+    return str(d.get("to") or d.get("link") or d.get("text") or "")
+
+
+def render_groups(pending, full: bool = False) -> str:
+    groups: dict[str, list] = defaultdict(list)
+    for p in pending:
+        groups[group_label(p)].append(p)
+    out = []
+    for label, ps in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        out.append(f"== {label}  ({len(ps)} proposal{'s' * (len(ps) != 1)}; approve all: --group '{label}')")
+        shown = ps if full or len(ps) <= 3 else ps[:3]
+        for p in shown:
+            out.append(f"   {p.id}\t{p.confidence}\t{p.reason}\n      -> {describe(p)}")
+        if len(shown) < len(ps):
+            out.append(f"   ... and {len(ps) - len(shown)} more (--full to list)")
+    return "\n".join(out)
+
+
+def pick_ids(pending, patterns: list[str], group: str = "") -> list[str]:
+    ids = []
+    for p in pending:
+        if group and group.lower() in group_label(p).lower():
+            ids.append(p.id)
+    for pat in patterns:
+        ids += [p.id for p in pending if (p.id.startswith(pat[:-1]) if pat.endswith("*") else p.id == pat)]
+    return list(dict.fromkeys(ids))
+
+
 async def main(argv: list[str]) -> None:
+    if argv[0] == "stats":
+        path = argv[argv.index("--state") + 1] if "--state" in argv else "~/.gardener/state.db"
+        store = DecisionStore(path)
+        rows = store.stats()
+        print(f"{'action':<16}{'approved':>9}{'rejected':>9}{'auto':>6}{'approval rate':>15}")
+        for action, a, r, au in rows:
+            human = (a or 0) + (r or 0)
+            print(f"{action:<16}{a or 0:>9}{r or 0:>9}{au or 0:>6}{(f'{(a or 0) / human:.0%}' if human else '-'):>15}")
+        return
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     h = client.get_workflow_handle(argv[1])
     pending = await h.query(ReorgPlanWorkflow.pending)
     if argv[0] == "list":
-        for p in pending:
-            d = p.payload
-            what = (d.get("to") or d.get("text") or (f"set {d['set']}" if "set" in d else "") or str(d.get("link", ""))) if p.action != "add_addendum" else f"[{d['impact']}] (under: {d.get('section') or 'end of note'}) {d['text']}"
-            print(f"{p.id}\t{p.action}\t{p.confidence}\t{p.reason}\n\t-> {what}")
+        print(render_groups(pending, "--full" in argv) or "nothing pending")
         return
-    ids = []
-    for pat in argv[2:]:
-        ids += [p.id for p in pending if (p.id.startswith(pat[:-1]) if pat.endswith("*") else p.id == pat)]
+    rest = argv[2:]
+    group = ""
+    if "--group" in rest:
+        i = rest.index("--group")
+        group = rest[i + 1]
+        rest = rest[:i] + rest[i + 2:]
+    ids = pick_ids(pending, rest, group)
     await h.signal(ReorgPlanWorkflow.decide, Decision(ids, argv[0] == "yes"))
     print(f"sent {argv[0]} for {len(ids)} proposals")
 

@@ -59,3 +59,14 @@ Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is 
 - Propagation skips notes edited within the last 10 minutes and handles at most 20 changed notes per run (`--quiet-minutes`, `--max-notes`).
 - Frontmatter defaults are opt-in (`--fm-default status=current`); without one, a missing required key is only reported.
 - An addendum is skipped at apply time (`skipped:changed_since_plan`) if its target note was edited after planning.
+
+## Durable state and config (`~/.gardener/`)
+`index.db` (search index, disposable), `verdicts.db` (judge cache), `state.db` (propagation baseline, rejected proposals,
+decision log), `snapshots.git`, and `config.json` (read by `gardener.run`; keys `no_llm_folders`, `frontmatter_defaults`,
+`frontmatter_no_default_folders`, `auto_approve`; flags add to it). Run the Temporal dev server with its database here too,
+so pending approvals survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
+Workflow code that runs before the approval wait is versioned with `workflow.patched(...)`: approvals can wait 14 days, so
+any new step must not break workflows already in flight.
+`python -m gardener.approve list <id>` groups identical changes (one decision for "26 notes get X"; `--group` approves a group);
+rejected proposals are never proposed again; `approve stats` shows approved/rejected/auto counts per action;
+`--auto-approve set_frontmatter` (or `auto_approve` in the config) skips asking for that mechanical action only.

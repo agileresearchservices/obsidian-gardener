@@ -1,12 +1,13 @@
 from __future__ import annotations
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
-    from .activities import (apply_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, mark_seen_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity,
+    from .decisions import AUTO_SAFE
+    from .activities import (apply_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity,
                              judge_links_activity, plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
                              settle_activity, snapshot_activity, submit_judge_batch_activity, write_report)
     from .models import DriftConfig, Proposal
@@ -65,7 +66,8 @@ class ReorgInput:
     batch_poll_minutes: int = 5
     batch_max_wait_hours: int = 25  # batches expire after 24h; give up (keep heuristics) shortly after
     llm_min_value: int = 4
-    state_path: str = ""  # propagate mode: file (outside the vault) remembering which notes were already propagated
+    state_path: str = ""  # durable state DB outside the vault: propagation baseline, rejected proposals, decision log ("" = none)
+    auto_approve: list[str] = field(default_factory=list)  # action names approved without asking; only mechanical ones are honoured (decisions.AUTO_SAFE)
     propagate_quiet_minutes: int = 10  # propagate mode: skip notes edited more recently than this (autosave)
     propagate_max_notes: int = 20  # propagate mode: at most this many changed notes (API calls) per run
     propagate_include_existing: bool = False  # propagate mode: treat every note as changed on the very first run
@@ -173,6 +175,14 @@ class ReorgPlanWorkflow:
             props = await workflow.execute_activity(
                 plan_reorg_activity, args=[inp.vault_path, inp.rules_note, inp.config or DriftConfig()],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
+        if inp.state_path and props and workflow.patched("filter-rejected-v1"):  # patched(): workflows already in flight replay without this step
+            props = await workflow.execute_activity(
+                filter_rejected_activity, args=[inp.state_path, props],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
+        auto = [p.id for p in props if p.action in inp.auto_approve and p.action in AUTO_SAFE]
+        for p in props:
+            if p.id in auto:
+                p.status = "approved"
         self._props = {p.id: p for p in props}
         try:
             await workflow.wait_condition(
@@ -183,6 +193,10 @@ class ReorgPlanWorkflow:
                 if p.status == "pending":
                     p.status = "expired"
         approved = [p for p in self._props.values() if p.status == "approved"]
+        if inp.state_path and workflow.patched("record-decisions-v1"):
+            await workflow.execute_activity(
+                record_decisions_activity, args=[inp.state_path, list(self._props.values()), auto],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
         if inp.git_dir and approved:
             await workflow.execute_child_workflow(
                 ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size),

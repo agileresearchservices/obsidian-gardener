@@ -6,7 +6,7 @@
 Then review with `python -m gardener.approve list <id>` and approve with `... yes <id> <proposal-id>...`.
 Nothing is written to the vault unless --apply is given AND proposals are approved."""
 from __future__ import annotations
-import argparse, asyncio, os, sys, uuid
+import argparse, asyncio, json, os, sys, uuid
 from pathlib import Path
 from temporalio.client import Client
 from . import preflight
@@ -14,16 +14,26 @@ from .models import DriftConfig
 from .workflows import SLOW_QUEUE, ReorgInput, ReorgPlanWorkflow
 
 
+def load_config(home: Path) -> dict:
+    """Optional <home>/config.json: {"no_llm_folders": [...], "frontmatter_defaults": {...}, "frontmatter_no_default_folders": [...],
+    "auto_approve": [...]}. Command-line flags add to it."""
+    f = home / "config.json"
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
 def build_input(a: argparse.Namespace) -> ReorgInput:
     home = Path(a.home).expanduser()
+    conf = load_config(home)
     return ReorgInput(
         vault_path=str(Path(a.vault).expanduser()), mode=a.mode,
         sqlite_path=str(home / "index.db"), ollama_url=a.ollama_url, llm_model=a.llm or "",
         llm_cache_path=str(home / "verdicts.db") if a.llm else "",
-        state_path=str(home / "state.db") if a.mode == "propagate" else "",
+        state_path=str(home / "state.db"), auto_approve=[*conf.get("auto_approve", []), *a.auto_approve],
         git_dir=str(home / "snapshots.git") if a.apply else "", min_score=a.min_score,
         propagate_include_existing=a.include_existing, propagate_quiet_minutes=a.quiet_minutes, propagate_max_notes=a.max_notes,
-        config=DriftConfig(no_llm_folders=a.no_llm_folder, frontmatter_defaults=dict(kv.split("=", 1) for kv in a.fm_default)))
+        config=DriftConfig(no_llm_folders=[*conf.get("no_llm_folders", []), *a.no_llm_folder],
+                           frontmatter_defaults={**conf.get("frontmatter_defaults", {}), **dict(kv.split("=", 1) for kv in a.fm_default)},
+                           frontmatter_no_default_folders=conf.get("frontmatter_no_default_folders", [])))
 
 
 async def main(argv: list[str]) -> int:
@@ -38,6 +48,7 @@ async def main(argv: list[str]) -> int:
     ap.add_argument("--include-existing", action="store_true", help="propagate: treat every note as changed on the first run")
     ap.add_argument("--no-llm-folder", action="append", default=[], metavar="FOLDER", help="never send notes under FOLDER to the API (repeatable)")
     ap.add_argument("--fm-default", action="append", default=[], metavar="KEY=VALUE", help="frontmatter mode: add KEY: VALUE where a required key is missing (opt-in)")
+    ap.add_argument("--auto-approve", action="append", default=[], metavar="ACTION", help="approve this action without asking; only set_frontmatter is honoured")
     ap.add_argument("--quiet-minutes", type=int, default=10)
     ap.add_argument("--max-notes", type=int, default=20)
     ap.add_argument("--skip-preflight", action="store_true")
