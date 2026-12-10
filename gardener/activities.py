@@ -1,6 +1,7 @@
 """Activities. The only I/O boundary; DriftDetector is strictly read-only on the vault.
 The report goes to REPORT_DIR (outside the vault) so the control laptop never writes into it here."""
 from __future__ import annotations
+import logging
 from dataclasses import asdict
 from pathlib import Path
 from temporalio import activity
@@ -13,8 +14,10 @@ from .planner import parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
 from .llm import (DEFAULT_MODEL, AnthropicJudge, BatchHandle, apply_verdicts, batch_status, fetch_batch_verdicts,
-                  refine_link_proposals, submit_link_batch)
+                  refine_link_proposals, submit_link_batch, VerdictCache, merge, partition, remember)
 from .vault import scan_vault
+
+log = logging.getLogger(__name__)
 
 
 @activity.defn
@@ -102,11 +105,17 @@ async def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: s
 
 
 @activity.defn
-async def judge_links_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str) -> list[Proposal]:
+async def judge_links_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str,
+                               cache_path: str = "", min_value: int = 4) -> list[Proposal]:
     """LLM filter over heuristic link proposals (needs ANTHROPIC_API_KEY or `ant auth login` on this worker).
     Sends only titles, tags and short excerpts. Falls back to the heuristic proposals per note on any failure."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    return refine_link_proposals(notes, proposals, AnthropicJudge(model or DEFAULT_MODEL))
+    cache = VerdictCache(cache_path) if cache_path else None
+    try:
+        return refine_link_proposals(notes, proposals, AnthropicJudge(model or DEFAULT_MODEL), min_value, cache, model or DEFAULT_MODEL)
+    finally:
+        if cache:
+            cache.close()
 
 
 def _anthropic():
@@ -115,10 +124,20 @@ def _anthropic():
 
 
 @activity.defn
-async def submit_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str) -> BatchHandle | None:
-    """Submit one Message Batch (50% price, async) with a request per source note. None when there is nothing to judge."""
+async def submit_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str,
+                                      cache_path: str = "") -> BatchHandle | None:
+    """Submit one Message Batch (50% price, async) with a request per source note, only for pairs not in the verdict
+    cache. None when nothing needs judging (everything cached, or no link proposals)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    return submit_link_batch(_anthropic(), notes, proposals, model or DEFAULT_MODEL)
+    model = model or DEFAULT_MODEL
+    cache = VerdictCache(cache_path) if cache_path else None
+    try:
+        cached, pending = partition(notes, proposals, cache, model)
+    finally:
+        if cache:
+            cache.close()
+    log.info("verdict cache: %d pairs cached, %d to judge", sum(map(len, cached.values())), len(pending))
+    return submit_link_batch(_anthropic(), notes, pending, model)
 
 
 @activity.defn
@@ -128,7 +147,18 @@ async def judge_batch_status_activity(batch_id: str) -> str:
 
 @activity.defn
 async def collect_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal],
-                                       handle: BatchHandle, min_value: int = 4) -> list[Proposal]:
-    """Read finished batch results. Requests that errored or expired leave their note's proposals '(unjudged)'."""
+                                       handle: BatchHandle | None, min_value: int = 4, cache_path: str = "",
+                                       model: str = "") -> list[Proposal]:
+    """Read finished batch results, store them in the verdict cache and merge with earlier cached verdicts.
+    Requests that errored or expired leave their pairs '(unjudged)' and uncached, so the next run retries them."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    return apply_verdicts(notes, proposals, fetch_batch_verdicts(_anthropic(), handle), min_value)
+    model = model or DEFAULT_MODEL
+    fresh = fetch_batch_verdicts(_anthropic(), handle) if handle is not None else {}
+    cache = VerdictCache(cache_path) if cache_path else None
+    try:
+        cached, pending = partition(notes, proposals, cache, model)
+        remember(cache, notes, pending, fresh, model)
+    finally:
+        if cache:
+            cache.close()
+    return apply_verdicts(notes, proposals, merge(cached, fresh), min_value)

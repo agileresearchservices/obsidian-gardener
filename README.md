@@ -23,3 +23,6 @@ Proposals need a judged value >= `llm_min_value` (default 4 of 5) to survive. Ru
 `GARDENER_ROLE=llm python -m gardener.worker` (control also serves the LLM queue). Credentials: `ANTHROPIC_API_KEY`
 or `ant auth login`. Per note, only titles, tags and the first 700 chars of each note are sent; a failed, refused or
 expired request keeps that note's heuristic proposals tagged "(unjudged)". Empty `llm_model` keeps everything local.
+Verdict cache: set `llm_cache_path=<file outside the vault>` to remember every judged (source, candidate) pair, kept or
+rejected. Only new or changed pairs are sent next run; editing either note's excerpt, changing the model or the
+prompt re-judges automatically, entries expire after 90 days, and failed or expired requests are never cached.

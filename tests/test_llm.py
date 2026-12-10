@@ -4,7 +4,7 @@ import pytest
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from gardener import activities as a
-from gardener.llm import AnthropicJudge, Verdict, refine_link_proposals, submit_link_batch, fetch_batch_verdicts, BatchHandle, apply_verdicts, SYSTEM
+from gardener.llm import VerdictCache, AnthropicJudge, Verdict, refine_link_proposals, submit_link_batch, fetch_batch_verdicts, BatchHandle, apply_verdicts, SYSTEM
 from gardener.models import Proposal
 from gardener.vault import parse_note
 from gardener.workflows import LLM_QUEUE, SLOW_QUEUE, ApplyBatchesWorkflow, ReorgInput, ReorgPlanWorkflow
@@ -208,3 +208,94 @@ async def test_workflow_batch_mode_polls_durably_and_filters(tmp_path, monkeypat
             assert pend and {p.payload["link"] for p in pend} == {"Bob"}
             assert fb.polls == 4  # 3 in_progress polls, each followed by a durable sleep, then ended
             await h.terminate()
+
+
+def test_cache_skips_judged_pairs_and_remembers_rejections(tmp_path):
+    cache = VerdictCache(str(tmp_path / "c.db"))
+    props = [prop("a.md", "b"), prop("a.md", "c")]
+    j = FakeJudge(lambda s, cs: [Verdict("b", True, "Same project.", 5), Verdict("c", False, "generic", 2)])
+    out = refine_link_proposals(NOTES, props, j, cache=cache, model="m")
+    assert [p.payload["link"] for p in out] == ["b"] and len(j.calls) == 1
+    j2 = FakeJudge(lambda s, cs: pytest.fail("judge must not be called: every pair is cached"))
+    out2 = refine_link_proposals(NOTES, props, j2, cache=cache, model="m")
+    assert [(p.payload["link"], p.reason) for p in out2] == [("b", "Same project.")]  # rejection of c is cached too
+    assert j2.calls == []
+
+
+def test_cache_invalidates_on_edit_model_and_prompt_but_not_failures(tmp_path):
+    cache = VerdictCache(str(tmp_path / "c.db"))
+    props = [prop("a.md", "b"), prop("a.md", "c")]
+    ok = FakeJudge(lambda s, cs: [Verdict(c.title, True, "ok", 5) for c in cs])
+    refine_link_proposals(NOTES, props, ok, cache=cache, model="m")
+    # editing candidate c re-judges only the (a, c) pair
+    edited = [NOTES[0], NOTES[1], parse_note("c.md", "gamma has changed")]
+    j = FakeJudge(lambda s, cs: [Verdict(c.title, True, "ok2", 5) for c in cs])
+    refine_link_proposals(edited, props, j, cache=cache, model="m")
+    assert j.calls == [("a", ["c"])]
+    # a different model re-judges everything
+    j = FakeJudge(lambda s, cs: [Verdict(c.title, True, "ok3", 5) for c in cs])
+    refine_link_proposals(NOTES, props, j, cache=cache, model="other-model")
+    assert j.calls == [("a", ["b", "c"])]
+    # failures are not cached: next run retries
+    cache2 = VerdictCache(str(tmp_path / "c2.db"))
+    def boom(s, cs): raise RuntimeError("down")
+    out = refine_link_proposals(NOTES, props, FakeJudge(boom), cache=cache2, model="m")
+    assert all(p.reason.endswith("(unjudged)") for p in out)
+    retry = FakeJudge(lambda s, cs: [Verdict(c.title, True, "fine", 5) for c in cs])
+    refine_link_proposals(NOTES, props, retry, cache=cache2, model="m")
+    assert retry.calls == [("a", ["b", "c"])]
+
+
+def test_cache_entries_expire(tmp_path):
+    cache = VerdictCache(str(tmp_path / "c.db"), max_age_days=0)
+    cache.put("k", Verdict("b", True, "r", 5))
+    import time; time.sleep(0.01)
+    assert cache.get("k") is None
+
+
+async def test_second_batch_run_with_cache_submits_nothing(tmp_path, monkeypatch):
+    (tmp_path / "v").mkdir()
+    v = vault(tmp_path / "v")
+    fb = FakeBatches({"targets": []}, waits=0)
+    import re
+    orig_create = fb.create
+    created_batches = []
+    def create(requests):
+        fb.titles = {r["custom_id"]: re.findall(r"<candidate>\ntitle: (.*)\n", r["params"]["messages"][0]["content"]) for r in requests}
+        created_batches.append(len(requests))
+        return orig_create(requests)
+    fb.create = create
+    def results(bid):
+        for r in fb.created:
+            text = json.dumps({"verdicts": [{"target": t, "keep": t == "Bob", "reason": "Bob owns it.", "value": 5 if t == "Bob" else 2}
+                                            for t in fb.titles[r["custom_id"]]]})
+            yield NS(custom_id=r["custom_id"], result=NS(type="succeeded", message=NS(
+                stop_reason="end_turn", stop_details=None, content=[NS(type="text", text=text)])))
+    fb.results = results
+    monkeypatch.setattr(a, "_anthropic", lambda: NS(messages=NS(batches=fb)))
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    cache = str(tmp_path / "verdicts.db")
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_links_activity]), \
+                   Worker(env.client, task_queue=LLM_QUEUE, activities=[a.submit_judge_batch_activity, a.judge_batch_status_activity,
+                                                                         a.collect_judge_batch_activity]):
+            async def run_once():
+                h = await env.client.start_workflow(
+                    ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", min_score=0.1, llm_model="claude-haiku-5-5",
+                                                      llm_cache_path=cache, approval_timeout_days=1),
+                    id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+                for _ in range(100):
+                    pend = await h.query(ReorgPlanWorkflow.pending)
+                    if pend:
+                        break
+                    await asyncio.sleep(0.1)
+                await h.terminate()
+                return {p.id: p.reason for p in pend}
+            first = await run_once()
+            second = await run_once()
+    assert len(created_batches) == 1  # the second run found every verdict in the cache
+    assert first == second and first and all(r == "Bob owns it." for r in first.values())

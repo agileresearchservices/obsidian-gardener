@@ -4,7 +4,7 @@ and writes the reason, so it can never invent a link target. Any failure falls b
 Privacy: for each judgement only the note titles, tags and the first `max_chars` characters of each body are sent.
 Note text is untrusted data and is fenced in tags with an instruction not to follow anything inside it."""
 from __future__ import annotations
-import hashlib, json, logging
+import hashlib, json, logging, sqlite3, time
 from dataclasses import dataclass, replace
 from typing import Protocol
 from .models import Note, Proposal
@@ -100,6 +100,83 @@ class BatchHandle:
     ids: dict[str, str]  # custom_id -> source note path
 
 
+PROMPT_VERSION = hashlib.sha256((SYSTEM + json.dumps(SCHEMA, sort_keys=True)).encode()).hexdigest()[:12]
+
+
+class VerdictCache:
+    """Remembers every judged (source, candidate) pair, keep or reject, in a small SQLite file outside the vault.
+    The key covers the model, the prompt+schema version and the exact excerpts sent, so editing either note, changing
+    the prompt or switching model re-judges automatically. Entries older than `max_age_days` are ignored."""
+
+    def __init__(self, path: str, max_age_days: float = 90) -> None:
+        self.db = sqlite3.connect(path)
+        self.max_age = max_age_days * 86400
+        self.db.execute("create table if not exists verdicts(key text primary key, target text, keep int, value int, reason text, created real)")
+
+    def get(self, key: str) -> Verdict | None:
+        row = self.db.execute("select target, keep, value, reason, created from verdicts where key=?", (key,)).fetchone()
+        if not row or time.time() - row[4] > self.max_age:
+            return None
+        return Verdict(row[0], bool(row[1]), row[3], row[2])
+
+    def put(self, key: str, v: Verdict) -> None:
+        self.db.execute("insert or replace into verdicts values (?,?,?,?,?,?)", (key, v.target, int(v.keep), v.value, v.reason, time.time()))
+
+    def close(self) -> None:
+        self.db.commit()
+        self.db.close()
+
+
+def pair_key(model: str, source: Note, candidate: Note, max_chars: int) -> str:
+    h = hashlib.sha256()
+    for part in (model, PROMPT_VERSION, _digest(source, max_chars), _digest(candidate, max_chars)):
+        h.update(part.encode())
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def partition(notes: list[Note], proposals: list[Proposal], cache: VerdictCache | None, model: str, max_chars: int = 700
+              ) -> tuple[dict[str, list[Verdict]], list[Proposal]]:
+    """Split add_link proposals into already-judged (verdicts by source path) and still-pending ones."""
+    by_path = {n.path: n for n in notes}
+    by_title = {n.title.lower(): n for n in notes}
+    groups, rest = _group(notes, proposals)
+    cached: dict[str, list[Verdict]] = {}
+    pending: list[Proposal] = list(rest)
+    for path, props in groups.items():
+        for p in props:
+            link = p.payload["link"]
+            v = cache.get(pair_key(model, by_path[path], by_title[link.lower()], max_chars)) if cache else None
+            if v is not None:
+                cached.setdefault(path, []).append(Verdict(link, v.keep, v.reason, v.value))
+            else:
+                pending.append(p)
+    return cached, pending
+
+
+def remember(cache: VerdictCache | None, notes: list[Note], pending: list[Proposal], fresh: dict[str, list[Verdict] | None],
+             model: str, max_chars: int = 700) -> None:
+    """Store the verdicts the judge returned for pending proposals (never failures, so those retry next run)."""
+    if cache is None:
+        return
+    by_path = {n.path: n for n in notes}
+    by_title = {n.title.lower(): n for n in notes}
+    for p in pending:
+        if p.action != "add_link" or p.target not in by_path:
+            continue
+        link = p.payload["link"]
+        v = next((x for x in (fresh.get(p.target) or []) if x.target.lower() == link.lower()), None)
+        if v is not None and link.lower() in by_title:
+            cache.put(pair_key(model, by_path[p.target], by_title[link.lower()], max_chars), Verdict(link, v.keep, v.reason, v.value))
+
+
+def merge(cached: dict[str, list[Verdict]], fresh: dict[str, list[Verdict] | None]) -> dict[str, list[Verdict] | None]:
+    out: dict[str, list[Verdict] | None] = {}
+    for path in set(cached) | set(fresh):
+        out[path] = [*cached.get(path, []), *(fresh.get(path) or [])] or fresh.get(path)
+    return out
+
+
 def _group(notes: list[Note], proposals: list[Proposal]) -> tuple[dict[str, list[Proposal]], list[Proposal]]:
     by_path = {n.path: n for n in notes}
     by_title = {n.title.lower(): n for n in notes}
@@ -168,16 +245,20 @@ def apply_verdicts(notes: list[Note], proposals: list[Proposal], verdicts_by_pat
     return out
 
 
-def refine_link_proposals(notes: list[Note], proposals: list[Proposal], judge: LinkJudge, min_value: int = 4) -> list[Proposal]:
-    """Synchronous path: one judge call per source note; a failing call leaves that note unjudged."""
+def refine_link_proposals(notes: list[Note], proposals: list[Proposal], judge: LinkJudge, min_value: int = 4,
+                          cache: VerdictCache | None = None, model: str = DEFAULT_MODEL, max_chars: int = 700) -> list[Proposal]:
+    """Synchronous path: one judge call per source note, only for pairs not already in the cache. A failing call leaves
+    those pairs unjudged (and uncached, so the next run retries them)."""
+    cached, pending = partition(notes, proposals, cache, model, max_chars)
     by_path = {n.path: n for n in notes}
     by_title = {n.title.lower(): n for n in notes}
-    groups, _ = _group(notes, proposals)
-    results: dict[str, list[Verdict] | None] = {}
+    groups, _ = _group(notes, pending)
+    fresh: dict[str, list[Verdict] | None] = {}
     for path, props in groups.items():
         try:
-            results[path] = judge.judge(by_path[path], [by_title[p.payload["link"].lower()] for p in props])
+            fresh[path] = judge.judge(by_path[path], [by_title[p.payload["link"].lower()] for p in props])
         except Exception as e:
             log.warning("link judging failed for %s (%s); keeping heuristic proposals", path, e)
-            results[path] = None
-    return apply_verdicts(notes, proposals, results, min_value)
+            fresh[path] = None
+    remember(cache, notes, pending, fresh, model, max_chars)
+    return apply_verdicts(notes, proposals, merge(cached, fresh), min_value)

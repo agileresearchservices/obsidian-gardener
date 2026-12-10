@@ -66,6 +66,7 @@ class ReorgInput:
     batch_poll_minutes: int = 5
     batch_max_wait_hours: int = 25  # batches expire after 24h; give up (keep heuristics) shortly after
     llm_min_value: int = 4
+    llm_cache_path: str = ""  # verdict cache file (outside the vault); "" = judge every pair every run
 
 
 @dataclass
@@ -97,26 +98,29 @@ class ReorgPlanWorkflow:
         cfg = inp.config or DriftConfig()
         if inp.llm_mode != "batch":
             return await workflow.execute_activity(
-                judge_links_activity, args=[inp.vault_path, cfg, props, inp.llm_model],
+                judge_links_activity, args=[inp.vault_path, cfg, props, inp.llm_model, inp.llm_cache_path, inp.llm_min_value],
                 task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=30), retry_policy=RetryPolicy(maximum_attempts=2))
         handle = await workflow.execute_activity(
-            submit_judge_batch_activity, args=[inp.vault_path, cfg, props, inp.llm_model], task_queue=LLM_QUEUE,
+            submit_judge_batch_activity, args=[inp.vault_path, cfg, props, inp.llm_model, inp.llm_cache_path], task_queue=LLM_QUEUE,
             start_to_close_timeout=timedelta(minutes=5), retry_policy=RetryPolicy(maximum_attempts=2))
-        if handle is None:
-            return props
-        deadline = workflow.now() + timedelta(hours=inp.batch_max_wait_hours)
-        while True:  # durable polling: survives worker restarts, holds no thread
-            status = await workflow.execute_activity(
-                judge_batch_status_activity, handle.batch_id, task_queue=LLM_QUEUE,
-                start_to_close_timeout=timedelta(minutes=2), retry_policy=RetryPolicy(maximum_attempts=5))
-            if status == "ended":
-                break
-            if workflow.now() >= deadline:
-                return [replace(p, reason=p.reason + " (unjudged)") for p in props]
-            await workflow.sleep(timedelta(minutes=inp.batch_poll_minutes))
+        if handle is None and not inp.llm_cache_path:
+            return props  # nothing to judge
+        if handle is not None:
+            deadline = workflow.now() + timedelta(hours=inp.batch_max_wait_hours)
+            while True:  # durable polling: survives worker restarts, holds no thread
+                status = await workflow.execute_activity(
+                    judge_batch_status_activity, handle.batch_id, task_queue=LLM_QUEUE,
+                    start_to_close_timeout=timedelta(minutes=2), retry_policy=RetryPolicy(maximum_attempts=5))
+                if status == "ended":
+                    break
+                if workflow.now() >= deadline:
+                    handle = None  # give up on the batch: cached verdicts still apply, the rest stays '(unjudged)'
+                    break
+                await workflow.sleep(timedelta(minutes=inp.batch_poll_minutes))
         return await workflow.execute_activity(
-            collect_judge_batch_activity, args=[inp.vault_path, cfg, props, handle, inp.llm_min_value], task_queue=LLM_QUEUE,
-            start_to_close_timeout=timedelta(minutes=10), retry_policy=RetryPolicy(maximum_attempts=3))
+            collect_judge_batch_activity,
+            args=[inp.vault_path, cfg, props, handle, inp.llm_min_value, inp.llm_cache_path, inp.llm_model],
+            task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=RetryPolicy(maximum_attempts=3))
 
     @workflow.run
     async def run(self, inp: ReorgInput) -> list["Proposal"]:
