@@ -10,7 +10,7 @@ from temporalio.client import Client
 from .decisions import group_label
 from .models import DriftConfig
 from .run import load_config
-from .slack_notify import is_hidden, slack_env
+from .slack_notify import build_details_messages, is_hidden, slack_env
 from .workflows import Decision, ReorgPlanWorkflow
 from pathlib import Path
 
@@ -76,6 +76,25 @@ def build_app(env: dict[str, str], temporal, cfg: DriftConfig):
     @app.action("gardener_reject")
     async def _reject(ack, body, client):
         await handle(ack, body, client, False)
+
+    @app.action("gardener_details")
+    async def _details(ack, body, client):
+        await ack()
+        user = body["user"]["id"]
+        if not authorized(user, env):
+            log.warning("ignored details click from unauthorized user %s", user)
+            return
+        wf, group = parse_value(body["actions"][0]["value"])
+        msg, channel = body.get("message", {}), body["channel"]["id"]
+        try:
+            pending = await temporal.get_workflow_handle(wf).query(ReorgPlanWorkflow.pending)
+            ps = [p for p in pending if group_label(p) == group and not is_hidden(p, cfg)]
+            posts = build_details_messages(group, ps) if ps else [("Nothing pending in this group any more", [])]
+        except Exception as e:
+            log.warning("details failed: %s", e)
+            posts = [(f"Could not reach the workflow ({type(e).__name__}); use the CLI", [])]
+        for text, blocks in posts:
+            await client.chat_postMessage(channel=channel, thread_ts=msg.get("ts"), text=text, **({"blocks": blocks} if blocks else {}))
 
     return app
 

@@ -26,12 +26,26 @@ def test_message_has_titles_and_reasons_but_never_proposed_text():
     text, blocks = sn.build_proposals_message("wf-1", props, CFG)
     dump = json.dumps(blocks, ensure_ascii=False)
     assert text == "Gardener: 8 proposals waiting for review"
-    assert "n0" in dump and "add status: current" in dump and "…and 2 more" in dump
+    assert "n0" in dump and "n6" in dump and "add status: current" in dump and "more" not in dump  # whole group visible
+    big = [fm(f"People/long-note-name-{i:04d}.md") for i in range(400)]
+    assert "…and" in json.dumps(sn.build_proposals_message("w", big, CFG)[1], ensure_ascii=False)
+    assert all(len(b["text"]["text"]) <= 3000 for b in sn.build_proposals_message("w", big, CFG)[1] if b["type"] == "section")
     assert "salary" not in dump and "$250,000" not in dump and SECRET not in dump  # addendum text never leaves the machine
     buttons = [e for b in blocks if b["type"] == "actions" for e in b["elements"]]
-    assert {e["action_id"] for e in buttons} == {"gardener_approve", "gardener_reject"}
+    assert {e["action_id"] for e in buttons} == {"gardener_approve", "gardener_reject", "gardener_details"}
     assert all(json.loads(e["value"])["wf"] == "wf-1" for e in buttons)
     assert len(json.dumps(blocks)) < 40000 and len(blocks) <= 50
+
+
+def test_details_show_every_proposal_but_never_addendum_text():
+    props = [fm(f"People/n{i}.md") for i in range(40)] + [add("Hub.md", "Meetings/IT sync.md")]
+    posts = sn.build_details_messages("g", props)
+    dump = json.dumps(posts, ensure_ascii=False)
+    assert all(len(b["text"]["text"]) <= 3000 for _, bl in posts for b in bl)
+    assert "People/n0.md" in dump and "People/n39.md" in dump and "set status=current" in dump and "Hub.md" in dump
+    assert SECRET not in dump and "text not shown in Slack" in dump
+    _, blocks = sn.build_proposals_message("wf-1", props, CFG)
+    assert {"gardener_approve", "gardener_reject", "gardener_details"} <= {e["action_id"] for b in blocks if b["type"] == "actions" for e in b["elements"]}
 
 
 def test_private_folder_proposals_are_summarised_not_named_and_have_no_buttons():

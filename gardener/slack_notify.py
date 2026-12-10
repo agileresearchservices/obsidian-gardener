@@ -12,7 +12,7 @@ from .privacy import is_private
 
 log = logging.getLogger(__name__)
 ENV_FILE = "~/.gardener/slack.env"
-MAX_GROUPS, MAX_LINES, MAX_REASON = 8, 5, 140
+MAX_GROUPS, MAX_REASON, TEXT_BUDGET = 8, 140, 2800
 
 
 def slack_env(path: str = ENV_FILE) -> dict[str, str]:
@@ -58,6 +58,53 @@ def _short(s: str) -> str:
     return s if len(s) <= MAX_REASON else s[:MAX_REASON - 1] + "…"
 
 
+def _group_body(ps: list[Proposal], budget: int = TEXT_BUDGET) -> str:
+    """Every title in the group, as many as fit Slack's text limit. A group whose proposals all share one reason
+    shows that reason once and lists the titles compactly; otherwise one line per proposal."""
+    reasons = {_short(p.reason) for p in ps}
+    if len(reasons) == 1 and len(ps) > 1:
+        head, parts = f"_{next(iter(reasons))}_\n", [_title(p.target) for p in ps]
+        sep, fmt = ", ", lambda x: x
+    else:
+        head, parts = "", [f"• *{_title(p.target)}*: {_short(p.reason)}" for p in ps]
+        sep, fmt = "\n", lambda x: x
+    out, used = [], len(head)
+    for i, part in enumerate(parts):
+        if used + len(part) + len(sep) > budget - 40:
+            return head + sep.join(out) + f"{sep}…and {len(parts) - i} more (`python -m gardener.approve list --full`)"
+        out.append(fmt(part)); used += len(part) + len(sep)
+    return head + sep.join(out)
+
+
+def detail_line(p: Proposal) -> str:
+    """Everything about one proposal that is safe to show in Slack: path, action, reason, and the exact metadata change.
+    Never addendum text or note content."""
+    pl = p.payload or {}
+    bits = [f"`{p.target}`", f"_{p.action}_"]
+    if p.action == "set_frontmatter":
+        bits.append("set " + ", ".join(f"{k}={v}" for k, v in (pl.get("set") or {}).items()))
+    elif p.action == "add_link":
+        bits.append(f"link to [[{pl.get('link', '')}]]")
+    elif p.action == "add_addendum":
+        bits.append(f"addendum from {pl.get('source', '?')}" + (f", section '{pl['section']}'" if pl.get("section") else "")
+                    + (f", impact {pl['impact']}" if pl.get("impact") else "") + " (text not shown in Slack)")
+    return "• " + " | ".join(bits) + f"\n   {_short(p.reason)}"
+
+
+def build_details_messages(label: str, ps: list[Proposal], chunk: int = 600, per_message: int = 40) -> list[tuple[str, list[dict]]]:
+    """The full list for one group. Slack collapses any text block over ~700 characters behind "Show more", so the list is
+    split into short blocks (each fully visible) and into as many thread replies as needed (Slack allows 50 blocks each)."""
+    texts, cur = [], f"*{label}* ({len(ps)} proposals)\n"
+    for p in ps:
+        line = detail_line(p)[:500]
+        if len(cur) + len(line) + 1 > chunk:
+            texts.append(cur); cur = ""
+        cur += line + "\n"
+    texts.append(cur)
+    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": t}} for t in texts]
+    return [(f"Details: {label}", blocks[i:i + per_message]) for i in range(0, len(blocks), per_message)]
+
+
 def build_proposals_message(wf_id: str, proposals: list[Proposal], cfg: DriftConfig) -> tuple[str, list[dict]]:
     vis, hidden = split_visible(proposals, cfg)
     groups: dict[str, list[Proposal]] = {}
@@ -68,17 +115,16 @@ def build_proposals_message(wf_id: str, proposals: list[Proposal], cfg: DriftCon
     blocks: list[dict] = [{"type": "header", "text": {"type": "plain_text", "text": text[:150]}},
                           {"type": "context", "elements": [{"type": "mrkdwn", "text": f"workflow `{wf_id}`"}]}]
     for label, ps in ordered[:MAX_GROUPS]:
-        lines = [f"• *{_title(p.target)}*: {_short(p.reason)}" for p in ps[:MAX_LINES]]
-        if len(ps) > MAX_LINES:
-            lines.append(f"…and {len(ps) - MAX_LINES} more")
-        body = f"*{label}* ({len(ps)})\n" + "\n".join(lines)
+        body = f"*{label}* ({len(ps)})\n" + _group_body(ps)
         value = json.dumps({"wf": wf_id, "g": label})[:1900]
         blocks += [{"type": "section", "text": {"type": "mrkdwn", "text": body[:2900]}},
                    {"type": "actions", "elements": [
                        {"type": "button", "text": {"type": "plain_text", "text": f"Approve all {len(ps)}"}, "style": "primary",
                         "action_id": "gardener_approve", "value": value},
                        {"type": "button", "text": {"type": "plain_text", "text": "Reject all"}, "style": "danger",
-                        "action_id": "gardener_reject", "value": value}]}]
+                        "action_id": "gardener_reject", "value": value},
+                       {"type": "button", "text": {"type": "plain_text", "text": "Details"},
+                        "action_id": "gardener_details", "value": value}]}]
     notes = []
     if len(ordered) > MAX_GROUPS:
         notes.append(f"{len(ordered) - MAX_GROUPS} more group(s): `python -m gardener.approve list {wf_id}`")
