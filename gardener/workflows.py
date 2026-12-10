@@ -55,6 +55,7 @@ class ReorgInput:
     opensearch_index: str = "obsidian_notes"
     min_score: float = 0.25
     max_links_per_note: int = 5
+    search_backend: str = ""  # local | opensearch ("" = opensearch if opensearch_url else local)
 
 
 @dataclass
@@ -87,7 +88,8 @@ class ReorgPlanWorkflow:
         if inp.mode == "links":
             props = await workflow.execute_activity(
                 plan_links_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.opensearch_url,
-                                           inp.opensearch_index, inp.min_score, inp.max_links_per_note],
+                                           inp.opensearch_index, inp.min_score, inp.max_links_per_note,
+                                           inp.search_backend],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30))
         else:
             props = await workflow.execute_activity(

@@ -53,17 +53,21 @@ class LocalSearcher:
         z = math.sqrt(sum(x * x for x in v.values())) or 1.0
         return {k: x / z for k, x in v.items()}
 
+    def exact_signals(self, note: Note, other: Note) -> tuple[float, float]:
+        """(lexical, backlink) for one pair: does `other`'s title appear verbatim in `note`, and does `other` already link to `note`."""
+        lex = 1.0 if len(other.title) >= 4 and re.search(rf"(?<!\w){re.escape(other.title.lower())}(?!\w)", note.body.lower()) else 0.0
+        back = 1.0 if other.title.lower() in self.inbound.get(note.title.lower(), set()) else 0.0
+        return lex, back
+
     def related(self, note: Note, limit: int = 10) -> list[Candidate]:
         a = self.vec[note.path]
-        text = note.body.lower()
         out: list[Candidate] = []
         for other in self.notes:
             if other.path == note.path:
                 continue
             b = self.vec[other.path]
             sem = sum(w * b.get(t, 0.0) for t, w in a.items())
-            lex = 1.0 if len(other.title) >= 4 and re.search(rf"(?<!\w){re.escape(other.title.lower())}(?!\w)", text) else 0.0
-            back = 1.0 if other.title.lower() in self.inbound.get(note.title.lower(), set()) else 0.0
+            lex, back = self.exact_signals(note, other)
             score = min(1.0, self.W_SEM * sem + self.W_LEX * lex + self.W_BACK * back)
             if score > 0:
                 out.append(Candidate(other.title, round(score, 3), {"semantic": round(sem, 3), "lexical": lex, "backlink": back}))
@@ -130,16 +134,28 @@ class OpenSearchSearcher:
 
     def related(self, note: Note, limit: int = 10) -> list[Candidate]:
         sem, top = self._semantic(note, limit * 3), self._topical(note, limit * 3)
-        local = {c.target.lower(): c for c in self.local.related(note, limit=len(self.by_path))}
         out: list[Candidate] = []
         for path in set(sem) | set(top):
             other = self.by_path.get(path)
             if other is None or other.path == note.path:
                 continue  # not in this vault (stale index entry) or itself
-            loc = local.get(other.title.lower())
-            lex = loc.signals["lexical"] if loc else 0.0
-            back = loc.signals["backlink"] if loc else 0.0
+            lex, back = self.local.exact_signals(note, other)  # only for index candidates, not the whole vault
             sg = {"semantic": round(sem.get(path, 0.0), 3), "topical": round(top.get(path, 0.0), 3), "lexical": lex, "backlink": back}
             score = min(1.0, self.W_SEM * sg["semantic"] + self.W_TOP * sg["topical"] + self.W_LEX * lex + self.W_BACK * back)
             out.append(Candidate(other.title, round(score, 3), sg))
         return sorted(out, key=lambda c: -c.score)[:limit]
+
+
+BACKENDS = ("local", "opensearch")  # "sqlite" joins in phase 1
+
+
+def make_searcher(backend: str, notes: list[Note], *, opensearch_url: str = "", opensearch_index: str = "obsidian_notes") -> Searcher:
+    """Pick a search backend. An empty `backend` keeps the old behaviour: OpenSearch if a URL is given, else local."""
+    backend = backend or ("opensearch" if opensearch_url else "local")
+    if backend == "local":
+        return LocalSearcher(notes)
+    if backend == "opensearch":
+        if not opensearch_url:
+            raise ValueError("search_backend='opensearch' needs opensearch_url")
+        return OpenSearchSearcher(opensearch_url, opensearch_index, notes)
+    raise ValueError(f"unknown search_backend {backend!r}; expected one of {BACKENDS}")

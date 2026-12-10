@@ -10,7 +10,7 @@ from .applier import apply_add_link, apply_move
 from .settle import check_settled, find_conflicts
 from .snapshot import snapshot
 from .planner import parse_rules, plan_links, plan_reorg, validate
-from .search import LocalSearcher, OpenSearchSearcher
+from .search import make_searcher
 from .vault import scan_vault
 
 
@@ -72,8 +72,8 @@ async def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: f
 
 @activity.defn
 async def plan_links_activity(vault_path: str, cfg: DriftConfig, opensearch_url: str, index: str,
-                              min_score: float, max_per_note: int) -> list[Proposal]:
-    """Read-only. Uses OpenSearch if a URL is given, else the local stand-in searcher."""
+                              min_score: float, max_per_note: int, search_backend: str = "") -> list[Proposal]:
+    """Read-only. Backend per `search_backend`; empty keeps the old rule (OpenSearch if a URL is given, else local)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    searcher = OpenSearchSearcher(opensearch_url, index, notes) if opensearch_url else LocalSearcher(notes)
+    searcher = make_searcher(search_backend, notes, opensearch_url=opensearch_url, opensearch_index=index)
     return plan_links(notes, searcher, min_score, max_per_note)
