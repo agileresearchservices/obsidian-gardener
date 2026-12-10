@@ -35,5 +35,5 @@ def scan_vault(root: str, ignore_dirs: list[str]) -> list[Note]:
         rel = p.relative_to(base)
         if any(part in ignore for part in rel.parts[:-1]):
             continue
-        notes.append(parse_note(rel.as_posix(), p.read_text(encoding="utf-8", errors="replace")))
+        notes.append(parse_note(rel.as_posix(), p.read_text(encoding="utf-8-sig", errors="replace")))  # utf-8-sig: a BOM must not hide the frontmatter
     return notes

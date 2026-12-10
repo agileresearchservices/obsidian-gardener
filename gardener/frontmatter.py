@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 import yaml
 from .models import DriftConfig, Note, Proposal
-from .rawio import read_raw, write_raw
+from .rawio import SkipFile, load, save
 
 _FM = re.compile(r"\A---\n(.*?)\n---\n?", re.S)
 _MISSING = object()
@@ -82,7 +82,11 @@ def apply_set_frontmatter(vault: str, p: Proposal) -> str:
     path = Path(vault) / p.target
     if not path.exists():
         return "skipped:source_missing"
-    text = read_raw(path)
+    try:
+        tf = load(path)
+    except SkipFile as e:
+        return f"skipped:{e.reason}"
+    text = tf.text  # LF-only view; save() restores the file's own line endings and BOM
     setv: dict = p.payload["set"]
     expect: dict = p.payload.get("expect", {})
     m = _FM.match(text)
@@ -117,5 +121,5 @@ def apply_set_frontmatter(vault: str, p: Proposal) -> str:
         ok = False
     if not ok:
         return "skipped:verify_failed"  # never write something we can't read back as intended
-    write_raw(path, new_text)
+    save(path, tf, new_text)
     return "applied"

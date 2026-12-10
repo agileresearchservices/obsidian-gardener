@@ -6,7 +6,8 @@ from pathlib import Path
 
 def _git(git_dir: str, vault: str, *args: str) -> str:
     cmd = ["git", "--git-dir", git_dir, "--work-tree", vault, "-c", "user.name=gardener",
-           "-c", "user.email=gardener@localhost", "-c", "core.quotepath=off", *args]
+           "-c", "user.email=gardener@localhost", "-c", "core.quotepath=off",
+           "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.eol=lf", *args]  # byte-exact snapshots
     return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
 
 
@@ -18,6 +19,9 @@ def snapshot(git_dir: str, vault: str, label: str) -> str:
         subprocess.run(["git", "init", "-q", "--bare", str(gd)], check=True)
         (gd / "info").mkdir(exist_ok=True)
         (gd / "info" / "exclude").write_text(".obsidian/workspace*.json\n.trash/\n*.icloud\n")
+    # info/attributes outranks any .gitattributes inside the vault: never convert line endings or filter content
+    (gd / "info").mkdir(exist_ok=True)
+    (gd / "info" / "attributes").write_text("* -text -eol -filter -diff\n")
     _git(git_dir, vault, "add", "-A")
     _git(git_dir, vault, "commit", "-q", "--allow-empty", "-m", label)
     return _git(git_dir, vault, "rev-parse", "HEAD")

@@ -1,10 +1,11 @@
 """The only code that writes to the vault. Idempotent so Temporal retries are safe."""
 from __future__ import annotations
-import re
+import logging, re
 from pathlib import Path
 from .models import Proposal
-from .rawio import read_raw, write_raw
+from .rawio import SkipFile, load, save
 
+log = logging.getLogger(__name__)
 _LINK = re.compile(r"(\[\[)([^\]|#]+)((?:#[^\]|]*)?(?:\|[^\]]*)?\]\])")
 
 
@@ -36,10 +37,14 @@ def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", 
     for md in root.rglob("*.md"):
         if set(ignore) & set(md.relative_to(root).parts):
             continue
-        t = read_raw(md)
-        n = rewrite_links(t, p.target, p.payload["to"])
-        if n != t:
-            write_raw(md, n)
+        try:
+            tf = load(md)
+        except SkipFile as e:
+            log.warning("not rewriting links in %s (%s)", md.relative_to(root), e.reason)  # can't edit it safely
+            continue
+        n = rewrite_links(tf.text, p.target, p.payload["to"])
+        if n != tf.text:
+            save(md, tf, n)
     return "applied"
 
 
@@ -52,14 +57,17 @@ def apply_add_link(vault: str, p: Proposal) -> str:
     if not path.exists():
         return "skipped:source_missing"
     link = f"[[{p.payload['link']}]]"
-    text = read_raw(path)
+    try:
+        tf = load(path)
+    except SkipFile as e:
+        return f"skipped:{e.reason}"
+    text = tf.text
     if link in text:
         return "already_applied"
-    nl = "\r\n" if "\r\n" in text else "\n"  # match the note's own line endings
-    body = text.rstrip("\r\n")
+    body = text.rstrip("\n")
     if _REL.search(text):
-        text = body + f"{nl}- {link}{nl}"  # Related must be the last section
+        text = body + f"\n- {link}\n"  # Related must be the last section
     else:
-        text = body + f"{nl}{nl}## Related{nl}- {link}{nl}"
-    write_raw(path, text)
+        text = body + f"\n\n## Related\n- {link}\n"
+    save(path, tf, text)
     return "applied"

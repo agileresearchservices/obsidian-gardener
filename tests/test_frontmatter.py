@@ -68,10 +68,10 @@ def test_apply_refuses_when_unsafe(tmp_path):
     assert apply_set_frontmatter(str(tmp_path), prop("changed.md", {"status": "current"}, {"status": None})) == "skipped:changed_since_plan"
     write(tmp_path, "bad.md", "---\nkey: [unclosed\n---\nb\n")
     assert apply_set_frontmatter(str(tmp_path), prop("bad.md", {"status": "current"}, {"status": None})) == "skipped:invalid_frontmatter"
-    crlf = write(tmp_path, "crlf.md", "---\r\nstatus: x\r\n---\r\nb\r\n")
-    before = crlf.read_bytes()
-    assert apply_set_frontmatter(str(tmp_path), prop("crlf.md", {"tags": ["a"]}, {"tags": None})) == "skipped:unsupported_frontmatter"
-    assert crlf.read_bytes() == before  # no second block stacked on top
+    unterminated = write(tmp_path, "open.md", "---\nstatus: x\nbody without closing fence\n")
+    before = unterminated.read_bytes()
+    assert apply_set_frontmatter(str(tmp_path), prop("open.md", {"tags": ["a"]}, {"tags": None})) == "skipped:unsupported_frontmatter"
+    assert unterminated.read_bytes() == before  # no second block stacked on top
     assert apply_set_frontmatter(str(tmp_path), prop("nope.md", {"status": "x"}, {})) == "skipped:source_missing"
 
 
