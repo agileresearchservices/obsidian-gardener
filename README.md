@@ -37,3 +37,15 @@ edited notes, have Claude extract each one's decisions, search for older notes t
 `superseded_by` frontmatter. `status` is deliberately not used: vaults often use it for something else (e.g. `unread`).
 Each changed note sends its first 4000 chars plus 900 chars of each candidate to the Anthropic API. Gardener's own
 addenda never count as changes. A failed note is retried next run; approved addenda are idempotent (marker comment).
+
+## Running it
+```
+temporal server start-dev                      # or any Temporal server; TEMPORAL_ADDRESS overrides localhost:7233
+GARDENER_ROLE=control python -m gardener.worker
+python -m gardener.preflight --vault ~/Temporal --backend sqlite --sqlite-path ~/.gardener/index.db --llm --write ...
+python -m gardener.run propagate --vault ~/Temporal --backend sqlite --apply      # runs pre-flight first, then starts
+python -m gardener.approve list <workflow-id>   |   python -m gardener.approve yes <workflow-id> 'addendum:*'
+```
+`--home` (default `~/.gardener`) holds the SQLite index, verdict cache, propagation state and git snapshots; none of it
+lives in the vault. Propagation addenda go at the end of the section Claude names (falling back to before `## Related`).
+Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is the precise filter there, so recall matters.

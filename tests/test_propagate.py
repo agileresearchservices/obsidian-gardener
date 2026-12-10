@@ -191,3 +191,49 @@ def test_judge_prompt_shows_passages_not_just_the_head():
     long_old = parse_note("Old.md", "# Old\n" + "intro\n" * 5 + "\n".join(f"filler line {i}" for i in range(200)) + "\nApprovals are handled by Alice only.\n")
     PropagationJudge(client=C()).judge(notes_of()[0], [long_old])
     assert "Approvals are handled by Alice only." in seen["p"]
+
+
+DOC = ("---\ntitle: Hub\n---\n# Hub\nIntro.\n\n## Timeline\n| Week of Dec 7 | Laptop ships |\n\n### Details\nSub text.\n\n"
+       "```\n## Timeline\n```\n\n## Contacts\n- IT: it@x\n\n## Related\n- [[Other]]\n")
+
+
+def _addendum(section):
+    return Proposal("a", "add_addendum", "n.md", "r", {"source": "S", "date": "2026-12-10", "text": "Ships Dec 11.", "marker": "abc123def456",
+                                                       "section": section, "frontmatter": None})
+
+
+def test_addendum_goes_to_end_of_named_section_including_subsections(tmp_path):
+    from gardener.propagate import find_section_end
+    (tmp_path / "n.md").write_text(DOC)
+    assert apply_add_addendum(str(tmp_path), _addendum("Timeline")) == "applied"
+    out = (tmp_path / "n.md").read_text()
+    assert out.index("Sub text.") < out.index("[!update]") < out.index("## Contacts")  # after ### Details, before the next ## section
+    assert "```\n## Timeline\n```" in out  # fenced heading untouched
+    assert out.endswith("## Related\n- [[Other]]\n") and out.count("\n\n\n") == 0
+    assert find_section_end(DOC, "Nope") is None and find_section_end(DOC, "") is None
+
+
+def test_section_at_eof_unknown_section_and_crlf(tmp_path):
+    (tmp_path / "n.md").write_text("# T\n\n## Last\nline\n")
+    assert apply_add_addendum(str(tmp_path), _addendum("last")) == "applied"
+    assert (tmp_path / "n.md").read_text() == "# T\n\n## Last\nline\n\n> [!update] Update 2026-12-10\n> Ships Dec 11. See [[S]].\n<!-- gardener:addendum:abc123def456 -->\n"
+    (tmp_path / "m.md").write_text(DOC)
+    q = _addendum("Made Up"); q.target = "m.md"
+    assert apply_add_addendum(str(tmp_path), q) == "applied"
+    out = (tmp_path / "m.md").read_text()
+    assert out.index("[!update]") < out.index("## Related") and out.index("[!update]") > out.index("## Contacts")  # fallback: before Related
+    (tmp_path / "c.md").write_bytes(DOC.replace("\n", "\r\n").encode())
+    r = _addendum("Timeline"); r.target = "c.md"
+    assert apply_add_addendum(str(tmp_path), r) == "applied"
+    raw = (tmp_path / "c.md").read_bytes()
+    assert raw.count(b"\r\n") == raw.count(b"\n") and raw.count(b"\r\n") > 0
+
+
+def test_proposal_drops_a_section_the_note_does_not_have():
+    ns = notes_of()
+    j = FakeJudge(["d"], [Impact("Ops Process", "updates", "A.", "r", section="Nonexistent"), ])
+    props, _ = plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process"]), j, "d", 0.3)
+    assert props[0].payload["section"] == ""
+    j = FakeJudge(["d"], [Impact("Ops Process", "updates", "A.", "r", section="Related")])
+    props, _ = plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process"]), j, "d", 0.3)
+    assert props[0].payload["section"] == "Related"

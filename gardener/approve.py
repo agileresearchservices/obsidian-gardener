@@ -12,7 +12,9 @@ async def main(argv: list[str]) -> None:
     pending = await h.query(ReorgPlanWorkflow.pending)
     if argv[0] == "list":
         for p in pending:
-            print(f"{p.id}\t{p.confidence}\t{p.reason}\t-> {p.payload.get('to')}")
+            d = p.payload
+            what = (d.get("to") or d.get("text") or (f"set {d['set']}" if "set" in d else "") or str(d.get("link", ""))) if p.action != "add_addendum" else f"[{d['impact']}] {d['text']}"
+            print(f"{p.id}\t{p.action}\t{p.confidence}\t{p.reason}\n\t-> {what}")
         return
     ids = []
     for pat in argv[2:]:

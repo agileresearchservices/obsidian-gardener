@@ -1,0 +1,60 @@
+"""Start a Gardener run (after a pre-flight check) and print its workflow id.
+
+  python -m gardener.run propagate --vault ~/Temporal --backend sqlite --llm claude-haiku-5-5 --apply
+  python -m gardener.run links|frontmatter|reorg ...        --home ~/.gardener holds index, state, cache and snapshots
+
+Then review with `python -m gardener.approve list <id>` and approve with `... yes <id> <proposal-id>...`.
+Nothing is written to the vault unless --apply is given AND proposals are approved."""
+from __future__ import annotations
+import argparse, asyncio, os, sys, uuid
+from pathlib import Path
+from temporalio.client import Client
+from . import preflight
+from .workflows import SLOW_QUEUE, ReorgInput, ReorgPlanWorkflow
+
+
+def build_input(a: argparse.Namespace) -> ReorgInput:
+    home = Path(a.home).expanduser()
+    return ReorgInput(
+        vault_path=str(Path(a.vault).expanduser()), mode=a.mode, search_backend=a.backend,
+        sqlite_path=str(home / "index.db") if a.backend == "sqlite" else "",
+        ollama_url=a.ollama_url if a.backend == "sqlite" else "", llm_model=a.llm or "",
+        llm_cache_path=str(home / "verdicts.db") if a.llm else "",
+        state_path=str(home / "state.db") if a.mode == "propagate" else "",
+        git_dir=str(home / "snapshots.git") if a.apply else "", min_score=a.min_score,
+        propagate_include_existing=a.include_existing)
+
+
+async def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("mode", choices=["reorg", "links", "frontmatter", "propagate"])
+    ap.add_argument("--vault", required=True)
+    ap.add_argument("--home", default="~/.gardener")
+    ap.add_argument("--backend", default="local", choices=["local", "opensearch", "sqlite"])
+    ap.add_argument("--ollama-url", default="http://localhost:11434")
+    ap.add_argument("--llm", default="", metavar="MODEL", help="have Claude judge proposals (sends note excerpts to the Anthropic API)")
+    ap.add_argument("--apply", action="store_true", help="apply approved proposals (needs the write worker)")
+    ap.add_argument("--min-score", type=float, default=None)
+    ap.add_argument("--include-existing", action="store_true", help="propagate: treat every note as changed on the first run")
+    ap.add_argument("--skip-preflight", action="store_true")
+    a = ap.parse_args(argv)
+    uses_llm = bool(a.llm) or a.mode == "propagate"
+    if a.mode == "propagate" and not a.llm:
+        a.llm = "claude-haiku-5-5"
+    inp = build_input(a)
+    if not a.skip_preflight:
+        checks = await preflight.run(inp.vault_path, a.backend, inp.sqlite_path, a.ollama_url, "nomic-embed-text", uses_llm,
+                                     a.llm or "claude-haiku-5-5", a.apply, inp.state_path, inp.llm_cache_path, inp.git_dir)
+        print(preflight.render(checks))
+        if any(c.level == preflight.FAIL for c in checks):
+            print("\nNOT READY; nothing started.")
+            return 1
+    client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
+    wid = f"gardener-{a.mode}-{uuid.uuid4().hex[:8]}"
+    await client.start_workflow(ReorgPlanWorkflow.run, inp, id=wid, task_queue=SLOW_QUEUE)
+    print(f"\nstarted {wid}\n  review: python -m gardener.approve list {wid}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main(sys.argv[1:])))

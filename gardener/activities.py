@@ -9,7 +9,7 @@ from .drift import detect_drift, render_report
 from .models import DriftConfig, DriftReport, Finding, PropagationPlan, Proposal
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
-from .propagate import ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
+from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
 from .snapshot import snapshot
 from .planner import parse_rules, plan_links, plan_reorg, validate
@@ -196,8 +196,8 @@ async def plan_propagation_activity(vault_path: str, cfg: DriftConfig, changed: 
     notes = scan_vault(vault_path, cfg.ignore_dirs)
     searcher = make_searcher(search_backend, notes, opensearch_url=opensearch_url, opensearch_index=opensearch_index,
                              sqlite_path=sqlite_path, embed=_embedder(ollama_url, embed_model))
-    if min_score is None:
-        min_score = getattr(searcher, "default_min_score", 0.25)
+    if min_score is None:  # recall matters here (Claude is the precise filter), so the floor is well below the link-planning default
+        min_score = getattr(searcher, "default_min_score", 0.25) * PROPAGATION_RECALL
     props, processed = plan_propagation(notes, changed, searcher, PropagationJudge(model or DEFAULT_MODEL), today, min_score)
     return PropagationPlan(props, processed)
 

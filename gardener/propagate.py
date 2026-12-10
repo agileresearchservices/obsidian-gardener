@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 LIFECYCLE_KEY, UPDATED_KEY, SUPERSEDED_BY_KEY = "lifecycle", "updated", "superseded_by"
 MANAGED_KEYS = {LIFECYCLE_KEY, UPDATED_KEY, SUPERSEDED_BY_KEY}
 IMPACTS = ("none", "updates", "outdated", "superseded")
+PROPAGATION_RECALL = 0.35  # candidate floor = the backend's link min_score x this (sqlite 0.45 -> ~0.16); a buried-but-affected note scored 0.30
 _BLOCK = re.compile(r"(?:^>.*\n)+<!-- gardener:addendum:[0-9a-f]+ -->\n?", re.M)
 
 
@@ -97,8 +98,8 @@ SCHEMA = {
         "impacts": {"type": "array", "items": {
             "type": "object",
             "properties": {"target": {"type": "string"}, "impact": {"type": "string", "enum": list(IMPACTS)},
-                           "addendum": {"type": "string"}, "reason": {"type": "string"}},
-            "required": ["target", "impact", "addendum", "reason"], "additionalProperties": False}},
+                           "addendum": {"type": "string"}, "section": {"type": "string"}, "reason": {"type": "string"}},
+            "required": ["target", "impact", "addendum", "section", "reason"], "additionalProperties": False}},
     },
     "required": ["decisions", "impacts"], "additionalProperties": False,
 }
@@ -116,7 +117,10 @@ to the source, each tagged [section heading]; the rest of the candidate is not s
    - outdated: a main claim of the candidate is now wrong.
    - superseded: the source replaces the candidate entirely.
    addendum: one or two plain, factual sentences for the candidate's reader, starting with what changed (for example
-   "Approvals now go through X instead of Y."). Empty string when impact is none. reason: one sentence on why.
+   "Approvals now go through X instead of Y."). Empty string when impact is none.
+   section: the exact heading text (no # characters) of the candidate section the addendum belongs under, copied from the
+   [section] tag of the passage it corrects; empty string if unsure or the whole note is affected.
+   reason: one sentence on why.
 
 Rules: only report an impact when a specific statement in the candidate is contradicted, replaced or updated by a specific
 decision in the source. Sharing a topic, project or people is not an impact. Do not speculate. Do not repeat sensitive
@@ -169,6 +173,7 @@ class Impact:
     impact: str
     addendum: str
     reason: str
+    section: str = ""
 
 
 class PropagationJudge:
@@ -188,7 +193,7 @@ class PropagationJudge:
         if resp.stop_reason == "refusal":
             raise RuntimeError(f"model refused ({getattr(resp.stop_details, 'category', None)})")
         data = json.loads(next(b.text for b in resp.content if b.type == "text"))
-        return data["decisions"], [Impact(i["target"], i["impact"], i["addendum"].strip(), i["reason"].strip()) for i in data["impacts"]]
+        return data["decisions"], [Impact(i["target"], i["impact"], i["addendum"].strip(), i["reason"].strip(), i.get("section", "").strip()) for i in data["impacts"]]
 
 
 def _marker(target: Note, source: Note) -> str:
@@ -238,14 +243,48 @@ def _proposal(src: Note, target: Note, score: float, im: Impact, today: str) -> 
         setv[SUPERSEDED_BY_KEY] = f"[[{src.title}]]"
     expect = {k: target.frontmatter.get(k) for k in setv}
     expect = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in expect.items()}
+    section = im.section if find_section_end(target.body, im.section) is not None else ""  # never trust a made-up heading
     return Proposal(
         id=f"addendum:{target.path}<-{src.path}:{marker}", action="add_addendum", target=target.path,
         reason=f"{src.title}: {im.reason}", confidence=round(score, 2),
-        payload={"source": src.title, "date": today, "text": im.addendum, "impact": im.impact, "marker": marker,
+        payload={"source": src.title, "date": today, "text": im.addendum, "impact": im.impact, "marker": marker, "section": section,
                  "frontmatter": {"set": setv, "expect": expect}})
 
 
 # --- the writer ---
+
+_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+
+
+def find_section_end(text: str, section: str) -> int | None:
+    """Offset just after the last non-blank line of the section headed `section` (case-insensitive), i.e. before the
+    next heading of the same or a higher level (or EOF). None when there is no such heading. Fenced code is skipped."""
+    if not section.strip():
+        return None
+    want = section.strip().lstrip("#").strip().lower()
+    pos, level, in_fence, end = 0, None, False, None
+    for line in text.splitlines(keepends=True):
+        start, pos = pos, pos + len(line)
+        if line.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            if level is not None:
+                end = pos  # fence lines are section content; never insert inside a fenced block
+            continue
+        if in_fence:
+            if level is not None:
+                end = pos
+            continue
+        m = None if in_fence else _HEADING.match(line.rstrip("\n"))
+        if level is None:
+            if m and m.group(2).strip().lower() == want:
+                level, end = len(m.group(1)), pos
+            continue
+        if m and len(m.group(1)) <= level:
+            break
+        if line.strip():
+            end = pos
+    return end
+
 
 def _callout(p: Proposal) -> str:
     d = p.payload
@@ -271,7 +310,11 @@ def apply_add_addendum(vault: str, p: Proposal) -> str:
     else:
         block = _callout(p)
         m = re.search(r"^## Related\s*$", tf.text, re.M)
-        if m:
+        at = find_section_end(tf.text, p.payload.get("section", ""))
+        if at is not None:
+            rest = tf.text[at:]
+            text = tf.text[:at].rstrip("\n") + "\n\n" + block + ("\n\n" + rest.lstrip("\n") if rest.strip() else "\n")
+        elif m:
             text = tf.text[:m.start()].rstrip("\n") + "\n\n" + block + "\n\n" + tf.text[m.start():]
         else:
             text = tf.text.rstrip("\n") + "\n\n" + block + "\n"
