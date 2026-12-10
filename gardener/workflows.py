@@ -144,7 +144,7 @@ class ReorgPlanWorkflow:
                   inp.opensearch_url, inp.opensearch_index, inp.min_score, inp.llm_model, workflow.now().strftime("%Y-%m-%d")],
             task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=30), retry_policy=RetryPolicy(maximum_attempts=2))
         await workflow.execute_activity(  # proposals are now durable in this workflow: don't re-propose these changes
-            mark_seen_activity, args=[inp.vault_path, cfg, inp.state_path, plan.processed],
+            mark_seen_activity, args=[inp.state_path, plan.processed],
             task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=5))
         return plan.proposals
 

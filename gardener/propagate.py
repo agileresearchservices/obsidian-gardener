@@ -55,6 +55,11 @@ class ChangeStore:
         self.db.executemany("insert or replace into seen values (?,?)", [(n.path, change_hash(n)) for n in notes])
         self.db.commit()
 
+    def mark_hashes(self, hashes: dict[str, str]) -> None:
+        """Record exactly the (path, hash) pairs that were judged, never whatever is on disk now."""
+        self.db.executemany("insert or replace into seen values (?,?)", list(hashes.items()))
+        self.db.commit()
+
     def forget(self, paths) -> None:
         self.db.executemany("delete from seen where path=?", [(p,) for p in paths])
         self.db.commit()
@@ -201,12 +206,13 @@ def _marker(target: Note, source: Note) -> str:
 
 
 def plan_propagation(notes: list[Note], changed_paths: list[str], searcher, judge, today: str, min_score: float,
-                     max_candidates: int = 8) -> tuple[list[Proposal], list[str]]:
-    """(proposals, processed_paths). A changed note whose judging fails is NOT in processed_paths, so it is retried."""
+                     max_candidates: int = 8) -> tuple[list[Proposal], dict[str, str]]:
+    """(proposals, {path: change_hash judged}). A changed note whose judging fails is NOT in the dict, so it is retried;
+    the hash is of the exact text that was judged, so an edit made while judging is still detected next run."""
     by_path = {n.path: n for n in notes}
     by_title = {n.title.lower(): n for n in notes}
     proposals: list[Proposal] = []
-    processed: list[str] = []
+    processed: dict[str, str] = {}
     for path in changed_paths:
         src = by_path.get(path)
         if src is None:
@@ -227,7 +233,7 @@ def plan_propagation(notes: list[Note], changed_paths: list[str], searcher, judg
                         if hit is None or im.impact not in IMPACTS or im.impact == "none" or not im.addendum:
                             continue
                         proposals.append(_proposal(src, hit[0], hit[1], im, today))
-            processed.append(path)
+            processed[path] = change_hash(src)
         except Exception as e:
             log.warning("propagation failed for %s (%s); will retry next run", path, e)
     return proposals, processed

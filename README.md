@@ -35,7 +35,8 @@ prompt re-judges automatically, entries expire after 90 days, and failed or expi
 edited notes, have Claude extract each one's decisions, search for older notes they affect, and propose a dated
 `> [!update]` addendum (placed before a trailing `## Related`) plus `updated` / `lifecycle` (`stale` | `superseded`) /
 `superseded_by` frontmatter. `status` is deliberately not used: vaults often use it for something else (e.g. `unread`).
-Each changed note sends its first 4000 chars plus 900 chars of each candidate to the Anthropic API. Gardener's own
+Per changed note, Gardener sends the Anthropic API its first 4000 chars plus, for each of up to 8 candidates, a 300-char
+intro and up to 1800 chars of the passages most related to it (at most about 20,800 chars per changed note). Gardener's own
 addenda never count as changes. A failed note is retried next run; approved addenda are idempotent (marker comment).
 
 ## Running it

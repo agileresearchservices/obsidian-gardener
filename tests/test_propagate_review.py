@@ -42,7 +42,7 @@ def test_second_edit_of_source_does_not_stack_another_addendum():
     class J:
         def judge(self, s, c): return ["d"], [Impact("T", "updates", "Again.", "r")]
     props, done = plan_propagation([src, tgt], ["S.md"], Srch(), J(), "2026-12-10", 0.3)
-    assert props == [] and done == ["S.md"]
+    assert props == [] and list(done) == ["S.md"]
 
 
 def test_addendum_text_cannot_break_the_marker_comment(tmp_path):
@@ -52,3 +52,17 @@ def test_addendum_text_cannot_break_the_marker_comment(tmp_path):
     out = p.read_text()
     assert out.count("gardener:addendum:") == 1 and out.count("-->") == 1
     assert "> second line" in out
+
+
+def test_edit_made_while_judging_is_redetected(tmp_path):
+    """mark records the hash that was JUDGED, not what is on disk at mark time."""
+    store = ChangeStore(str(tmp_path / "s.db"))
+    v1 = parse_note("S.md", "---\ntitle: S\n---\nDecision one.\n")
+    detect_changes([v1], store)
+    v2 = parse_note("S.md", "---\ntitle: S\n---\nDecision one. Plus decision two.\n")
+    class Srch:
+        def related(self, n, limit): return []
+    props, judged = plan_propagation([v2], ["S.md"], Srch(), None, "d", 0.3)
+    v3 = parse_note("S.md", "---\ntitle: S\n---\nDecision one. Plus decision two. And three, typed during judging.\n")
+    store.mark_hashes(judged)  # what the activity now does
+    assert [n.path for n in detect_changes([v3], store)] == ["S.md"]

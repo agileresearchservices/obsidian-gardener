@@ -62,7 +62,7 @@ def test_plan_filters_and_builds_proposals():
         Impact("Ghost", "updates", "x", "not a candidate"),
         Impact("Ops Review", "updates", "x", "the source itself is never a candidate")])
     props, done = plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process", "Other", "Ops Review"]), judge, "2026-12-10", 0.3)
-    assert done == ["Meetings/Ops Review.md"] and len(props) == 1
+    assert list(done) == ["Meetings/Ops Review.md"] and len(props) == 1
     p = props[0]
     assert p.action == "add_addendum" and p.target == "Processes/Ops Process.md" and p.reason.startswith("Ops Review: ")
     assert p.payload["frontmatter"]["set"] == {"updated": "2026-12-10", "lifecycle": "superseded", "superseded_by": "[[Ops Review]]"}
@@ -72,11 +72,11 @@ def test_plan_filters_and_builds_proposals():
 def test_no_decisions_means_no_proposals_and_failures_are_retried():
     ns = notes_of()
     j = FakeJudge([], [Impact("Ops Process", "updates", "x", "r")])
-    assert plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process"]), j, "d", 0.3) == ([], ["Meetings/Ops Review.md"])
+    assert plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process"]), j, "d", 0.3) == ([], {"Meetings/Ops Review.md": change_hash(ns[0])})
     class Boom:
         def judge(self, s, c): raise RuntimeError("api down")
     props, done = plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process"]), Boom(), "d", 0.3)
-    assert props == [] and done == []  # not processed -> not marked seen -> retried next run
+    assert props == [] and done == {}  # not processed -> not marked seen -> retried next run
 
 
 def addendum(**kw):

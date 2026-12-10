@@ -53,4 +53,4 @@ class DriftReport:
 @dataclass
 class PropagationPlan:
     proposals: list[Proposal]
-    processed: list[str]  # changed notes fully handled; only these are marked seen
+    processed: dict[str, str]  # path -> change_hash of the exact text judged; only these are marked seen

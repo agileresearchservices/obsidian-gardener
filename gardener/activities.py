@@ -191,8 +191,9 @@ async def plan_propagation_activity(vault_path: str, cfg: DriftConfig, changed: 
                                     ollama_url: str, embed_model: str, opensearch_url: str, opensearch_index: str,
                                     min_score: float | None, model: str, today: str) -> PropagationPlan:
     """Per changed note: find candidate older notes (same search backends as link planning), have Claude extract the
-    note's decisions and judge each candidate, and propose dated addenda. Sends the changed note's first 4000 chars
-    and 900 chars of each candidate to the Anthropic API."""
+    note's decisions and judge each candidate, and propose dated addenda. Sent to the Anthropic API per changed note:
+    its first 4000 chars, plus for each of up to 8 candidates a 300-char intro and up to 1800 chars of the passages most
+    related to the changed note (upper bound about 4000 + 8 x 2100 = 20,800 chars)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
     searcher = make_searcher(search_backend, notes, opensearch_url=opensearch_url, opensearch_index=opensearch_index,
                              sqlite_path=sqlite_path, embed=_embedder(ollama_url, embed_model))
@@ -203,10 +204,10 @@ async def plan_propagation_activity(vault_path: str, cfg: DriftConfig, changed: 
 
 
 @activity.defn
-async def mark_seen_activity(vault_path: str, cfg: DriftConfig, state_path: str, paths: list[str]) -> None:
+async def mark_seen_activity(state_path: str, judged: dict[str, str]) -> None:
+    """Record the hashes that were actually judged (not a fresh scan), so edits made during judging are re-detected."""
     store = ChangeStore(state_path)
     try:
-        want = set(paths)
-        store.mark([n for n in scan_vault(vault_path, cfg.ignore_dirs) if n.path in want])
+        store.mark_hashes(judged)
     finally:
         store.close()
