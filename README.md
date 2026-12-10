@@ -16,7 +16,10 @@ Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approv
 `ollama pull nomic-embed-text`. Without Ollama the index is FTS5-only.
 
 ## Claude link judging (Phase 2)
-Set `llm_model="claude-opus-5-5"` on a `mode="links"` `ReorgInput`. Run a worker that holds credentials:
+Set `llm_model="claude-haiku-5-5"` on a `mode="links"` `ReorgInput`. Default `llm_mode="batch"`: one Message Batch
+(50% price, usually done within an hour, 24h max) with a request per source note; the workflow polls on durable timers
+(`batch_poll_minutes`) and gives up after `batch_max_wait_hours`. `llm_mode="sync"` makes one request per note instead.
+Proposals need a judged value >= `llm_min_value` (default 4 of 5) to survive. Run a worker that holds credentials:
 `GARDENER_ROLE=llm python -m gardener.worker` (control also serves the LLM queue). Credentials: `ANTHROPIC_API_KEY`
-or `ant auth login`. Per note, only titles, tags and the first 700 chars of each note are sent; any failure keeps the
-heuristic proposal tagged "(unjudged)". Empty `llm_model` keeps everything local.
+or `ant auth login`. Per note, only titles, tags and the first 700 chars of each note are sent; a failed, refused or
+expired request keeps that note's heuristic proposals tagged "(unjudged)". Empty `llm_model` keeps everything local.

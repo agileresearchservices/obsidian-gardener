@@ -12,7 +12,8 @@ from .snapshot import snapshot
 from .planner import parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
-from .llm import AnthropicJudge, refine_link_proposals
+from .llm import (DEFAULT_MODEL, AnthropicJudge, BatchHandle, apply_verdicts, batch_status, fetch_batch_verdicts,
+                  refine_link_proposals, submit_link_batch)
 from .vault import scan_vault
 
 
@@ -105,4 +106,29 @@ async def judge_links_activity(vault_path: str, cfg: DriftConfig, proposals: lis
     """LLM filter over heuristic link proposals (needs ANTHROPIC_API_KEY or `ant auth login` on this worker).
     Sends only titles, tags and short excerpts. Falls back to the heuristic proposals per note on any failure."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    return refine_link_proposals(notes, proposals, AnthropicJudge(model or "claude-opus-5-5"))
+    return refine_link_proposals(notes, proposals, AnthropicJudge(model or DEFAULT_MODEL))
+
+
+def _anthropic():
+    import anthropic
+    return anthropic.Anthropic()  # ANTHROPIC_API_KEY or `ant auth login`
+
+
+@activity.defn
+async def submit_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str) -> BatchHandle | None:
+    """Submit one Message Batch (50% price, async) with a request per source note. None when there is nothing to judge."""
+    notes = scan_vault(vault_path, cfg.ignore_dirs)
+    return submit_link_batch(_anthropic(), notes, proposals, model or DEFAULT_MODEL)
+
+
+@activity.defn
+async def judge_batch_status_activity(batch_id: str) -> str:
+    return batch_status(_anthropic(), batch_id)
+
+
+@activity.defn
+async def collect_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal],
+                                       handle: BatchHandle, min_value: int = 4) -> list[Proposal]:
+    """Read finished batch results. Requests that errored or expired leave their note's proposals '(unjudged)'."""
+    notes = scan_vault(vault_path, cfg.ignore_dirs)
+    return apply_verdicts(notes, proposals, fetch_batch_verdicts(_anthropic(), handle), min_value)

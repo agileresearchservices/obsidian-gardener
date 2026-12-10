@@ -1,12 +1,13 @@
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from .activities import (apply_batch_activity, conflicts_activity, index_vault_activity, judge_links_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
-                             settle_activity, snapshot_activity, write_report)
+    from .activities import (apply_batch_activity, collect_judge_batch_activity, conflicts_activity, index_vault_activity, judge_batch_status_activity,
+                             judge_links_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
+                             settle_activity, snapshot_activity, submit_judge_batch_activity, write_report)
     from .models import DriftConfig, Proposal
 
 SLOW_QUEUE = "gardener-slow"
@@ -60,7 +61,11 @@ class ReorgInput:
     sqlite_path: str = ""  # sqlite backend: index file, keep it outside the vault
     ollama_url: str = ""  # sqlite backend: embeddings via Ollama; empty = FTS5-only
     embed_model: str = "nomic-embed-text"
-    llm_model: str = ""  # set (e.g. "claude-opus-5-5") to have Claude judge each link proposal; "" = heuristics only
+    llm_model: str = ""  # set (e.g. "claude-haiku-5-5") to have Claude judge each link proposal; "" = heuristics only
+    llm_mode: str = "batch"  # batch = Message Batches (50% cheaper, usually < 1h, durable polling) | sync = one request per note
+    batch_poll_minutes: int = 5
+    batch_max_wait_hours: int = 25  # batches expire after 24h; give up (keep heuristics) shortly after
+    llm_min_value: int = 4
 
 
 @dataclass
@@ -88,6 +93,31 @@ class ReorgPlanWorkflow:
     def pending(self) -> list["Proposal"]:
         return [p for p in self._props.values() if p.status == "pending"]
 
+    async def _judge(self, inp: "ReorgInput", props: list["Proposal"]) -> list["Proposal"]:
+        cfg = inp.config or DriftConfig()
+        if inp.llm_mode != "batch":
+            return await workflow.execute_activity(
+                judge_links_activity, args=[inp.vault_path, cfg, props, inp.llm_model],
+                task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=30), retry_policy=RetryPolicy(maximum_attempts=2))
+        handle = await workflow.execute_activity(
+            submit_judge_batch_activity, args=[inp.vault_path, cfg, props, inp.llm_model], task_queue=LLM_QUEUE,
+            start_to_close_timeout=timedelta(minutes=5), retry_policy=RetryPolicy(maximum_attempts=2))
+        if handle is None:
+            return props
+        deadline = workflow.now() + timedelta(hours=inp.batch_max_wait_hours)
+        while True:  # durable polling: survives worker restarts, holds no thread
+            status = await workflow.execute_activity(
+                judge_batch_status_activity, handle.batch_id, task_queue=LLM_QUEUE,
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=RetryPolicy(maximum_attempts=5))
+            if status == "ended":
+                break
+            if workflow.now() >= deadline:
+                return [replace(p, reason=p.reason + " (unjudged)") for p in props]
+            await workflow.sleep(timedelta(minutes=inp.batch_poll_minutes))
+        return await workflow.execute_activity(
+            collect_judge_batch_activity, args=[inp.vault_path, cfg, props, handle, inp.llm_min_value], task_queue=LLM_QUEUE,
+            start_to_close_timeout=timedelta(minutes=10), retry_policy=RetryPolicy(maximum_attempts=3))
+
     @workflow.run
     async def run(self, inp: ReorgInput) -> list["Proposal"]:
         if inp.mode == "links":
@@ -102,10 +132,7 @@ class ReorgPlanWorkflow:
                                            inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30))
             if inp.llm_model and props:
-                props = await workflow.execute_activity(
-                    judge_links_activity, args=[inp.vault_path, inp.config or DriftConfig(), props, inp.llm_model],
-                    task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=30),
-                    retry_policy=RetryPolicy(maximum_attempts=2))
+                props = await self._judge(inp, props)
         else:
             props = await workflow.execute_activity(
                 plan_reorg_activity, args=[inp.vault_path, inp.rules_note, inp.config or DriftConfig()],

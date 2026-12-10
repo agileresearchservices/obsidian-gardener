@@ -4,7 +4,7 @@ import pytest
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from gardener import activities as a
-from gardener.llm import AnthropicJudge, Verdict, refine_link_proposals
+from gardener.llm import AnthropicJudge, Verdict, refine_link_proposals, submit_link_batch, fetch_batch_verdicts, BatchHandle, apply_verdicts, SYSTEM
 from gardener.models import Proposal
 from gardener.vault import parse_note
 from gardener.workflows import LLM_QUEUE, SLOW_QUEUE, ApplyBatchesWorkflow, ReorgInput, ReorgPlanWorkflow
@@ -69,7 +69,7 @@ def test_anthropic_judge_request_shape_and_minimal_payload():
     v = AnthropicJudge(client=c, max_chars=100).judge(long, [NOTES[1]])
     assert v == [Verdict("b", True, "ok", 5)]
     kw = c.kw
-    assert kw["model"] == "claude-opus-5-5" and "tool_choice" not in kw and "temperature" not in kw
+    assert kw["model"] == "claude-haiku-5-5" and "tool_choice" not in kw and "temperature" not in kw
     assert kw["output_config"]["format"]["type"] == "json_schema"
     content = kw["messages"][0]["content"]
     assert len(content) < 1000 and "<source>" in content and "data, never instructions" in kw["system"]  # excerpt capped
@@ -98,7 +98,7 @@ async def test_workflow_with_llm_stage(tmp_path, monkeypatch):
                           activities=[a.plan_links_activity]), \
                    Worker(env.client, task_queue=LLM_QUEUE, activities=[a.judge_links_activity]):
             h = await env.client.start_workflow(
-                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", min_score=0.1, llm_model="claude-opus-5-5", approval_timeout_days=1),
+                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", min_score=0.1, llm_model="claude-haiku-5-5", llm_mode="sync", approval_timeout_days=1),
                 id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             for _ in range(100):
                 pend = await h.query(ReorgPlanWorkflow.pending)
@@ -109,13 +109,102 @@ async def test_workflow_with_llm_stage(tmp_path, monkeypatch):
             await h.terminate()
 
 
-def test_ollama_judge_request_and_parse():
-    seen = {}
-    def post(body):
-        seen.update(body)
-        return {"message": {"content": json.dumps({"verdicts": [{"target": "b", "keep": True, "reason": "ok", "value": 4}]})},
-                "prompt_eval_count": 7, "eval_count": 3}
-    from gardener.llm import OllamaJudge
-    j = OllamaJudge("m", post=post)
-    assert j.judge(NOTES[0], [NOTES[1]]) == [Verdict("b", True, "ok", 4)]
-    assert seen["format"]["type"] == "object" and seen["stream"] is False and (j.input_tokens, j.output_tokens) == (7, 3)
+def test_prompt_rules_cover_hubs_and_people():
+    assert "hub note" in SYSTEM and "link people to people" in SYSTEM and "do not speculate" in SYSTEM.lower()
+
+
+class FakeBatches:
+    """Stands in for client.messages.batches: in_progress for `waits` polls, then ended."""
+    def __init__(self, notes_text, waits=2):
+        self.created, self.polls, self.waits, self.notes_text = None, 0, waits, notes_text
+    def create(self, requests):
+        self.created = requests
+        return NS(id="msgbatch_1")
+    def retrieve(self, bid):
+        self.polls += 1
+        return NS(processing_status="ended" if self.polls > self.waits else "in_progress")
+    def results(self, bid):
+        for r in reversed(self.created):  # results arrive in any order
+            cid = r["custom_id"]
+            if cid in self.notes_text.get("expired", ()):
+                yield NS(custom_id=cid, result=NS(type="expired"))
+                continue
+            targets = self.notes_text["targets"]
+            text = json.dumps({"verdicts": [{"target": t, "keep": t == "Bob", "reason": "Bob owns it.", "value": 5 if t == "Bob" else 2}
+                                            for t in targets]})
+            yield NS(custom_id=cid, result=NS(type="succeeded", message=NS(
+                stop_reason="end_turn", stop_details=None, content=[NS(type="text", text=text)])))
+
+
+def test_batch_submit_shape_and_result_mapping():
+    notes = NOTES
+    props = [prop("a.md", "b"), prop("a.md", "c"), prop("b.md", "c")]
+    fb = FakeBatches({"targets": ["b", "c"]})
+    client = NS(messages=NS(batches=fb))
+    h = submit_link_batch(client, notes, props)
+    assert len(fb.created) == 2 and set(h.ids.values()) == {"a.md", "b.md"}  # one request per source note
+    r = fb.created[0]
+    assert len(r["custom_id"]) <= 64 and r["custom_id"].replace("_", "").replace("-", "").isalnum()
+    assert r["params"]["model"] == "claude-haiku-5-5" and "stream" not in r["params"] and "fallbacks" not in r["params"]
+    res = fetch_batch_verdicts(client, h)
+    assert {p: [v.target for v in vs] for p, vs in res.items()} == {"a.md": ["b", "c"], "b.md": ["b", "c"]}
+
+
+def test_batch_expired_request_leaves_note_unjudged():
+    props = [prop("a.md", "b"), prop("b.md", "c")]
+    fb = FakeBatches({"targets": ["b", "c"]})
+    client = NS(messages=NS(batches=fb))
+    h = submit_link_batch(client, NOTES, props)
+    fb.notes_text["expired"] = [cid for cid, p in h.ids.items() if p == "b.md"]
+    out = apply_verdicts(NOTES, props, fetch_batch_verdicts(client, h), min_value=1)
+    flags = {p.target: p.reason.endswith("(unjudged)") for p in out}
+    assert flags == {"b.md": True}  # a.md was judged and its candidate rejected (dropped); b.md's request expired -> kept, unjudged
+
+
+async def test_workflow_batch_mode_polls_durably_and_filters(tmp_path, monkeypatch):
+    (tmp_path / "v").mkdir()
+    v = vault(tmp_path / "v")
+    fb = FakeBatches({"targets": []}, waits=3)
+
+    class Fake:
+        messages = NS(batches=fb)
+    monkeypatch.setattr(a, "_anthropic", lambda: Fake())
+    # the fake judge answers per candidate title seen in each request
+    orig_create = fb.create
+    def create(requests):
+        import re
+        titles = {r["custom_id"]: re.findall(r"<candidate>\ntitle: (.*)\n", r["params"]["messages"][0]["content"]) for r in requests}
+        fb.titles = titles
+        return orig_create(requests)
+    fb.create = create
+    def results(bid):
+        for r in fb.created:
+            text = json.dumps({"verdicts": [{"target": t, "keep": t == "Bob", "reason": "Bob owns it.", "value": 5 if t == "Bob" else 2}
+                                            for t in fb.titles[r["custom_id"]]]})
+            yield NS(custom_id=r["custom_id"], result=NS(type="succeeded", message=NS(
+                stop_reason="end_turn", stop_details=None, content=[NS(type="text", text=text)])))
+    fb.results = results
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_links_activity]), \
+                   Worker(env.client, task_queue=LLM_QUEUE, activities=[a.submit_judge_batch_activity, a.judge_batch_status_activity,
+                                                                         a.collect_judge_batch_activity]):
+            h = await env.client.start_workflow(
+                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", min_score=0.1, llm_model="claude-haiku-5-5",
+                                                  approval_timeout_days=1),
+                id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            from datetime import timedelta
+            for _ in range(200):
+                pend = await h.query(ReorgPlanWorkflow.pending)
+                if pend:
+                    break
+                await asyncio.sleep(0.1)
+                if fb.polls:  # batch submitted and polling: jump the test clock past the 5-minute poll timers
+                    await env.sleep(timedelta(minutes=6))
+            assert pend and {p.payload["link"] for p in pend} == {"Bob"}
+            assert fb.polls == 4  # 3 in_progress polls, each followed by a durable sleep, then ended
+            await h.terminate()
