@@ -152,10 +152,27 @@ class SqliteSearcher:
     lexical (title mentioned verbatim), backlink. Without vectors the semantic weight is redistributed."""
     W_SEM, W_TOP, W_LEX, W_BACK = 0.45, 0.20, 0.25, 0.10
 
-    def __init__(self, index, notes: list[Note]) -> None:
+    def __init__(self, index, notes: list[Note], sem_floor: float | None = None, sem_ceil: float | None = None) -> None:
         self.index = index
         self.by_path = {n.path: n for n in notes}
         self.local = LocalSearcher(notes)  # exact-name + backlink signals
+        # Embedding cosines sit in a narrow band (nomic: ~0.4-0.85), so raw values overstate weak matches. Stretch
+        # [floor, ceil] onto [0, 1]; by default taken from this vault's own score distribution (p10 / p95).
+        if (sem_floor is None or sem_ceil is None) and index.vectors_enabled:
+            f, c = self.calibrate(notes)
+            sem_floor, sem_ceil = f if sem_floor is None else sem_floor, c if sem_ceil is None else sem_ceil
+        self.sem_floor, self.sem_ceil = sem_floor or 0.0, sem_ceil if sem_ceil is not None else 1.0
+
+    def calibrate(self, notes: list[Note], k: int = 10) -> tuple[float, float]:
+        """(p10, p95) of each note's top-k raw semantic scores across the vault."""
+        vals = sorted(v for n in notes for v in self.index.semantic(n.path, k).values())
+        if len(vals) < 20:
+            return 0.0, 1.0  # too little data to calibrate; leave raw
+        lo, hi = vals[int(0.10 * (len(vals) - 1))], vals[int(0.95 * (len(vals) - 1))]
+        return (lo, hi) if hi - lo > 0.05 else (0.0, 1.0)
+
+    def _rescale(self, v: float) -> float:
+        return min(1.0, max(0.0, (v - self.sem_floor) / ((self.sem_ceil - self.sem_floor) or 1.0)))
 
     def _terms(self, note: Note, n: int = 12) -> list[str]:
         freq = Counter(tokens(note.body))
@@ -163,7 +180,7 @@ class SqliteSearcher:
         return list(dict.fromkeys(terms))
 
     def related(self, note: Note, limit: int = 10) -> list[Candidate]:
-        sem = self.index.semantic(note.path, limit * 3)
+        sem = {p: self._rescale(v) for p, v in self.index.semantic(note.path, limit * 3).items()}
         top = self.index.bm25(note.path, self._terms(note), limit * 3)
         scale = 1.0 if self.index.vectors_enabled else 1.0 / (1.0 - self.W_SEM)
         w_sem = self.W_SEM if self.index.vectors_enabled else 0.0

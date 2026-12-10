@@ -109,3 +109,22 @@ async def test_workflow_with_sqlite_backend(tmp_path):
                 await asyncio.sleep(0.1)
             assert any(p.id == "link:projects/EKS Autoscaling.md->Bob" for p in pend)
             await h.terminate()
+
+
+def test_semantic_rescale_stretches_narrow_band(tmp_path):
+    v = vault(tmp_path)
+    notes = notes_of(v)
+    idx = SqliteIndex(str(tmp_path / "i.db"), fake_embed)
+    idx.index_notes(notes)
+    me = next(n for n in notes if n.title == "EKS Autoscaling")
+    raw = {c.target: c.signals["semantic"] for c in SqliteSearcher(idx, notes, 0.0, 1.0).related(me, 5)}
+    scaled = {c.target: c.signals["semantic"] for c in SqliteSearcher(idx, notes, 0.2, 0.8).related(me, 5)}
+    assert scaled["Bob"] == pytest.approx(min(1.0, max(0.0, (raw["Bob"] - 0.2) / 0.6)), abs=0.002)
+    assert all(0.0 <= x <= 1.0 for x in scaled.values())
+
+
+def test_calibrate_leaves_tiny_vaults_raw(tmp_path):
+    notes = notes_of(vault(tmp_path))
+    idx = SqliteIndex(str(tmp_path / "i.db"), fake_embed)
+    idx.index_notes(notes)
+    assert SqliteSearcher(idx, notes).calibrate(notes[:3]) == (0.0, 1.0)  # 3 notes x 4 neighbours < 20 samples
