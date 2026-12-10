@@ -73,12 +73,14 @@ async def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: f
 
 @activity.defn
 async def plan_links_activity(vault_path: str, cfg: DriftConfig, opensearch_url: str, index: str,
-                              min_score: float, max_per_note: int, search_backend: str = "",
+                              min_score: float | None, max_per_note: int, search_backend: str = "",
                               sqlite_path: str = "", ollama_url: str = "", embed_model: str = "") -> list[Proposal]:
     """Read-only. Backend per `search_backend`; empty keeps the old rule (OpenSearch if a URL is given, else local)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
     searcher = make_searcher(search_backend, notes, opensearch_url=opensearch_url, opensearch_index=index, sqlite_path=sqlite_path,
                              embed=_embedder(ollama_url, embed_model))
+    if min_score is None:  # each backend's own tuned default
+        min_score = getattr(searcher, "default_min_score", 0.25)
     return plan_links(notes, searcher, min_score, max_per_note)
 
 

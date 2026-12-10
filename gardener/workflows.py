@@ -53,7 +53,7 @@ class ReorgInput:
     mode: str = "reorg"  # reorg | links
     opensearch_url: str = ""
     opensearch_index: str = "obsidian_notes"
-    min_score: float = 0.25
+    min_score: float | None = None  # None = the chosen backend's default (sqlite 0.45, others 0.25)
     max_links_per_note: int = 5
     search_backend: str = ""  # local | opensearch | sqlite ("" = opensearch if opensearch_url else local)
     sqlite_path: str = ""  # sqlite backend: index file, keep it outside the vault

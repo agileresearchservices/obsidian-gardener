@@ -162,12 +162,14 @@ class SqliteIndex:
         return dict(sorted(best.items(), key=lambda kv: -kv[1])[:k])
 
     def bm25(self, path: str, terms: list[str], k: int) -> dict[str, float]:
-        """BM25 over title/tags/body for `terms` (OR), normalised by the top hit, excluding `path`."""
+        """BM25 over title/tags/body for `terms` (OR), excluding `path`. Scores are divided by the note's own score for the
+        same query (the best any note could do), so 1.0 means 'as relevant as the note itself', not just 'best of a weak set'."""
         if not terms:
             return {}
         q = " OR ".join(_fts_quote(t) for t in terms)
         rows = self.db.execute("select path, bm25(fts, 0, 4.0, 2.0, 1.0) from fts where fts match ? and path != ? order by 2 limit ?",
                                (q, path, k)).fetchall()
         scores = {p: -s for p, s in rows if s < 0}
-        top = max(scores.values(), default=0.0) or 1.0
-        return {p: s / top for p, s in scores.items()}
+        own = self.db.execute("select bm25(fts, 0, 4.0, 2.0, 1.0) from fts where fts match ? and path = ?", (q, path)).fetchone()
+        ceiling = max([-own[0] if own and own[0] < 0 else 0.0, *scores.values()], default=0.0) or 1.0
+        return {p: s / ceiling for p, s in scores.items()}

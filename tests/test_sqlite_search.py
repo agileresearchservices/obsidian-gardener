@@ -128,3 +128,19 @@ def test_calibrate_leaves_tiny_vaults_raw(tmp_path):
     idx = SqliteIndex(str(tmp_path / "i.db"), fake_embed)
     idx.index_notes(notes)
     assert SqliteSearcher(idx, notes).calibrate(notes[:3]) == (0.0, 1.0)  # 3 notes x 4 neighbours < 20 samples
+
+
+def test_topical_is_relative_to_own_score(tmp_path):
+    notes = [parse_note("a.md", "kubernetes autoscaling eks nodes cluster"), parse_note("b.md", "kubernetes autoscaling eks nodes cluster"),
+             parse_note("c.md", "garden tomatoes kubernetes")]
+    idx = SqliteIndex(str(tmp_path / "i.db"), None)
+    idx.index_notes(notes)
+    t = idx.bm25("a.md", ["kubernetes", "autoscaling", "eks", "nodes", "cluster"], 5)
+    assert t["b.md"] > 0.9 and t["c.md"] < 0.5  # a weak lone hit is no longer inflated to 1.0
+
+
+def test_min_score_default_comes_from_backend(tmp_path):
+    from gardener.search import LocalSearcher
+    notes = notes_of(vault(tmp_path))
+    idx = SqliteIndex(str(tmp_path / "i.db"), None)
+    assert SqliteSearcher(idx, notes).default_min_score == 0.45 and LocalSearcher(notes).default_min_score == 0.25

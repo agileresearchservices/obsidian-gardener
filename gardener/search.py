@@ -29,6 +29,7 @@ def tokens(text: str) -> list[str]:
 
 
 class LocalSearcher:
+    default_min_score = 0.25
     W_SEM, W_LEX, W_BACK = 0.55, 0.35, 0.10
 
     def __init__(self, notes: list[Note]) -> None:
@@ -75,6 +76,7 @@ class LocalSearcher:
 
 
 class OpenSearchSearcher:
+    default_min_score = 0.25
     """Related-note candidates from the home hybrid-obsidian-mcp index (verified against its mapping, not yet a live cluster).
 
     Signals (each 0-1), combined with the same exact-name and backlink signals LocalSearcher uses:
@@ -151,6 +153,7 @@ class SqliteSearcher:
     Candidate shape as OpenSearchSearcher: semantic (chunk kNN), topical (BM25 of title/tags/key terms),
     lexical (title mentioned verbatim), backlink. Without vectors the semantic weight is redistributed."""
     W_SEM, W_TOP, W_LEX, W_BACK = 0.45, 0.20, 0.25, 0.10
+    default_min_score = 0.45  # tuned for rescaled semantic scores (see calibrate)
 
     def __init__(self, index, notes: list[Note], sem_floor: float | None = None, sem_ceil: float | None = None) -> None:
         self.index = index
