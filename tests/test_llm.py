@@ -46,6 +46,13 @@ def test_judge_cannot_invent_targets_and_other_actions_pass_through():
     assert [p.id for p in out] == ["m", "link:a.md->b"]
 
 
+def test_min_value_gate():
+    j = FakeJudge(lambda s, cs: [Verdict("b", True, "ok", 3), Verdict("c", True, "ok", 5)])
+    out = refine_link_proposals(NOTES, [prop("a.md", "b"), prop("a.md", "c")], j)
+    assert [p.payload["link"] for p in out] == ["c"]  # keep=True but value 3 < default 4
+    assert len(refine_link_proposals(NOTES, [prop("a.md", "b")], j, min_value=3)) == 1
+
+
 class FakeClient:
     def __init__(self, text, stop="end_turn"):
         self.kw = None
@@ -53,14 +60,14 @@ class FakeClient:
         self.text, self.stop = text, stop
     def _create(self, **kw):
         self.kw = kw
-        return NS(stop_reason=self.stop, stop_details=NS(category="x"), content=[NS(type="text", text=self.text)])
+        return NS(stop_reason=self.stop, stop_details=NS(category="x"), usage=NS(input_tokens=10, output_tokens=5), content=[NS(type="text", text=self.text)])
 
 
 def test_anthropic_judge_request_shape_and_minimal_payload():
     long = parse_note("a.md", "word " * 5000)
-    c = FakeClient(json.dumps({"verdicts": [{"target": "b", "keep": True, "reason": "ok"}]}))
+    c = FakeClient(json.dumps({"verdicts": [{"target": "b", "keep": True, "reason": "ok", "value": 5}]}))
     v = AnthropicJudge(client=c, max_chars=100).judge(long, [NOTES[1]])
-    assert v == [Verdict("b", True, "ok")]
+    assert v == [Verdict("b", True, "ok", 5)]
     kw = c.kw
     assert kw["model"] == "claude-opus-5-5" and "tool_choice" not in kw and "temperature" not in kw
     assert kw["output_config"]["format"]["type"] == "json_schema"
