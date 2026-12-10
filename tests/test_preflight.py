@@ -1,0 +1,58 @@
+import asyncio
+import pytest
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+from gardener import preflight as pf
+from gardener.workflows import SLOW_QUEUE, WRITE_QUEUE, ReorgPlanWorkflow
+
+
+def test_vault_and_paths(tmp_path):
+    v = tmp_path / "v"; v.mkdir(); (v / "a.md").write_text("x")
+    assert pf.check_vault(str(v)).level == pf.OK
+    assert pf.check_vault(str(tmp_path / "nope")).level == pf.FAIL
+    got = {c.name: c for c in pf.check_outside_vault(str(v), state=str(tmp_path / "out/state.db"), index=str(v / "idx.db"), cache="")}
+    assert got["state"].level == pf.OK and "inside the vault" in got["index"].detail and got["cache"].level == pf.FAIL
+
+
+def test_ollama_states():
+    up = lambda u: {"models": [{"name": "nomic-embed-text:latest"}]}
+    assert pf.check_ollama("http://x", "nomic-embed-text", up).level == pf.OK
+    assert "ollama pull" in pf.check_ollama("http://x", "other-model", up).detail
+    def down(u): raise ConnectionRefusedError("refused")
+    assert "ollama serve" in pf.check_ollama("http://x", "m", down).detail
+
+
+def test_anthropic_states():
+    class Ok:
+        class models:
+            @staticmethod
+            def retrieve(m): return object()
+    class Bad:
+        class models:
+            @staticmethod
+            def retrieve(m): raise RuntimeError("401 unauthorized")
+    assert pf.check_anthropic("m", Ok()).level == pf.OK
+    c = pf.check_anthropic("m", Bad())
+    assert c.level == pf.FAIL and "ant auth login" in c.detail
+
+
+def test_sqlite_vec_check_runs():
+    assert pf.check_sqlite_vec().level in (pf.OK, pf.FAIL)
+
+
+async def test_temporal_reports_queues_with_and_without_workers():
+    try:
+        env = await WorkflowEnvironment.start_local()
+    except Exception as e:
+        pytest.skip(str(e))
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow]):
+            await asyncio.sleep(0.5)
+            got = {c.name: c for c in await pf.check_temporal("x", [SLOW_QUEUE, WRITE_QUEUE], client=env.client)}
+    assert got["temporal"].level == pf.OK
+    assert got[f"worker:{SLOW_QUEUE}"].level == pf.OK and got[f"worker:{WRITE_QUEUE}"].level == pf.FAIL
+
+
+async def test_unreachable_server_fails_cleanly():
+    got = await pf.check_temporal("127.0.0.1:1", [SLOW_QUEUE])
+    assert len(got) == 1 and got[0].level == pf.FAIL and "temporal server start-dev" in got[0].detail

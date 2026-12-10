@@ -24,12 +24,19 @@ IMPACTS = ("none", "updates", "outdated", "superseded")
 _BLOCK = re.compile(r"(?:^>.*\n)+<!-- gardener:addendum:[0-9a-f]+ -->\n?", re.M)
 
 
+_RELATED = re.compile(r"^## Related\s*\n(?:(?!#).*\n?)*", re.M)
+_WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]")
+
+
 def change_hash(n: Note) -> str:
-    """Content hash that ignores what Gardener itself writes (addendum blocks, lifecycle keys), so applying an
-    addendum never makes its target look 'changed' and trigger propagation in turn."""
-    fm = {k: v for k, v in n.frontmatter.items() if k not in MANAGED_KEYS}
-    body = re.sub(r"\n{3,}", "\n\n", _BLOCK.sub("", n.body)).strip()  # removing a block must not leave a different blank-line count
-    return hashlib.sha256(json.dumps([n.title, fm, body], sort_keys=True, default=str).encode()).hexdigest()
+    """Hash of what a person wrote: title and body, minus everything Gardener itself edits. Addendum blocks, the
+    '## Related' section (add_link), frontmatter (tags/defaults/lifecycle) and wikilink targets (move rewrites) are
+    ignored, so Gardener's own work never looks like a new decision and never triggers propagation in turn."""
+    body = _BLOCK.sub("", n.body)
+    body = _RELATED.sub("", body)
+    body = _WIKILINK.sub(lambda m: m.group(2) or m.group(1).rsplit("/", 1)[-1], body)
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    return hashlib.sha256(json.dumps([n.title, body]).encode()).hexdigest()
 
 
 class ChangeStore:
@@ -40,12 +47,15 @@ class ChangeStore:
     def is_empty(self) -> bool:
         return self.db.execute("select count(*) from seen").fetchone()[0] == 0
 
-    def changed(self, notes: list[Note]) -> list[Note]:
-        known = dict(self.db.execute("select path, hash from seen"))
-        return [n for n in notes if known.get(n.path) != change_hash(n)]
+    def known(self) -> dict[str, str]:
+        return dict(self.db.execute("select path, hash from seen"))
 
     def mark(self, notes: list[Note]) -> None:
         self.db.executemany("insert or replace into seen values (?,?)", [(n.path, change_hash(n)) for n in notes])
+        self.db.commit()
+
+    def forget(self, paths) -> None:
+        self.db.executemany("delete from seen where path=?", [(p,) for p in paths])
         self.db.commit()
 
     def close(self) -> None:
@@ -53,12 +63,29 @@ class ChangeStore:
 
 
 def detect_changes(notes: list[Note], store: ChangeStore, include_existing: bool = False) -> list[Note]:
-    """New or edited notes since the last mark(). The first ever run only records a baseline (returns nothing) so a
-    whole vault is not 'propagated' at once, unless include_existing is set."""
+    """New or edited notes since the last mark(), given the FULL vault scan. The first ever run only records a baseline
+    (returns nothing) so a whole vault is not 'propagated' at once, unless include_existing is set. A note that merely
+    moved (same content under a new path) is not a change; rows for deleted/moved-away paths are pruned."""
     if store.is_empty() and not include_existing:
         store.mark(notes)
         return []
-    return store.changed(notes)
+    known = store.known()
+    present = {n.path for n in notes}
+    gone = {p: h for p, h in known.items() if p not in present}
+    gone_hashes = set(gone.values())
+    store.forget(gone)
+    out, moved = [], []
+    for n in notes:
+        h = change_hash(n)
+        if known.get(n.path) == h:
+            continue
+        if n.path not in known and h in gone_hashes:
+            moved.append(n)  # same content, new path: carry the 'seen' state over
+        else:
+            out.append(n)
+    if moved:
+        store.mark(moved)
+    return out
 
 
 # --- LLM: extract decisions and judge impact on candidate notes, one request per changed note ---
@@ -183,8 +210,8 @@ def plan_propagation(notes: list[Note], changed_paths: list[str], searcher, judg
             cands = []
             for c in searcher.related(src, limit=max_candidates):
                 t = by_title.get(c.target.lower())
-                if t is None or t.path == src.path or c.score < min_score or f"gardener:addendum:{_marker(t, src)}" in t.body:
-                    continue  # unknown, itself, weak, or already addended for this very change
+                if t is None or t.path == src.path or c.score < min_score or f"See [[{src.title}]]." in t.body:
+                    continue  # unknown, itself, weak, or already carries an update from this source (re-edits don't stack)
                 cands.append((t, c.score))
             if cands:
                 decisions, impacts = judge.judge(src, [t for t, _ in cands])
@@ -222,7 +249,8 @@ def _proposal(src: Note, target: Note, score: float, im: Impact, today: str) -> 
 
 def _callout(p: Proposal) -> str:
     d = p.payload
-    lines = [f"> [!update] Update {d['date']}", *(f"> {ln}" for ln in f"{d['text']} See [[{d['source']}]].".split("\n"))]
+    text = d["text"].replace("<!--", "").replace("-->", "").replace("gardener:addendum:", "").strip()  # nothing in the text may alter the marker comment
+    lines = [f"> [!update] Update {d['date']}", *(f"> {ln}" for ln in f"{text} See [[{d['source']}]].".split("\n"))]
     return "\n".join(lines) + f"\n<!-- gardener:addendum:{d['marker']} -->"
 
 
