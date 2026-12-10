@@ -29,6 +29,7 @@ def build_input(a: argparse.Namespace) -> ReorgInput:
         sqlite_path=str(home / "index.db"), ollama_url=a.ollama_url, llm_model=a.llm or "",
         llm_cache_path=str(home / "verdicts.db") if a.llm else "",
         state_path=str(home / "state.db"), auto_approve=[*conf.get("auto_approve", []), *a.auto_approve],
+        slack_channel=a.slack_channel or conf.get("slack_channel", ""),
         git_dir=str(home / "snapshots.git") if a.apply else "", min_score=a.min_score,
         propagate_include_existing=a.include_existing, propagate_quiet_minutes=a.quiet_minutes, propagate_max_notes=a.max_notes,
         config=DriftConfig(no_llm_folders=[*conf.get("no_llm_folders", []), *a.no_llm_folder],
@@ -49,6 +50,7 @@ async def main(argv: list[str]) -> int:
     ap.add_argument("--no-llm-folder", action="append", default=[], metavar="FOLDER", help="never send notes under FOLDER to the API (repeatable)")
     ap.add_argument("--fm-default", action="append", default=[], metavar="KEY=VALUE", help="frontmatter mode: add KEY: VALUE where a required key is missing (opt-in)")
     ap.add_argument("--auto-approve", action="append", default=[], metavar="ACTION", help="approve this action without asking; only set_frontmatter is honoured")
+    ap.add_argument("--slack-channel", default="", help="post proposals/results to this channel id (or member id U... for a DM); default: config.json slack_channel")
     ap.add_argument("--quiet-minutes", type=int, default=10)
     ap.add_argument("--max-notes", type=int, default=20)
     ap.add_argument("--skip-preflight", action="store_true")
@@ -59,7 +61,8 @@ async def main(argv: list[str]) -> int:
     inp = build_input(a)
     if not a.skip_preflight:
         checks = await preflight.run(inp.vault_path, inp.sqlite_path, a.ollama_url, "nomic-embed-text", uses_llm,
-                                     a.llm or "claude-haiku-5-5", a.apply, inp.state_path, inp.llm_cache_path, inp.git_dir)
+                                     a.llm or "claude-haiku-5-5", a.apply, inp.state_path, inp.llm_cache_path, inp.git_dir,
+                                     slack=bool(inp.slack_channel))
         print(preflight.render(checks))
         if any(c.level == preflight.FAIL for c in checks):
             print("\nNOT READY; nothing started.")

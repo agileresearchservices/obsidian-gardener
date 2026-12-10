@@ -10,6 +10,7 @@ from .models import DriftConfig, DriftReport, Finding, PropagationPlan, Proposal
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
 from .decisions import DecisionStore, drop_rejected
+from . import slack_notify
 from .privacy import is_private, sendable_links
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
@@ -249,3 +250,29 @@ async def record_decisions_activity(state_path: str, proposals: list[Proposal], 
         store.record(proposals, set(auto_ids))
     finally:
         store.close()
+
+
+@activity.defn
+async def notify_proposals_activity(cfg: DriftConfig, channel: str, wf_id: str, proposals: list[Proposal]) -> bool:
+    """Post the proposals waiting for review to Slack (titles and short reasons only; private folders summarised as a count).
+    Never fails the workflow: a Slack outage must not block approvals, which stay available in the CLI."""
+    try:
+        client = slack_notify.make_client()
+        text, blocks = slack_notify.build_proposals_message(wf_id, proposals, cfg)
+        client.chat_postMessage(channel=slack_notify.resolve_channel(client, channel), text=text, blocks=blocks)
+        return True
+    except Exception as e:
+        log.warning("slack notification failed (%s); approve in the CLI instead", e)
+        return False
+
+
+@activity.defn
+async def notify_result_activity(channel: str, wf_id: str, results: dict[str, str], halted: str) -> bool:
+    try:
+        client = slack_notify.make_client()
+        text, blocks = slack_notify.build_result_message(wf_id, results, halted)
+        client.chat_postMessage(channel=slack_notify.resolve_channel(client, channel), text=text, blocks=blocks)
+        return True
+    except Exception as e:
+        log.warning("slack notification failed (%s)", e)
+        return False

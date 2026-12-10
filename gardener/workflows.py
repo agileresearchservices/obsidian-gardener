@@ -7,7 +7,7 @@ from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from .decisions import AUTO_SAFE
-    from .activities import (apply_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity,
+    from .activities import (apply_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity,
                              judge_links_activity, plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
                              settle_activity, snapshot_activity, submit_judge_batch_activity, write_report)
     from .models import DriftConfig, Proposal
@@ -67,6 +67,7 @@ class ReorgInput:
     batch_max_wait_hours: int = 25  # batches expire after 24h; give up (keep heuristics) shortly after
     llm_min_value: int = 4
     state_path: str = ""  # durable state DB outside the vault: propagation baseline, rejected proposals, decision log ("" = none)
+    slack_channel: str = ""  # channel id, or a member id (U...) for a DM; "" = no Slack notifications (tokens come from the environment, never from here)
     auto_approve: list[str] = field(default_factory=list)  # action names approved without asking; only mechanical ones are honoured (decisions.AUTO_SAFE)
     propagate_quiet_minutes: int = 10  # propagate mode: skip notes edited more recently than this (autosave)
     propagate_max_notes: int = 20  # propagate mode: at most this many changed notes (API calls) per run
@@ -184,6 +185,11 @@ class ReorgPlanWorkflow:
             if p.id in auto:
                 p.status = "approved"
         self._props = {p.id: p for p in props}
+        waiting = [p for p in props if p.status == "pending"]
+        if inp.slack_channel and waiting and workflow.patched("slack-notify-v1"):
+            await workflow.execute_activity(
+                notify_proposals_activity, args=[inp.config or DriftConfig(), inp.slack_channel, workflow.info().workflow_id, waiting],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
         try:
             await workflow.wait_condition(
                 lambda: not any(p.status == "pending" for p in self._props.values()),
@@ -198,9 +204,13 @@ class ReorgPlanWorkflow:
                 record_decisions_activity, args=[inp.state_path, list(self._props.values()), auto],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
         if inp.git_dir and approved:
-            await workflow.execute_child_workflow(
+            applied = await workflow.execute_child_workflow(
                 ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size),
                 id=f"{workflow.info().workflow_id}-apply")
+            if inp.slack_channel and workflow.patched("slack-result-v1"):
+                await workflow.execute_activity(
+                    notify_result_activity, args=[inp.slack_channel, workflow.info().workflow_id, applied.results, applied.halted],
+                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
         return approved
 
 

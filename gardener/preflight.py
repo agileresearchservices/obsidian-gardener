@@ -81,6 +81,30 @@ def check_ollama(url: str, model: str, get=None) -> Check:
     return Check("ollama", OK, f"up at {url}, {model} available")
 
 
+def check_slack(env: dict[str, str] | None = None, client_factory=None) -> list[Check]:
+    """Slack env vars present, bot token valid (auth.test is free), app-level token valid (Socket Mode)."""
+    from .slack_notify import slack_env
+    env = env if env is not None else slack_env()
+    need = [k for k in ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_ALLOWED_USER") if not env.get(k)]
+    if need:
+        return [Check("slack", FAIL, f"missing {', '.join(need)}; put them in ~/.gardener/slack.env")]
+    out = []
+    try:
+        if client_factory is None:
+            from slack_sdk import WebClient
+            client_factory = lambda tok: WebClient(token=tok)
+        r = client_factory(env["SLACK_BOT_TOKEN"]).auth_test()
+        out.append(Check("slack-bot", OK, f"authenticated as {r.get('user', '?')} in {r.get('team', '?')}"))
+    except Exception as e:
+        out.append(Check("slack-bot", FAIL, f"bot token rejected ({type(e).__name__}: {str(e)[:80]})"))
+    try:
+        client_factory(env["SLACK_BOT_TOKEN"]).apps_connections_open(app_token=env["SLACK_APP_TOKEN"])
+        out.append(Check("slack-socket", OK, "app-level token accepted (Socket Mode)"))
+    except Exception as e:
+        out.append(Check("slack-socket", FAIL, f"app token rejected; enable Socket Mode with connections:write ({type(e).__name__})"))
+    return out
+
+
 def check_anthropic(model: str, client=None) -> Check:
     try:
         if client is None:
@@ -119,7 +143,7 @@ async def check_temporal(address: str, queues: list[str], namespace: str = "defa
 async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://localhost:11434",
               embed_model: str = "nomic-embed-text", llm: bool = False, llm_model: str = "claude-haiku-5-5",
               write: bool = False, state_path: str = "", cache_path: str = "", git_dir: str = "",
-              address: str = "", temporal: bool = True) -> list[Check]:
+              address: str = "", temporal: bool = True, slack: bool = False) -> list[Check]:
     checks = [check_vault(vault), check_git()]
     paths = {k: v for k, v in {"state": state_path, "llm-cache": cache_path, "snapshots": git_dir}.items() if v}
     paths["index"] = sqlite_path
@@ -127,6 +151,8 @@ async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://local
     checks += check_outside_vault(vault, **paths)
     if llm:
         checks.append(check_anthropic(llm_model))
+    if slack:
+        checks += check_slack()
     if temporal:
         queues = [SLOW_QUEUE] + ([LLM_QUEUE] if llm else []) + ([WRITE_QUEUE] if write else [])
         checks += await check_temporal(address or os.getenv("TEMPORAL_ADDRESS", "localhost:7233"), queues)
@@ -150,10 +176,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--state-path", default="")
     ap.add_argument("--cache-path", default="")
     ap.add_argument("--git-dir", default="")
+    ap.add_argument("--slack", action="store_true", help="the run posts to Slack (checks tokens)")
     ap.add_argument("--no-temporal", action="store_true")
     a = ap.parse_args(argv)
     checks = asyncio.run(run(a.vault, a.sqlite_path, a.ollama_url, a.embed_model, a.llm, a.llm_model, a.write,
-                             a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal))
+                             a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal, slack=a.slack))
     print(render(checks))
     bad = [c for c in checks if c.level == FAIL]
     print(f"\n{'NOT READY: ' + str(len(bad)) + ' check(s) failed' if bad else 'ready'}")

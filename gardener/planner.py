@@ -51,6 +51,7 @@ def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_not
     """Propose 'Related' links. Guardrails: no self/existing links, score threshold, <= max_per_note per note.
     (Archived notes never appear: scan_vault skips them.)"""
     out: list[Proposal] = []
+    by_title = {x.title.lower(): x.path for x in notes}
     for n in notes:
         existing = set(n.links)
         picked = 0
@@ -61,6 +62,6 @@ def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_not
                 continue
             why = ", ".join(f"{k} {v:g}" for k, v in c.signals.items() if v)
             out.append(Proposal(id=f"link:{n.path}->{c.target}", action="add_link", target=n.path,
-                                reason=f"{c.target} looks related ({why})", payload={"link": c.target}, confidence=c.score))
+                                reason=f"{c.target} looks related ({why})", payload={"link": c.target, "link_path": by_title.get(c.target.lower(), "")}, confidence=c.score))
             picked += 1
     return out
