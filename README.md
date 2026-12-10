@@ -14,3 +14,9 @@ Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approv
 `pip install -e '.[sqlite]'`, then start `ReorgPlanWorkflow` with `mode="links"`, `search_backend="sqlite"`,
 `sqlite_path=<file outside the vault>`. Optional semantic signal: `ollama_url="http://localhost:11434"` and
 `ollama pull nomic-embed-text`. Without Ollama the index is FTS5-only.
+
+## Claude link judging (Phase 2)
+Set `llm_model="claude-opus-5-5"` on a `mode="links"` `ReorgInput`. Run a worker that holds credentials:
+`GARDENER_ROLE=llm python -m gardener.worker` (control also serves the LLM queue). Credentials: `ANTHROPIC_API_KEY`
+or `ant auth login`. Per note, only titles, tags and the first 700 chars of each note are sent; any failure keeps the
+heuristic proposal tagged "(unjudged)". Empty `llm_model` keeps everything local.

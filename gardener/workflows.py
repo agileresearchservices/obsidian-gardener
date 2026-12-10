@@ -5,11 +5,12 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from .activities import (apply_batch_activity, conflicts_activity, index_vault_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
+    from .activities import (apply_batch_activity, conflicts_activity, index_vault_activity, judge_links_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
                              settle_activity, snapshot_activity, write_report)
     from .models import DriftConfig, Proposal
 
 SLOW_QUEUE = "gardener-slow"
+LLM_QUEUE = "gardener-llm"  # served by workers that hold the Anthropic credentials
 WRITE_QUEUE = "gardener-write"  # served only by the control laptop: the single writer
 
 
@@ -59,6 +60,7 @@ class ReorgInput:
     sqlite_path: str = ""  # sqlite backend: index file, keep it outside the vault
     ollama_url: str = ""  # sqlite backend: embeddings via Ollama; empty = FTS5-only
     embed_model: str = "nomic-embed-text"
+    llm_model: str = ""  # set (e.g. "claude-opus-5-5") to have Claude judge each link proposal; "" = heuristics only
 
 
 @dataclass
@@ -99,6 +101,11 @@ class ReorgPlanWorkflow:
                                            inp.opensearch_index, inp.min_score, inp.max_links_per_note,
                                            inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30))
+            if inp.llm_model and props:
+                props = await workflow.execute_activity(
+                    judge_links_activity, args=[inp.vault_path, inp.config or DriftConfig(), props, inp.llm_model],
+                    task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=30),
+                    retry_policy=RetryPolicy(maximum_attempts=2))
         else:
             props = await workflow.execute_activity(
                 plan_reorg_activity, args=[inp.vault_path, inp.rules_note, inp.config or DriftConfig()],

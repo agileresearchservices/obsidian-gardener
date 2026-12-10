@@ -12,6 +12,7 @@ from .snapshot import snapshot
 from .planner import parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
+from .llm import AnthropicJudge, refine_link_proposals
 from .vault import scan_vault
 
 
@@ -97,3 +98,11 @@ async def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: s
         return index.index_notes(notes)
     finally:
         index.db.close()
+
+
+@activity.defn
+async def judge_links_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str) -> list[Proposal]:
+    """LLM filter over heuristic link proposals (needs ANTHROPIC_API_KEY or `ant auth login` on this worker).
+    Sends only titles, tags and short excerpts. Falls back to the heuristic proposals per note on any failure."""
+    notes = scan_vault(vault_path, cfg.ignore_dirs)
+    return refine_link_proposals(notes, proposals, AnthropicJudge(model or "claude-opus-5-5"))
