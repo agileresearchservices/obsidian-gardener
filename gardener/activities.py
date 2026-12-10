@@ -11,6 +11,7 @@ from .settle import check_settled, find_conflicts
 from .snapshot import snapshot
 from .planner import parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
+from .sqlite_index import SqliteIndex, ollama_embedder
 from .vault import scan_vault
 
 
@@ -72,8 +73,25 @@ async def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: f
 
 @activity.defn
 async def plan_links_activity(vault_path: str, cfg: DriftConfig, opensearch_url: str, index: str,
-                              min_score: float, max_per_note: int, search_backend: str = "") -> list[Proposal]:
+                              min_score: float, max_per_note: int, search_backend: str = "",
+                              sqlite_path: str = "", ollama_url: str = "", embed_model: str = "") -> list[Proposal]:
     """Read-only. Backend per `search_backend`; empty keeps the old rule (OpenSearch if a URL is given, else local)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    searcher = make_searcher(search_backend, notes, opensearch_url=opensearch_url, opensearch_index=index)
+    searcher = make_searcher(search_backend, notes, opensearch_url=opensearch_url, opensearch_index=index, sqlite_path=sqlite_path,
+                             embed=_embedder(ollama_url, embed_model))
     return plan_links(notes, searcher, min_score, max_per_note)
+
+
+def _embedder(ollama_url: str, model: str):
+    return ollama_embedder(ollama_url, model) if ollama_url and model else None
+
+
+@activity.defn
+async def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, ollama_url: str, embed_model: str) -> dict[str, int]:
+    """Incrementally sync the SQLite search index to the vault (read-only on the vault; the DB lives elsewhere)."""
+    notes = scan_vault(vault_path, cfg.ignore_dirs)
+    index = SqliteIndex(sqlite_path, _embedder(ollama_url, embed_model))
+    try:
+        return index.index_notes(notes)
+    finally:
+        index.db.close()

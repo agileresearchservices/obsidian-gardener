@@ -1,0 +1,111 @@
+import asyncio, hashlib, uuid
+from pathlib import Path
+import pytest
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+from gardener import activities as a
+from gardener.search import SqliteSearcher, make_searcher
+from gardener.sqlite_index import SqliteIndex, chunk_text
+from gardener.vault import parse_note, scan_vault
+from gardener.workflows import SLOW_QUEUE, ApplyBatchesWorkflow, ReorgInput, ReorgPlanWorkflow
+from tests.test_links import NOTES, vault
+
+sqlite_vec = pytest.importorskip("sqlite_vec")
+
+
+def fake_embed(texts):
+    """Deterministic bag-of-words hashing embedder, dim 64: shared words => similar vectors."""
+    out = []
+    for t in texts:
+        v = [0.0] * 64
+        for w in t.lower().split():
+            v[int(hashlib.md5(w.encode()).hexdigest(), 16) % 64] += 1.0
+        out.append(v)
+    return out
+
+
+def notes_of(v: Path):
+    return scan_vault(str(v), [])
+
+
+def test_chunking_prefixes_title_and_splits():
+    n = parse_note("a/T.md", "\n\n".join(["x" * 500, "y" * 500, "z" * 100]))
+    ch = chunk_text(n)
+    assert len(ch) == 2 and all(c.startswith("T\n\n") for c in ch)
+
+
+def test_incremental_index_and_delete(tmp_path):
+    v = vault(tmp_path)
+    idx = SqliteIndex(str(tmp_path / "i.db"), fake_embed)
+    assert idx.index_notes(notes_of(v)) == {"indexed": 5, "unchanged": 0, "deleted": 0}
+    assert idx.index_notes(notes_of(v)) == {"indexed": 0, "unchanged": 5, "deleted": 0}
+    (v / "people/Bob.md").write_text("Bob now works on gardening.\n")
+    (v / "projects/Lonely.md").unlink()
+    assert idx.index_notes(notes_of(v)) == {"indexed": 1, "unchanged": 3, "deleted": 1}
+    assert idx.db.execute("select count(*) from chunks where path='projects/Lonely.md'").fetchone()[0] == 0
+    assert idx.db.execute("select count(*) from chunk_vec").fetchone()[0] == idx.db.execute("select count(*) from chunks").fetchone()[0]
+
+
+def test_semantic_and_topical_find_related(tmp_path):
+    v = vault(tmp_path)
+    notes = notes_of(v)
+    idx = SqliteIndex(str(tmp_path / "i.db"), fake_embed)
+    idx.index_notes(notes)
+    s = SqliteSearcher(idx, notes)
+    me = next(n for n in notes if n.title == "EKS Autoscaling")
+    got = {c.target: c for c in s.related(me, 5)}
+    ranked = sorted(got, key=lambda t: -got[t].score)
+    assert ranked[0] == "Bob"  # kNN returns neighbours regardless of distance; min_score in plan_links drops weak ones
+    assert got["Bob"].score > 3 * got.get("Lonely", got["Bob"]).score
+    assert got["Bob"].signals["semantic"] > 0 and got["Bob"].signals["topical"] > 0
+    assert set(got["Bob"].signals) == {"semantic", "topical", "lexical", "backlink"}
+
+
+def test_fts_only_without_embedder(tmp_path):
+    v = vault(tmp_path)
+    notes = notes_of(v)
+    idx = SqliteIndex(str(tmp_path / "i.db"), None)
+    idx.index_notes(notes)
+    assert not idx.vectors_enabled
+    me = next(n for n in notes if n.title == "EKS Autoscaling")
+    got = {c.target: c for c in SqliteSearcher(idx, notes).related(me, 5)}
+    assert "Bob" in got and got["Bob"].signals["semantic"] == 0.0 and got["Bob"].score > 0
+
+
+def test_hostile_terms_do_not_break_fts(tmp_path):
+    notes = [parse_note("a.md", 'AND OR NOT "quoted" (paren) * ^ tokens foo-bar'), parse_note("b.md", "foo bar tokens")]
+    idx = SqliteIndex(str(tmp_path / "i.db"), None)
+    idx.index_notes(notes)
+    SqliteSearcher(idx, notes).related(notes[0], 5)  # must not raise
+
+
+def test_factory(tmp_path):
+    with pytest.raises(ValueError):
+        make_searcher("sqlite", [])
+    with pytest.raises(ValueError):
+        make_searcher("nope", [])
+    assert isinstance(make_searcher("sqlite", [], sqlite_path=str(tmp_path / "i.db")), SqliteSearcher)
+
+
+async def test_workflow_with_sqlite_backend(tmp_path):
+    (tmp_path / "v").mkdir()
+    v = vault(tmp_path / "v")
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_links_activity, a.index_vault_activity]):
+            h = await env.client.start_workflow(
+                ReorgPlanWorkflow.run,
+                ReorgInput(str(v), mode="links", min_score=0.1, search_backend="sqlite", sqlite_path=str(tmp_path / "i.db"),
+                           approval_timeout_days=1),
+                id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            for _ in range(100):
+                pend = await h.query(ReorgPlanWorkflow.pending)
+                if pend:
+                    break
+                await asyncio.sleep(0.1)
+            assert any(p.id == "link:projects/EKS Autoscaling.md->Bob" for p in pend)
+            await h.terminate()

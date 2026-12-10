@@ -5,7 +5,7 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from .activities import (apply_batch_activity, conflicts_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
+    from .activities import (apply_batch_activity, conflicts_activity, index_vault_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
                              settle_activity, snapshot_activity, write_report)
     from .models import DriftConfig, Proposal
 
@@ -55,7 +55,10 @@ class ReorgInput:
     opensearch_index: str = "obsidian_notes"
     min_score: float = 0.25
     max_links_per_note: int = 5
-    search_backend: str = ""  # local | opensearch ("" = opensearch if opensearch_url else local)
+    search_backend: str = ""  # local | opensearch | sqlite ("" = opensearch if opensearch_url else local)
+    sqlite_path: str = ""  # sqlite backend: index file, keep it outside the vault
+    ollama_url: str = ""  # sqlite backend: embeddings via Ollama; empty = FTS5-only
+    embed_model: str = "nomic-embed-text"
 
 
 @dataclass
@@ -86,10 +89,15 @@ class ReorgPlanWorkflow:
     @workflow.run
     async def run(self, inp: ReorgInput) -> list["Proposal"]:
         if inp.mode == "links":
+            if inp.search_backend == "sqlite":
+                await workflow.execute_activity(
+                    index_vault_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path,
+                                                inp.ollama_url, inp.embed_model],
+                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=RetryPolicy(maximum_attempts=3))
             props = await workflow.execute_activity(
                 plan_links_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.opensearch_url,
                                            inp.opensearch_index, inp.min_score, inp.max_links_per_note,
-                                           inp.search_backend],
+                                           inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30))
         else:
             props = await workflow.execute_activity(

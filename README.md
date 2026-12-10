@@ -9,3 +9,8 @@ Plain Temporal (Python). `DriftDetectorWorkflow` scans a vault, writes `drift-<s
     .venv/bin/python -m gardener.schedule <vault_path> <report_dir>   # weekly
 
 Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approve yes <wf> "link:*"`. Set `opensearch_url` (e.g. http://localhost:9201) to use the hybrid-obsidian-mcp index (`obsidian_notes` + `_docs`; its `file_path` values must match this vault). Otherwise a local TF-IDF stand-in is used.
+
+## SQLite search backend (no OpenSearch needed)
+`pip install -e '.[sqlite]'`, then start `ReorgPlanWorkflow` with `mode="links"`, `search_backend="sqlite"`,
+`sqlite_path=<file outside the vault>`. Optional semantic signal: `ollama_url="http://localhost:11434"` and
+`ollama pull nomic-embed-text`. Without Ollama the index is FTS5-only.

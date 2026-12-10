@@ -146,10 +146,44 @@ class OpenSearchSearcher:
         return sorted(out, key=lambda c: -c.score)[:limit]
 
 
-BACKENDS = ("local", "opensearch")  # "sqlite" joins in phase 1
+class SqliteSearcher:
+    """Related-note candidates from the self-built SQLite index (FTS5 + optional sqlite-vec). Same signals and
+    Candidate shape as OpenSearchSearcher: semantic (chunk kNN), topical (BM25 of title/tags/key terms),
+    lexical (title mentioned verbatim), backlink. Without vectors the semantic weight is redistributed."""
+    W_SEM, W_TOP, W_LEX, W_BACK = 0.45, 0.20, 0.25, 0.10
+
+    def __init__(self, index, notes: list[Note]) -> None:
+        self.index = index
+        self.by_path = {n.path: n for n in notes}
+        self.local = LocalSearcher(notes)  # exact-name + backlink signals
+
+    def _terms(self, note: Note, n: int = 12) -> list[str]:
+        freq = Counter(tokens(note.body))
+        terms = [*tokens(note.title), *(t.lower() for t in note.tags), *(t for t, _ in freq.most_common(n))]
+        return list(dict.fromkeys(terms))
+
+    def related(self, note: Note, limit: int = 10) -> list[Candidate]:
+        sem = self.index.semantic(note.path, limit * 3)
+        top = self.index.bm25(note.path, self._terms(note), limit * 3)
+        scale = 1.0 if self.index.vectors_enabled else 1.0 / (1.0 - self.W_SEM)
+        w_sem = self.W_SEM if self.index.vectors_enabled else 0.0
+        out: list[Candidate] = []
+        for path in set(sem) | set(top):
+            other = self.by_path.get(path)
+            if other is None or other.path == note.path:
+                continue  # stale index entry or itself
+            lex, back = self.local.exact_signals(note, other)
+            sg = {"semantic": round(sem.get(path, 0.0), 3), "topical": round(top.get(path, 0.0), 3), "lexical": lex, "backlink": back}
+            score = w_sem * sg["semantic"] + scale * (self.W_TOP * sg["topical"] + self.W_LEX * lex + self.W_BACK * back)
+            out.append(Candidate(other.title, round(min(1.0, score), 3), sg))
+        return sorted(out, key=lambda c: -c.score)[:limit]
 
 
-def make_searcher(backend: str, notes: list[Note], *, opensearch_url: str = "", opensearch_index: str = "obsidian_notes") -> Searcher:
+BACKENDS = ("local", "opensearch", "sqlite")
+
+
+def make_searcher(backend: str, notes: list[Note], *, opensearch_url: str = "", opensearch_index: str = "obsidian_notes",
+                  sqlite_path: str = "", embed=None) -> Searcher:
     """Pick a search backend. An empty `backend` keeps the old behaviour: OpenSearch if a URL is given, else local."""
     backend = backend or ("opensearch" if opensearch_url else "local")
     if backend == "local":
@@ -158,4 +192,9 @@ def make_searcher(backend: str, notes: list[Note], *, opensearch_url: str = "", 
         if not opensearch_url:
             raise ValueError("search_backend='opensearch' needs opensearch_url")
         return OpenSearchSearcher(opensearch_url, opensearch_index, notes)
+    if backend == "sqlite":
+        if not sqlite_path:
+            raise ValueError("search_backend='sqlite' needs sqlite_path")
+        from .sqlite_index import SqliteIndex
+        return SqliteSearcher(SqliteIndex(sqlite_path, embed), notes)
     raise ValueError(f"unknown search_backend {backend!r}; expected one of {BACKENDS}")
