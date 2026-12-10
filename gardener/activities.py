@@ -8,6 +8,7 @@ from temporalio import activity
 from .drift import detect_drift, render_report
 from .models import DriftConfig, DriftReport, Finding, Proposal
 from .applier import apply_add_link, apply_move
+from .frontmatter import apply_set_frontmatter, plan_frontmatter
 from .settle import check_settled, find_conflicts
 from .snapshot import snapshot
 from .planner import parse_rules, plan_links, plan_reorg, validate
@@ -44,6 +45,12 @@ async def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig
     return [p for p in plan_reorg(notes, cfg, allowed) if validate(p, allowed)]
 
 
+@activity.defn
+async def plan_frontmatter_activity(vault_path: str, cfg: DriftConfig) -> list[Proposal]:
+    """Read-only: proposes missing required keys (where a default exists) and tag normalization."""
+    return plan_frontmatter(scan_vault(vault_path, cfg.ignore_dirs), cfg)
+
+
 # --- write-side activities: run ONLY on the control laptop's WRITE_QUEUE worker ---
 
 @activity.defn
@@ -65,6 +72,8 @@ async def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[s
             out[p.id] = apply_move(vault_path, p)
         elif p.action == "add_link":
             out[p.id] = apply_add_link(vault_path, p)
+        elif p.action == "set_frontmatter":
+            out[p.id] = apply_set_frontmatter(vault_path, p)
         else:
             out[p.id] = "skipped:unsupported_action"
     return out

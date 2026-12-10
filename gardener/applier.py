@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from .models import Proposal
+from .rawio import read_raw, write_raw
 
 _LINK = re.compile(r"(\[\[)([^\]|#]+)((?:#[^\]|]*)?(?:\|[^\]]*)?\]\])")
 
@@ -35,10 +36,10 @@ def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", 
     for md in root.rglob("*.md"):
         if set(ignore) & set(md.relative_to(root).parts):
             continue
-        t = md.read_text(encoding="utf-8")
+        t = read_raw(md)
         n = rewrite_links(t, p.target, p.payload["to"])
         if n != t:
-            md.write_text(n, encoding="utf-8")
+            write_raw(md, n)
     return "applied"
 
 
@@ -51,12 +52,14 @@ def apply_add_link(vault: str, p: Proposal) -> str:
     if not path.exists():
         return "skipped:source_missing"
     link = f"[[{p.payload['link']}]]"
-    text = path.read_text(encoding="utf-8")
+    text = read_raw(path)
     if link in text:
         return "already_applied"
+    nl = "\r\n" if "\r\n" in text else "\n"  # match the note's own line endings
+    body = text.rstrip("\r\n")
     if _REL.search(text):
-        text = text.rstrip("\n") + f"\n- {link}\n"  # Related must be the last section
+        text = body + f"{nl}- {link}{nl}"  # Related must be the last section
     else:
-        text = text.rstrip("\n") + f"\n\n## Related\n- {link}\n"
-    path.write_text(text, encoding="utf-8")
+        text = body + f"{nl}{nl}## Related{nl}- {link}{nl}"
+    write_raw(path, text)
     return "applied"

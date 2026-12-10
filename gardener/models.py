@@ -40,6 +40,7 @@ class DriftConfig:
     max_inbox_notes: int = 10
     required_frontmatter: list[str] = field(default_factory=lambda: ["status"])
     ignore_dirs: list[str] = field(default_factory=lambda: [".obsidian", ".git", ".trash", "archive"])
+    frontmatter_defaults: dict[str, str] = field(default_factory=lambda: {"status": "current"})  # filled when a required key is missing
 
 
 @dataclass

@@ -6,7 +6,7 @@ from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
     from .activities import (apply_batch_activity, collect_judge_batch_activity, conflicts_activity, index_vault_activity, judge_batch_status_activity,
-                             judge_links_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
+                             judge_links_activity, plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
                              settle_activity, snapshot_activity, submit_judge_batch_activity, write_report)
     from .models import DriftConfig, Proposal
 
@@ -52,7 +52,7 @@ class ReorgInput:
     approval_timeout_days: int = 14
     git_dir: str = ""  # set to also apply approved moves in batches
     batch_size: int = 5
-    mode: str = "reorg"  # reorg | links
+    mode: str = "reorg"  # reorg | links | frontmatter
     opensearch_url: str = ""
     opensearch_index: str = "obsidian_notes"
     min_score: float | None = None  # None = the chosen backend's default (sqlite 0.45, others 0.25)
@@ -137,6 +137,10 @@ class ReorgPlanWorkflow:
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30))
             if inp.llm_model and props:
                 props = await self._judge(inp, props)
+        elif inp.mode == "frontmatter":
+            props = await workflow.execute_activity(
+                plan_frontmatter_activity, args=[inp.vault_path, inp.config or DriftConfig()],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
         else:
             props = await workflow.execute_activity(
                 plan_reorg_activity, args=[inp.vault_path, inp.rules_note, inp.config or DriftConfig()],
