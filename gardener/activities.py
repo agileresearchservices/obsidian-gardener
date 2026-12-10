@@ -14,7 +14,7 @@ from . import slack_notify
 from .privacy import is_private, sendable_links
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
-from .snapshot import snapshot
+from .snapshot import snapshot_or_zip
 from .planner import parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
@@ -59,7 +59,7 @@ async def plan_frontmatter_activity(vault_path: str, cfg: DriftConfig) -> list[P
 
 @activity.defn
 async def snapshot_activity(git_dir: str, vault_path: str, label: str) -> str:
-    return snapshot(git_dir, vault_path, label)
+    return snapshot_or_zip(git_dir, vault_path, label)
 
 
 @activity.defn

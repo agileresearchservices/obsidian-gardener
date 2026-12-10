@@ -86,3 +86,13 @@ content. Proposals touching `no_llm_folders` are not shown at all and are reject
 4. Run the listener next to the worker: `python -m gardener.slack_bot` (Socket Mode, no public URL). Check everything with
    `python -m gardener.preflight --slack ...`. The listener and worker must be restarted after code changes.
 Approving or rejecting from Slack sends the same Temporal `decide` signal as `gardener.approve`; the CLI keeps working.
+
+## Running unattended
+- **Services (macOS launchd):** `python -m gardener.service plist` previews, `install` writes `~/Library/LaunchAgents/com.gardener.*.plist`
+  for the Temporal dev server (database `~/.gardener/temporal.db`), the worker and the Slack bot; they start at login and restart on
+  crash, logs in `~/.gardener/logs/`. Stop copies started by hand first. `status` / `uninstall` manage them. Ollama is not included.
+- **Schedules:** `python -m gardener.schedule install --vault ~/Temporal` creates `gardener-propagate` (30 min), `gardener-frontmatter`
+  (daily), `gardener-links` and `gardener-reorg` (weekly), all **paused**. `enable <name>` starts one; propagate and links call the
+  Anthropic API on vault content, so enable them deliberately. A scheduled run only plans: proposals go to Slack/CLI and nothing is
+  written without approval. Overlap is SKIP, so a run waiting for approval is never stacked. Each run re-indexes first.
+- **Snapshots:** if git fails, the snapshot step writes a zip of the vault to `~/.gardener/snapshot-zips/` instead, so an apply never runs unprotected.

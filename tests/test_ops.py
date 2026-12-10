@@ -1,0 +1,43 @@
+import plistlib, subprocess
+from datetime import timedelta
+from pathlib import Path
+from temporalio.client import ScheduleOverlapPolicy
+from gardener import schedule, service, snapshot
+
+
+def test_schedules_are_paused_skip_overlap_and_only_llm_ones_use_the_api():
+    s = schedule.build_schedules("/v", "/h")
+    assert set(s) == {"gardener-propagate", "gardener-frontmatter", "gardener-links", "gardener-reorg"}
+    for name, sc in s.items():
+        assert sc.state.paused is True and sc.policy.overlap == ScheduleOverlapPolicy.SKIP
+        assert sc.action.task_queue == "gardener-slow"
+    llm = {n for n, sc in s.items() if sc.action.args[0].llm_model}
+    assert llm == {"gardener-propagate", "gardener-links"}
+    assert s["gardener-propagate"].spec.intervals[0].every == timedelta(minutes=30)
+    assert all(sc.action.args[0].git_dir.endswith("snapshots.git") for sc in s.values())  # approved changes get a snapshot
+
+
+def test_launchd_plists_round_trip_and_use_absolute_paths(tmp_path):
+    sp = service.specs(tmp_path, Path("/repo"), python="/repo/.venv/bin/python", temporal="/bin/temporal")
+    assert set(sp) == {"temporal", "worker", "slack-bot"}
+    for name, spec in sp.items():
+        back = plistlib.loads(plistlib.dumps(spec))
+        assert back["Label"] == f"com.gardener.{name}" and back["KeepAlive"] is True and back["RunAtLoad"] is True
+        assert back["ProgramArguments"][0].startswith("/") and back["StandardOutPath"].startswith(str(tmp_path / "logs"))
+    assert sp["worker"]["EnvironmentVariables"]["GARDENER_ROLE"] == "control"
+    assert str(tmp_path / "temporal.db") in sp["temporal"]["ProgramArguments"]
+
+
+def test_snapshot_falls_back_to_a_zip_when_git_fails(tmp_path, monkeypatch):
+    v = tmp_path / "v"; v.mkdir(); (v / "a.md").write_text("hello")
+    def boom(*a, **k): raise subprocess.CalledProcessError(1, "git")
+    monkeypatch.setattr(snapshot, "snapshot", boom)
+    out = snapshot.snapshot_or_zip(str(tmp_path / "s.git"), str(v), "before batch 1")
+    assert out.startswith("zip:") and Path(out[4:]).exists() and "before_batch_1" in out
+    import zipfile
+    assert zipfile.ZipFile(out[4:]).read("a.md") == b"hello"
+
+
+def test_snapshot_normal_path_still_returns_a_sha(tmp_path):
+    v = tmp_path / "v"; v.mkdir(); (v / "a.md").write_text("x")
+    assert len(snapshot.snapshot_or_zip(str(tmp_path / "s.git"), str(v), "l")) == 40

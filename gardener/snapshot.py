@@ -1,6 +1,6 @@
 """Local-only git snapshots. Repo lives outside the vault (separate git-dir), no remote."""
 from __future__ import annotations
-import subprocess, zipfile
+import subprocess, time, zipfile
 from pathlib import Path
 
 
@@ -35,3 +35,14 @@ def zip_fallback(vault: str, out_zip: str) -> str:
             if p.is_file() and ".trash" not in p.parts:
                 z.write(p, p.relative_to(base).as_posix())
     return out_zip
+
+
+def snapshot_or_zip(git_dir: str, vault: str, label: str) -> str:
+    """Normal git snapshot; if git is missing or fails, a zip of the vault next to the snapshot repo instead (never apply unprotected).
+    Returns the commit sha, or "zip:<path>"."""
+    try:
+        return snapshot(git_dir, vault, label)
+    except (subprocess.CalledProcessError, OSError):
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in label)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        return "zip:" + zip_fallback(vault, str(Path(git_dir).parent / "snapshot-zips" / f"{stamp}-{safe}.zip"))
