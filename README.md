@@ -63,10 +63,26 @@ Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is 
 ## Durable state and config (`~/.gardener/`)
 `index.db` (search index, disposable), `verdicts.db` (judge cache), `state.db` (propagation baseline, rejected proposals,
 decision log), `snapshots.git`, and `config.json` (read by `gardener.run`; keys `no_llm_folders`, `frontmatter_defaults`,
-`frontmatter_no_default_folders`, `auto_approve`; flags add to it). Run the Temporal dev server with its database here too,
+`frontmatter_no_default_folders`, `auto_approve`, `slack_channel`, `sync_check`; flags add to it). Run the Temporal dev server with its database here too,
 so pending approvals survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
 Workflow code that runs before the approval wait is versioned with `workflow.patched(...)`: approvals can wait 14 days, so
 any new step must not break workflows already in flight.
 `python -m gardener.approve list <id>` groups identical changes (one decision for "26 notes get X"; `--group` approves a group);
 rejected proposals are never proposed again; `approve stats` shows approved/rejected/auto counts per action;
 `--auto-approve set_frontmatter` (or `auto_approve` in the config) skips asking for that mechanical action only.
+`sync_check` (default true) waits for a quiet period between apply batches, which is only needed for a vault synced by
+iCloud/Dropbox. Set it to `false` for a local-only vault: the wait is skipped, but a new conflict copy still halts the apply.
+
+## Slack approvals
+Proposals are posted to one Slack channel with **Approve all / Reject all / Details** buttons per group of identical changes.
+Only titles, short reasons and the metadata change (for example `set status=current`) are shown, never addendum text or note
+content. Proposals touching `no_llm_folders` are not shown at all and are rejected automatically once the post is out.
+1. Create a Slack app from a manifest: bot user, bot scopes `chat:write` and `im:write`, `settings.socket_mode_enabled: true`,
+   `settings.interactivity.is_enabled: true`. Install it to the workspace, and create an app-level token with `connections:write`.
+2. Create a private channel, invite the app (`/invite @<app>`), and put its channel id in `config.json` as `slack_channel`
+   (a member id `U...` sends a DM instead; `--slack-channel` overrides per run).
+3. Put the tokens in `~/.gardener/slack.env` (chmod 600; `SLACK_*` environment variables win over the file):
+   `SLACK_BOT_TOKEN=xoxb-...`, `SLACK_APP_TOKEN=xapp-...`, `SLACK_ALLOWED_USER=U...` (the only user whose clicks count).
+4. Run the listener next to the worker: `python -m gardener.slack_bot` (Socket Mode, no public URL). Check everything with
+   `python -m gardener.preflight --slack ...`. The listener and worker must be restarted after code changes.
+Approving or rejecting from Slack sends the same Temporal `decide` signal as `gardener.approve`; the CLI keeps working.

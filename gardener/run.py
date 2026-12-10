@@ -29,7 +29,7 @@ def build_input(a: argparse.Namespace) -> ReorgInput:
         sqlite_path=str(home / "index.db"), ollama_url=a.ollama_url, llm_model=a.llm or "",
         llm_cache_path=str(home / "verdicts.db") if a.llm else "",
         state_path=str(home / "state.db"), auto_approve=[*conf.get("auto_approve", []), *a.auto_approve],
-        slack_channel=a.slack_channel or conf.get("slack_channel", ""),
+        slack_channel=a.slack_channel or conf.get("slack_channel", ""), sync_check=conf.get("sync_check", True),
         git_dir=str(home / "snapshots.git") if a.apply else "", min_score=a.min_score,
         propagate_include_existing=a.include_existing, propagate_quiet_minutes=a.quiet_minutes, propagate_max_notes=a.max_notes,
         config=DriftConfig(no_llm_folders=[*conf.get("no_llm_folders", []), *a.no_llm_folder],

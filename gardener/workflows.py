@@ -7,6 +7,7 @@ from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from .decisions import AUTO_SAFE
+    from .slack_notify import is_hidden
     from .activities import (apply_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity,
                              judge_links_activity, plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
                              settle_activity, snapshot_activity, submit_judge_batch_activity, write_report)
@@ -69,6 +70,7 @@ class ReorgInput:
     state_path: str = ""  # durable state DB outside the vault: propagation baseline, rejected proposals, decision log ("" = none)
     slack_channel: str = ""  # channel id, or a member id (U...) for a DM; "" = no Slack notifications (tokens come from the environment, never from here)
     auto_approve: list[str] = field(default_factory=list)  # action names approved without asking; only mechanical ones are honoured (decisions.AUTO_SAFE)
+    sync_check: bool = True  # False for a vault that is not on iCloud/Dropbox: skip the quiet-period wait between batches (a conflict-copy check still runs)
     propagate_quiet_minutes: int = 10  # propagate mode: skip notes edited more recently than this (autosave)
     propagate_max_notes: int = 20  # propagate mode: at most this many changed notes (API calls) per run
     propagate_include_existing: bool = False  # propagate mode: treat every note as changed on the very first run
@@ -190,6 +192,15 @@ class ReorgPlanWorkflow:
             await workflow.execute_activity(
                 notify_proposals_activity, args=[inp.config or DriftConfig(), inp.slack_channel, workflow.info().workflow_id, waiting],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
+            notified = True
+        else:
+            notified = False
+        if notified and workflow.patched("slack-hidden-v1"):
+            # Proposals touching never-send folders can't be shown in Slack, so once the post is out they are rejected
+            # (remembered, never re-proposed) instead of leaving the visible ones waiting for a CLI decision.
+            for p in self._props.values():
+                if p.status == "pending" and is_hidden(p, inp.config or DriftConfig()):
+                    p.status = "rejected"
         try:
             await workflow.wait_condition(
                 lambda: not any(p.status == "pending" for p in self._props.values()),
@@ -205,7 +216,7 @@ class ReorgPlanWorkflow:
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
         if inp.git_dir and approved:
             applied = await workflow.execute_child_workflow(
-                ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size),
+                ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size, sync_check=inp.sync_check),
                 id=f"{workflow.info().workflow_id}-apply")
             if inp.slack_channel and workflow.patched("slack-result-v1"):
                 await workflow.execute_activity(
@@ -223,6 +234,7 @@ class ApplyInput:
     quiet_seconds: float = 30
     settle_poll_seconds: int = 20
     settle_max_polls: int = 30
+    sync_check: bool = True
 
 
 @dataclass
@@ -257,6 +269,11 @@ class ApplyBatchesWorkflow:
                 heartbeat_timeout=timedelta(minutes=1), retry_policy=RetryPolicy(maximum_attempts=5), **opts)
             self.done.update(res)
             await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"after batch {n}"], **opts)
+            if not inp.sync_check:  # local-only vault: no sync to wait for, but still catch a conflict copy right away
+                state, *detail = await workflow.execute_activity(settle_activity, args=[inp.vault_path, baseline, 0], **opts)
+                if state == "conflict":
+                    return ApplyResult(self.done, f"conflict copies after batch {n}: {detail}")
+                continue
             for _ in range(inp.settle_max_polls):
                 await workflow.sleep(timedelta(seconds=inp.settle_poll_seconds))
                 state, *detail = await workflow.execute_activity(

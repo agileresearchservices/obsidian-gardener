@@ -168,3 +168,40 @@ async def test_workflow_notifies_when_proposals_wait_and_after_apply(tmp_path):
             await h.signal(ReorgPlanWorkflow.decide, Decision(["fm:a.md"], True))
             await asyncio.wait_for(h.result(), timeout=30)
     assert seen == [("proposals", "C1", ["fm:a.md"]), ("result", "C1", ["applied"], "")]
+
+
+async def test_hidden_proposals_are_auto_rejected_and_sync_check_off_skips_the_wait(tmp_path):
+    from gardener.workflows import Decision
+    notified = []
+
+    @activity.defn(name="notify_proposals_activity")
+    async def fake_prop(cfg: DriftConfig, channel: str, wf_id: str, proposals: list[Proposal]) -> bool:
+        notified.append([p.id for p in proposals]); return True
+
+    @activity.defn(name="notify_result_activity")
+    async def fake_result(channel: str, wf_id: str, results: dict, halted: str) -> bool:
+        notified.append(("result", halted)); return True
+
+    v = tmp_path / "v"; (v / "Payroll and Tax").mkdir(parents=True)
+    (v / "a.md").write_text("---\ntitle: A\n---\nbody\n")
+    (v / "Payroll and Tax" / "w4.md").write_text("---\ntitle: W4\n---\nbody\n")
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    inp = ReorgInput(str(v), mode="frontmatter", slack_channel="C1", sync_check=False, git_dir=str(tmp_path / "s.git"), batch_size=1,
+                     approval_timeout_days=1, config=DriftConfig(frontmatter_defaults={"status": "current"}, no_llm_folders=["Payroll and Tax"]))
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.record_decisions_activity, fake_prop, fake_result]), \
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
+            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            async def wait_pending():
+                while not await h.query(ReorgPlanWorkflow.pending): await asyncio.sleep(0.1)
+            await asyncio.wait_for(wait_pending(), 30)
+            pend = [p.id for p in await h.query(ReorgPlanWorkflow.pending)]
+            assert pend == ["fm:a.md"]  # the never-send one was rejected as soon as the post went out
+            await h.signal(ReorgPlanWorkflow.decide, Decision(["fm:a.md"], True))
+            approved = await asyncio.wait_for(h.result(), 30)
+    assert [p.id for p in approved] == ["fm:a.md"] and notified[-1] == ("result", "")
+    assert "status: current" in (v / "a.md").read_text() and "status" not in (v / "Payroll and Tax" / "w4.md").read_text()

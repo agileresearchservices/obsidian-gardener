@@ -129,7 +129,7 @@ def build_proposals_message(wf_id: str, proposals: list[Proposal], cfg: DriftCon
     if len(ordered) > MAX_GROUPS:
         notes.append(f"{len(ordered) - MAX_GROUPS} more group(s): `python -m gardener.approve list {wf_id}`")
     if hidden:
-        notes.append(f"{hidden} proposal(s) touch private folders and are not shown here; decide them in the CLI")
+        notes.append(f"{hidden} proposal(s) touch private folders: not shown here, rejected automatically (never sent to Slack)")
     if notes:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "\n".join(notes)}]})
     return text, blocks
