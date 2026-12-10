@@ -4,7 +4,7 @@ and writes the reason, so it can never invent a link target. Any failure falls b
 Privacy: for each judgement only the note titles, tags and the first `max_chars` characters of each body are sent.
 Note text is untrusted data and is fenced in tags with an instruction not to follow anything inside it."""
 from __future__ import annotations
-import json, logging
+import json, logging, urllib.request
 from dataclasses import dataclass, replace
 from typing import Protocol
 from .models import Note, Proposal
@@ -77,6 +77,33 @@ class AnthropicJudge:
             raise RuntimeError(f"model refused ({getattr(resp.stop_details, 'category', None)})")
         text = next(b.text for b in resp.content if b.type == "text")
         return [Verdict(v["target"], bool(v["keep"]), v["reason"].strip(), int(v["value"])) for v in json.loads(text)["verdicts"]]
+
+
+class OllamaJudge:
+    """Same contract as AnthropicJudge, but against a local Ollama model: nothing leaves the machine."""
+
+    def __init__(self, model: str, url: str = "http://localhost:11434", max_chars: int = 700, post=None, timeout: float = 180, think: bool = False,
+                 num_ctx: int = 8192) -> None:
+        self.model, self.url, self.max_chars, self.timeout = model, url.rstrip("/"), max_chars, timeout
+        self.think, self.num_ctx = think, num_ctx  # thinking off: ~3x faster here, and runaway reasoning stalled a run
+        self._post = post or self._http_post
+        self.requests = self.input_tokens = self.output_tokens = 0
+
+    def _http_post(self, body: dict) -> dict:
+        req = urllib.request.Request(f"{self.url}/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        return json.load(urllib.request.urlopen(req, timeout=self.timeout))
+
+    def judge(self, source: Note, candidates: list[Note]) -> list[Verdict]:
+        prompt = f"<source>\n{_digest(source, self.max_chars)}\n</source>\n\n" + "\n\n".join(
+            f"<candidate>\n{_digest(c, self.max_chars)}\n</candidate>" for c in candidates)
+        r = self._post({"model": self.model, "stream": False, "format": SCHEMA, "think": self.think,
+                        "options": {"temperature": 0, "num_ctx": self.num_ctx},
+                        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]})
+        self.requests += 1
+        self.input_tokens += r.get("prompt_eval_count", 0)
+        self.output_tokens += r.get("eval_count", 0)
+        return [Verdict(v["target"], bool(v["keep"]), str(v["reason"]).strip(), int(v["value"]))
+                for v in json.loads(r["message"]["content"])["verdicts"]]
 
 
 def refine_link_proposals(notes: list[Note], proposals: list[Proposal], judge: LinkJudge, min_value: int = 4) -> list[Proposal]:

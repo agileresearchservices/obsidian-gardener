@@ -107,3 +107,15 @@ async def test_workflow_with_llm_stage(tmp_path, monkeypatch):
                 await asyncio.sleep(0.1)
             assert pend and {p.payload["link"] for p in pend} == {"Bob"} and all(p.reason == "Bob owns it." for p in pend)
             await h.terminate()
+
+
+def test_ollama_judge_request_and_parse():
+    seen = {}
+    def post(body):
+        seen.update(body)
+        return {"message": {"content": json.dumps({"verdicts": [{"target": "b", "keep": True, "reason": "ok", "value": 4}]})},
+                "prompt_eval_count": 7, "eval_count": 3}
+    from gardener.llm import OllamaJudge
+    j = OllamaJudge("m", post=post)
+    assert j.judge(NOTES[0], [NOTES[1]]) == [Verdict("b", True, "ok", 4)]
+    assert seen["format"]["type"] == "object" and seen["stream"] is False and (j.input_tokens, j.output_tokens) == (7, 3)
