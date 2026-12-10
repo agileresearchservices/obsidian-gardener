@@ -8,12 +8,13 @@ Plain Temporal (Python). `DriftDetectorWorkflow` scans a vault, writes `drift-<s
     .venv/bin/python -m gardener.worker
     .venv/bin/python -m gardener.schedule <vault_path> <report_dir>   # weekly
 
-Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approve yes <wf> "link:*"`. Search uses `search_backend="sqlite"` (below); the default `local` is a dependency-free TF-IDF stand-in.
+Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approve yes <wf> "link:*"`. Search is always the SQLite backend (below).
 
-## SQLite search backend
-`pip install -e '.[sqlite]'`, then start `ReorgPlanWorkflow` with `mode="links"`, `search_backend="sqlite"`,
-`sqlite_path=<file outside the vault>`. Optional semantic signal: `ollama_url="http://localhost:11434"` and
-`ollama pull nomic-embed-text`. Without Ollama the index is FTS5-only.
+## Search: SQLite (FTS5 + sqlite-vec), the only backend
+`sqlite-vec` is a core dependency. Gardener builds and refreshes its own index (default `~/.gardener/index.db`, outside the
+vault, incremental by content hash) before planning. Semantic signal: local Ollama (`ollama pull nomic-embed-text`,
+`ollama_url` defaults to `http://localhost:11434`); if Ollama is down the index falls back to FTS5-only and retries on the
+next run. Pre-flight checks all of this. (`search_backend="local"` is an in-memory test double, not a supported mode.)
 
 ## Claude link judging (Phase 2)
 Set `llm_model="claude-haiku-5-5"` on a `mode="links"` `ReorgInput`. Default `llm_mode="batch"`: one Message Batch
@@ -43,8 +44,8 @@ addenda never count as changes. A failed note is retried next run; approved adde
 ```
 temporal server start-dev                      # or any Temporal server; TEMPORAL_ADDRESS overrides localhost:7233
 GARDENER_ROLE=control python -m gardener.worker
-python -m gardener.preflight --vault ~/Temporal --backend sqlite --sqlite-path ~/.gardener/index.db --llm --write ...
-python -m gardener.run propagate --vault ~/Temporal --backend sqlite --apply      # runs pre-flight first, then starts
+python -m gardener.preflight --vault ~/Temporal --sqlite-path ~/.gardener/index.db --llm --write ...
+python -m gardener.run propagate --vault ~/Temporal --apply      # runs pre-flight first, then starts
 python -m gardener.approve list <workflow-id>   |   python -m gardener.approve yes <workflow-id> 'addendum:*'
 ```
 `--home` (default `~/.gardener`) holds the SQLite index, verdict cache, propagation state and git snapshots; none of it

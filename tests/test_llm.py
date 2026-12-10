@@ -98,7 +98,7 @@ async def test_workflow_with_llm_stage(tmp_path, monkeypatch):
                           activities=[a.plan_links_activity]), \
                    Worker(env.client, task_queue=LLM_QUEUE, activities=[a.judge_links_activity]):
             h = await env.client.start_workflow(
-                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", min_score=0.1, llm_model="claude-haiku-5-5", llm_mode="sync", approval_timeout_days=1),
+                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", search_backend="local", min_score=0.1, llm_model="claude-haiku-5-5", llm_mode="sync", approval_timeout_days=1),
                 id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             for _ in range(100):
                 pend = await h.query(ReorgPlanWorkflow.pending)
@@ -194,7 +194,7 @@ async def test_workflow_batch_mode_polls_durably_and_filters(tmp_path, monkeypat
                    Worker(env.client, task_queue=LLM_QUEUE, activities=[a.submit_judge_batch_activity, a.judge_batch_status_activity,
                                                                          a.collect_judge_batch_activity]):
             h = await env.client.start_workflow(
-                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", min_score=0.1, llm_model="claude-haiku-5-5",
+                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", search_backend="local", min_score=0.1, llm_model="claude-haiku-5-5",
                                                   approval_timeout_days=1),
                 id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             from datetime import timedelta
@@ -285,7 +285,7 @@ async def test_second_batch_run_with_cache_submits_nothing(tmp_path, monkeypatch
                                                                          a.collect_judge_batch_activity]):
             async def run_once():
                 h = await env.client.start_workflow(
-                    ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", min_score=0.1, llm_model="claude-haiku-5-5",
+                    ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", search_backend="local", min_score=0.1, llm_model="claude-haiku-5-5",
                                                       llm_cache_path=cache, approval_timeout_days=1),
                     id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
                 for _ in range(100):

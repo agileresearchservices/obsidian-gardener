@@ -2,10 +2,9 @@
 name = "gardener"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["temporalio>=1.8", "pyyaml", "anthropic"]
+dependencies = ["temporalio>=1.8", "pyyaml", "anthropic", "sqlite-vec"]
 [project.optional-dependencies]
-dev = ["pytest", "pytest-asyncio", "sqlite-vec"]
-sqlite = ["sqlite-vec"]
+dev = ["pytest", "pytest-asyncio"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 pythonpath = ["."]

@@ -1,7 +1,7 @@
 """Activities. The only I/O boundary; DriftDetector is strictly read-only on the vault.
 The report goes to REPORT_DIR (outside the vault) so the control laptop never writes into it here."""
 from __future__ import annotations
-import time, logging
+import os, time, logging
 from dataclasses import asdict
 from pathlib import Path
 from temporalio import activity
@@ -91,9 +91,9 @@ async def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: f
 
 @activity.defn
 async def plan_links_activity(vault_path: str, cfg: DriftConfig,
-                              min_score: float | None, max_per_note: int, search_backend: str = "",
+                              min_score: float | None, max_per_note: int, search_backend: str = "sqlite",
                               sqlite_path: str = "", ollama_url: str = "", embed_model: str = "") -> list[Proposal]:
-    """Read-only. Backend per `search_backend` (local | sqlite; empty = local)."""
+    """Read-only. Backend per `search_backend` (sqlite; "local" is a test double)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
     searcher = make_searcher(search_backend, notes, sqlite_path=sqlite_path,
                              embed=_embedder(ollama_url, embed_model))
@@ -110,7 +110,7 @@ def _embedder(ollama_url: str, model: str):
 async def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, ollama_url: str, embed_model: str) -> dict[str, int]:
     """Incrementally sync the SQLite search index to the vault (read-only on the vault; the DB lives elsewhere)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    index = SqliteIndex(sqlite_path, _embedder(ollama_url, embed_model))
+    index = SqliteIndex(os.path.expanduser(sqlite_path), _embedder(ollama_url, embed_model))
     try:
         return index.index_notes(notes)
     finally:

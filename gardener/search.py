@@ -2,7 +2,7 @@
 lexical (exact names), semantic (related ideas), backlinks. Pluggable behind `Searcher`.
 LocalSearcher is a dependency-free stand-in (TF-IDF cosine for 'semantic'); SqliteSearcher (FTS5 + sqlite-vec, embeddings via local Ollama) is the real backend."""
 from __future__ import annotations
-import math, re
+import math, os, re
 from collections import Counter
 from dataclasses import dataclass
 from typing import Protocol
@@ -125,17 +125,17 @@ class SqliteSearcher:
         return sorted(out, key=lambda c: -c.score)[:limit]
 
 
-BACKENDS = ("local", "sqlite")
+BACKENDS = ("sqlite", "local")  # local = test double only
 
 
 def make_searcher(backend: str, notes: list[Note], *, sqlite_path: str = "", embed=None) -> Searcher:
-    """Pick a search backend; an empty `backend` means local."""
-    backend = backend or "local"
+    """SQLite is the search backend. 'local' (in-memory TF-IDF) exists only as a dependency-free test double."""
+    backend = backend or "sqlite"
     if backend == "local":
         return LocalSearcher(notes)
     if backend == "sqlite":
         if not sqlite_path:
             raise ValueError("search_backend='sqlite' needs sqlite_path")
         from .sqlite_index import SqliteIndex
-        return SqliteSearcher(SqliteIndex(sqlite_path, embed), notes)
+        return SqliteSearcher(SqliteIndex(os.path.expanduser(sqlite_path), embed), notes)
     raise ValueError(f"unknown search_backend {backend!r}; expected one of {BACKENDS}")

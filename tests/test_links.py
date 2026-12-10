@@ -73,7 +73,7 @@ async def test_links_workflow_end_to_end(tmp_path):
                                                                          a.apply_batch_activity, a.settle_activity]):
             h = await env.client.start_workflow(
                 ReorgPlanWorkflow.run,
-                ReorgInput(str(v), mode="links", min_score=0.2, git_dir=str(tmp_path / "s.git"), batch_size=10),
+                ReorgInput(str(v), mode="links", search_backend="local", min_score=0.2, git_dir=str(tmp_path / "s.git"), batch_size=10),
                 id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             import asyncio
             for _ in range(50):

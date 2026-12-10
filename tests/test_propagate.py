@@ -145,7 +145,7 @@ async def test_propagate_workflow_baseline_then_edit_then_apply(tmp_path, monkey
     except Exception as e:
         pytest.skip(str(e))
     state = str(tmp_path / "state.db")
-    inp = lambda: ReorgInput(str(v), mode="propagate", state_path=state, min_score=0.0, propagate_quiet_minutes=0, git_dir=str(tmp_path / "s.git"), batch_size=5, approval_timeout_days=1)
+    inp = lambda: ReorgInput(str(v), mode="propagate", search_backend="local", state_path=state, min_score=0.0, propagate_quiet_minutes=0, git_dir=str(tmp_path / "s.git"), batch_size=5, approval_timeout_days=1)
     async with env:
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
                           activities=[a.detect_changes_activity, a.mark_seen_activity]), \

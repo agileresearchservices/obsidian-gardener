@@ -54,11 +54,11 @@ class ReorgInput:
     git_dir: str = ""  # set to also apply approved moves in batches
     batch_size: int = 5
     mode: str = "reorg"  # reorg | links | frontmatter | propagate
-    min_score: float | None = None  # None = the chosen backend's default (sqlite 0.45, others 0.25)
+    min_score: float | None = None  # None = the search backend's default (sqlite 0.45)
     max_links_per_note: int = 5
-    search_backend: str = ""  # local | sqlite ("" = local)
-    sqlite_path: str = ""  # sqlite backend: index file, keep it outside the vault
-    ollama_url: str = ""  # sqlite backend: embeddings via Ollama; empty = FTS5-only
+    search_backend: str = "sqlite"  # sqlite is the search backend; "local" is an in-memory test double
+    sqlite_path: str = "~/.gardener/index.db"  # index file; keep it outside the vault
+    ollama_url: str = "http://localhost:11434"  # embeddings via Ollama; if unreachable the index degrades to FTS5-only (and retries)
     embed_model: str = "nomic-embed-text"
     llm_model: str = ""  # set (e.g. "claude-haiku-5-5") to have Claude judge each link proposal; "" = heuristics only
     llm_mode: str = "batch"  # batch = Message Batches (50% cheaper, usually < 1h, durable polling) | sync = one request per note

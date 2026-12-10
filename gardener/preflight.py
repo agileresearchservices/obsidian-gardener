@@ -1,6 +1,6 @@
 """Pre-flight: confirm every service a run needs is actually up BEFORE starting it.
 
-    python -m gardener.preflight --vault ~/Temporal --backend sqlite --sqlite-path ~/.gardener/index.db --llm --write
+    python -m gardener.preflight --vault ~/Temporal --sqlite-path ~/.gardener/index.db --llm --write
 
 Exit code 0 when nothing failed (warnings allowed), 1 otherwise. Each check returns (level, message) with level
 ok | warn | fail; checks never raise and never send vault content anywhere (the Anthropic check only retrieves model
@@ -116,15 +116,14 @@ async def check_temporal(address: str, queues: list[str], namespace: str = "defa
     return out
 
 
-async def run(vault: str, backend: str = "local", sqlite_path: str = "", ollama_url: str = "http://localhost:11434",
+async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://localhost:11434",
               embed_model: str = "nomic-embed-text", llm: bool = False, llm_model: str = "claude-haiku-5-5",
               write: bool = False, state_path: str = "", cache_path: str = "", git_dir: str = "",
               address: str = "", temporal: bool = True) -> list[Check]:
     checks = [check_vault(vault), check_git()]
     paths = {k: v for k, v in {"state": state_path, "llm-cache": cache_path, "snapshots": git_dir}.items() if v}
-    if backend == "sqlite":
-        paths["index"] = sqlite_path
-        checks += [check_sqlite_vec(), check_ollama(ollama_url, embed_model)]
+    paths["index"] = sqlite_path
+    checks += [check_sqlite_vec(), check_ollama(ollama_url, embed_model)]
     checks += check_outside_vault(vault, **paths)
     if llm:
         checks.append(check_anthropic(llm_model))
@@ -142,7 +141,6 @@ def render(checks: list[Check]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--vault", required=True)
-    ap.add_argument("--backend", default="local", choices=["local", "sqlite"])
     ap.add_argument("--sqlite-path", default="")
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--embed-model", default="nomic-embed-text")
@@ -154,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--git-dir", default="")
     ap.add_argument("--no-temporal", action="store_true")
     a = ap.parse_args(argv)
-    checks = asyncio.run(run(a.vault, a.backend, a.sqlite_path, a.ollama_url, a.embed_model, a.llm, a.llm_model, a.write,
+    checks = asyncio.run(run(a.vault, a.sqlite_path, a.ollama_url, a.embed_model, a.llm, a.llm_model, a.write,
                              a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal))
     print(render(checks))
     bad = [c for c in checks if c.level == FAIL]
