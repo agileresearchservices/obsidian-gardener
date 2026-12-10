@@ -144,3 +144,31 @@ def test_min_score_default_comes_from_backend(tmp_path):
     notes = notes_of(vault(tmp_path))
     idx = SqliteIndex(str(tmp_path / "i.db"), None)
     assert SqliteSearcher(idx, notes).default_min_score == 0.45 and LocalSearcher(notes).default_min_score == 0.25
+
+
+def test_failed_embedding_is_retried_on_the_next_index_run(tmp_path):
+    notes = notes_of(vault(tmp_path))
+    calls = {"fail": True}
+    def flaky(texts):
+        if calls["fail"]:
+            raise ConnectionError("ollama down")
+        return fake_embed(texts)
+    idx = SqliteIndex(str(tmp_path / "i.db"), flaky)
+    assert idx.index_notes(notes)["indexed"] == 5 and not idx.vectors_enabled
+    calls["fail"] = False
+    assert idx.index_notes(notes) == {"indexed": 5, "unchanged": 0, "deleted": 0}  # all retried, not skipped as unchanged
+    assert idx.vectors_enabled and idx.index_notes(notes)["unchanged"] == 5
+
+
+def test_failed_embedding_is_retried_on_the_next_index_run(tmp_path):
+    notes = notes_of(vault(tmp_path))
+    calls = {"fail": True}
+    def flaky(texts):
+        if calls["fail"]:
+            raise ConnectionError("ollama down")
+        return fake_embed(texts)
+    idx = SqliteIndex(str(tmp_path / "i.db"), flaky)
+    assert idx.index_notes(notes)["indexed"] == 5 and not idx.vectors_enabled
+    calls["fail"] = False
+    assert idx.index_notes(notes) == {"indexed": 5, "unchanged": 0, "deleted": 0}  # all retried, not skipped as unchanged
+    assert idx.vectors_enabled and idx.index_notes(notes)["unchanged"] == 5

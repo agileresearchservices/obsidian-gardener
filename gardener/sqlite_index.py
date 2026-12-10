@@ -125,7 +125,8 @@ class SqliteIndex:
             try:
                 vecs = self.embed(chunks)
             except Exception as e:
-                log.warning("embedding failed for %s (%s); note indexed without vectors", n.path, e)
+                log.warning("embedding failed for %s (%s); note indexed without vectors, will retry next run", n.path, e)
+                self.db.execute("update notes set hash='' where path=?", (n.path,))  # forces a re-index once the embedder is back
                 return
             if self.dim is None:
                 self.dim = len(vecs[0])

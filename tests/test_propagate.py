@@ -169,3 +169,25 @@ async def test_propagate_workflow_baseline_then_edit_then_apply(tmp_path, monkey
     assert "Approvals now go through Bob's team. See [[Ops Review]]." in out and out.index("[!update]") < out.index("## Related")
     assert "updated: " in out and "lifecycle" not in out  # 'updates' impact only stamps `updated`
     assert third == []  # the edit was marked seen, and Gardener's own addendum did not count as a new change
+
+
+def test_relevant_passages_finds_the_buried_line_in_a_long_note():
+    filler = "\n".join(f"| Item {i} | Unrelated row about expenses and benefits number {i} |" for i in range(120))
+    hub = parse_note("Hub.md", "# Hub\nIntro text.\n\n## Timeline\n" + filler + "\n| Week of Dec 7 | Laptop ships. Watch for tracking and delivery |\n"
+                              "| Mon Dec 14 | Start date. Virtual New Hire Orientation |\n\n## Other\n" + filler)
+    src = parse_note("S.md", "Decision: the laptop now ships Dec 11. New Hire Orientation moves to Dec 15.")
+    out = PropagationJudge.__module__ and __import__("gardener.propagate", fromlist=["x"]).relevant_passages(src, hub)
+    assert "[Timeline] | Week of Dec 7 | Laptop ships" in out and "Virtual New Hire Orientation" in out
+    assert len(out) <= 1900 and "Item 5 " not in out  # the filler is left out
+
+
+def test_judge_prompt_shows_passages_not_just_the_head():
+    seen = {}
+    class C:
+        def __init__(s): s.messages = NS(create=s.create)
+        def create(s, **kw):
+            seen["p"] = kw["messages"][0]["content"]
+            return NS(stop_reason="end_turn", content=[NS(type="text", text=json.dumps({"decisions": [], "impacts": []}))])
+    long_old = parse_note("Old.md", "# Old\n" + "intro\n" * 5 + "\n".join(f"filler line {i}" for i in range(200)) + "\nApprovals are handled by Alice only.\n")
+    PropagationJudge(client=C()).judge(notes_of()[0], [long_old])
+    assert "Approvals are handled by Alice only." in seen["p"]
