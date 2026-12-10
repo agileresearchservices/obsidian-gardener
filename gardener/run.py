@@ -10,6 +10,7 @@ import argparse, asyncio, os, sys, uuid
 from pathlib import Path
 from temporalio.client import Client
 from . import preflight
+from .models import DriftConfig
 from .workflows import SLOW_QUEUE, ReorgInput, ReorgPlanWorkflow
 
 
@@ -22,7 +23,8 @@ def build_input(a: argparse.Namespace) -> ReorgInput:
         llm_cache_path=str(home / "verdicts.db") if a.llm else "",
         state_path=str(home / "state.db") if a.mode == "propagate" else "",
         git_dir=str(home / "snapshots.git") if a.apply else "", min_score=a.min_score,
-        propagate_include_existing=a.include_existing)
+        propagate_include_existing=a.include_existing, propagate_quiet_minutes=a.quiet_minutes, propagate_max_notes=a.max_notes,
+        config=DriftConfig(no_llm_folders=a.no_llm_folder, frontmatter_defaults=dict(kv.split("=", 1) for kv in a.fm_default)))
 
 
 async def main(argv: list[str]) -> int:
@@ -30,12 +32,16 @@ async def main(argv: list[str]) -> int:
     ap.add_argument("mode", choices=["reorg", "links", "frontmatter", "propagate"])
     ap.add_argument("--vault", required=True)
     ap.add_argument("--home", default="~/.gardener")
-    ap.add_argument("--backend", default="local", choices=["local", "opensearch", "sqlite"])
+    ap.add_argument("--backend", default="local", choices=["local", "sqlite"])
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--llm", default="", metavar="MODEL", help="have Claude judge proposals (sends note excerpts to the Anthropic API)")
     ap.add_argument("--apply", action="store_true", help="apply approved proposals (needs the write worker)")
     ap.add_argument("--min-score", type=float, default=None)
     ap.add_argument("--include-existing", action="store_true", help="propagate: treat every note as changed on the first run")
+    ap.add_argument("--no-llm-folder", action="append", default=[], metavar="FOLDER", help="never send notes under FOLDER to the API (repeatable)")
+    ap.add_argument("--fm-default", action="append", default=[], metavar="KEY=VALUE", help="frontmatter mode: add KEY: VALUE where a required key is missing (opt-in)")
+    ap.add_argument("--quiet-minutes", type=int, default=10)
+    ap.add_argument("--max-notes", type=int, default=20)
     ap.add_argument("--skip-preflight", action="store_true")
     a = ap.parse_args(argv)
     uses_llm = bool(a.llm) or a.mode == "propagate"

@@ -88,33 +88,3 @@ async def test_links_workflow_end_to_end(tmp_path):
     assert [p.id for p in res] == [keep]
     assert "[[Bob]]" in (v / "projects/EKS Autoscaling.md").read_text()
     assert "[[Bob]]" not in (v / "projects/Hybrid Search.md").read_text()
-
-
-def test_opensearch_searcher_with_fake_cluster(tmp_path):
-    from gardener.search import OpenSearchSearcher
-    notes = scan_vault(str(vault(tmp_path)), [])
-    calls = []
-
-    def fake(path, body):
-        calls.append(path)
-        q = body["query"]
-        if "term" in q and path == "obsidian_notes/_search":
-            return {"hits": {"hits": [{"_source": {"embedding": [1.0, 0.0]}}, {"_source": {"embedding": [0.0, 1.0]}}]}}
-        if "knn" in q:
-            assert q["knn"]["embedding"]["vector"] == [0.5, 0.5]
-            return {"hits": {"hits": [
-                {"_score": 0.9, "_source": {"file_path": "projects/Opensearch Tuning.md"}},
-                {"_score": 0.8, "_source": {"file_path": "projects/Opensearch Tuning.md"}},
-                {"_score": 0.4, "_source": {"file_path": "gone/Deleted.md"}}]}}
-        if "term" in q:  # parent record
-            return {"hits": {"hits": [{"_source": {"title": "Hybrid Search", "topics": ["bm25"], "entities": []}}]}}
-        return {"hits": {"hits": [{"_score": 5.0, "_source": {"file_path": "projects/Opensearch Tuning.md"}},
-                                  {"_score": 2.5, "_source": {"file_path": "people/Bob.md"}}]}}
-
-    s = OpenSearchSearcher("http://x", "obsidian_notes", notes, post=fake)
-    hs = next(n for n in notes if n.title == "Hybrid Search")
-    got = {c.target: c for c in s.related(hs)}
-    assert set(got) == {"Opensearch Tuning", "Bob"}, "stale index entry dropped"
-    assert got["Opensearch Tuning"].signals["semantic"] == 0.9 and got["Opensearch Tuning"].signals["topical"] == 1.0
-    assert got["Opensearch Tuning"].score > got["Bob"].score
-    assert "obsidian_notes_docs/_search" in calls

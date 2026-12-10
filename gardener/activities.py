@@ -1,7 +1,7 @@
 """Activities. The only I/O boundary; DriftDetector is strictly read-only on the vault.
 The report goes to REPORT_DIR (outside the vault) so the control laptop never writes into it here."""
 from __future__ import annotations
-import logging
+import time, logging
 from dataclasses import asdict
 from pathlib import Path
 from temporalio import activity
@@ -9,6 +9,7 @@ from .drift import detect_drift, render_report
 from .models import DriftConfig, DriftReport, Finding, PropagationPlan, Proposal
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
+from .privacy import is_private, sendable_links
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
 from .snapshot import snapshot
@@ -89,12 +90,12 @@ async def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: f
 
 
 @activity.defn
-async def plan_links_activity(vault_path: str, cfg: DriftConfig, opensearch_url: str, index: str,
+async def plan_links_activity(vault_path: str, cfg: DriftConfig,
                               min_score: float | None, max_per_note: int, search_backend: str = "",
                               sqlite_path: str = "", ollama_url: str = "", embed_model: str = "") -> list[Proposal]:
-    """Read-only. Backend per `search_backend`; empty keeps the old rule (OpenSearch if a URL is given, else local)."""
+    """Read-only. Backend per `search_backend` (local | sqlite; empty = local)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    searcher = make_searcher(search_backend, notes, opensearch_url=opensearch_url, opensearch_index=index, sqlite_path=sqlite_path,
+    searcher = make_searcher(search_backend, notes, sqlite_path=sqlite_path,
                              embed=_embedder(ollama_url, embed_model))
     if min_score is None:  # each backend's own tuned default
         min_score = getattr(searcher, "default_min_score", 0.25)
@@ -122,6 +123,7 @@ async def judge_links_activity(vault_path: str, cfg: DriftConfig, proposals: lis
     """LLM filter over heuristic link proposals (needs ANTHROPIC_API_KEY or `ant auth login` on this worker).
     Sends only titles, tags and short excerpts. Falls back to the heuristic proposals per note on any failure."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
+    proposals = sendable_links(notes, proposals, cfg)  # proposals touching never-send folders are dropped, not judged
     cache = VerdictCache(cache_path) if cache_path else None
     try:
         return refine_link_proposals(notes, proposals, AnthropicJudge(model or DEFAULT_MODEL), min_value, cache, model or DEFAULT_MODEL)
@@ -141,6 +143,7 @@ async def submit_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposa
     """Submit one Message Batch (50% price, async) with a request per source note, only for pairs not in the verdict
     cache. None when nothing needs judging (everything cached, or no link proposals)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
+    proposals = sendable_links(notes, proposals, cfg)
     model = model or DEFAULT_MODEL
     cache = VerdictCache(cache_path) if cache_path else None
     try:
@@ -164,6 +167,7 @@ async def collect_judge_batch_activity(vault_path: str, cfg: DriftConfig, propos
     """Read finished batch results, store them in the verdict cache and merge with earlier cached verdicts.
     Requests that errored or expired leave their pairs '(unjudged)' and uncached, so the next run retries them."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
+    proposals = sendable_links(notes, proposals, cfg)
     model = model or DEFAULT_MODEL
     fresh = fetch_batch_verdicts(_anthropic(), handle) if handle is not None else {}
     cache = VerdictCache(cache_path) if cache_path else None
@@ -177,29 +181,43 @@ async def collect_judge_batch_activity(vault_path: str, cfg: DriftConfig, propos
 
 
 @activity.defn
-async def detect_changes_activity(vault_path: str, cfg: DriftConfig, state_path: str, include_existing: bool = False) -> list[str]:
-    """Paths of notes new or edited since the last run. The first run only records a baseline (returns nothing)."""
+async def detect_changes_activity(vault_path: str, cfg: DriftConfig, state_path: str, include_existing: bool = False,
+                                  quiet_minutes: int = 10, max_notes: int = 20) -> list[str]:
+    """Paths of notes new or edited since the last run, oldest edit first. A note edited within the last `quiet_minutes`
+    (Obsidian autosave) is left for a later run, and at most `max_notes` are returned per run so a burst of edits cannot
+    become a burst of API calls. The first run only records a baseline (returns nothing)."""
     store = ChangeStore(state_path)
     try:
-        return [n.path for n in detect_changes(scan_vault(vault_path, cfg.ignore_dirs), store, include_existing)]
+        changed = detect_changes(scan_vault(vault_path, cfg.ignore_dirs), store, include_existing)
     finally:
         store.close()
+    now, root, out = time.time(), Path(vault_path), []
+    for n in changed:
+        try:
+            age = now - (root / n.path).stat().st_mtime
+        except OSError:
+            continue
+        if age >= quiet_minutes * 60:
+            out.append((age, n.path))
+    out.sort(reverse=True)
+    return [p for _, p in out[:max_notes]]
 
 
 @activity.defn
 async def plan_propagation_activity(vault_path: str, cfg: DriftConfig, changed: list[str], search_backend: str, sqlite_path: str,
-                                    ollama_url: str, embed_model: str, opensearch_url: str, opensearch_index: str,
+                                    ollama_url: str, embed_model: str,
                                     min_score: float | None, model: str, today: str) -> PropagationPlan:
     """Per changed note: find candidate older notes (same search backends as link planning), have Claude extract the
     note's decisions and judge each candidate, and propose dated addenda. Sent to the Anthropic API per changed note:
     its first 4000 chars, plus for each of up to 8 candidates a 300-char intro and up to 1800 chars of the passages most
     related to the changed note (upper bound about 4000 + 8 x 2100 = 20,800 chars)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    searcher = make_searcher(search_backend, notes, opensearch_url=opensearch_url, opensearch_index=opensearch_index,
+    searcher = make_searcher(search_backend, notes,
                              sqlite_path=sqlite_path, embed=_embedder(ollama_url, embed_model))
     if min_score is None:  # recall matters here (Claude is the precise filter), so the floor is well below the link-planning default
         min_score = getattr(searcher, "default_min_score", 0.25) * PROPAGATION_RECALL
-    props, processed = plan_propagation(notes, changed, searcher, PropagationJudge(model or DEFAULT_MODEL), today, min_score)
+    props, processed = plan_propagation(notes, changed, searcher, PropagationJudge(model or DEFAULT_MODEL), today, min_score,
+                                       private=lambda path: is_private(path, cfg))
     return PropagationPlan(props, processed)
 
 

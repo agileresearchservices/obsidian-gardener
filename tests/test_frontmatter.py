@@ -28,7 +28,7 @@ def test_normalize_tag():
 
 
 def test_planner_defaults_and_tag_cleanup():
-    cfg = DriftConfig()
+    cfg = DriftConfig(frontmatter_defaults={"status": "current"})
     notes = [parse_note("a.md", "body"),                                              # no frontmatter -> status
              parse_note("b.md", "---\nstatus: current\ntags: [Project X, project-x, Ops]\n---\nbody"),  # dup + case
              parse_note("c.md", "---\nstatus: current\ntags: alpha, beta\n---\nbody"),                  # string -> list
@@ -96,7 +96,7 @@ async def test_frontmatter_workflow_end_to_end(tmp_path):
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity,
                                                                          a.apply_batch_activity, a.settle_activity]):
             h = await env.client.start_workflow(
-                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="frontmatter", git_dir=str(tmp_path / "s.git"), batch_size=10),
+                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="frontmatter", config=DriftConfig(frontmatter_defaults={"status": "current"}), git_dir=str(tmp_path / "s.git"), batch_size=10),
                 id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             for _ in range(50):
                 pend = await h.query(ReorgPlanWorkflow.pending)

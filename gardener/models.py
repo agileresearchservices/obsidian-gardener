@@ -25,7 +25,7 @@ class Finding:
 @dataclass
 class Proposal:
     id: str
-    action: str  # move | merge | rename | add_link | add_addendum | set_frontmatter
+    action: str  # move | add_link | add_addendum | set_frontmatter
     target: str
     reason: str  # one line, required
     payload: dict = field(default_factory=dict)
@@ -40,7 +40,8 @@ class DriftConfig:
     max_inbox_notes: int = 10
     required_frontmatter: list[str] = field(default_factory=lambda: ["status"])
     ignore_dirs: list[str] = field(default_factory=lambda: [".obsidian", ".git", ".trash", "archive"])
-    frontmatter_defaults: dict[str, str] = field(default_factory=lambda: {"status": "current"})  # filled when a required key is missing
+    frontmatter_defaults: dict[str, str] = field(default_factory=dict)  # opt-in: e.g. {"status": "current"}; a required key with no default is only reported
+    no_llm_folders: list[str] = field(default_factory=list)  # folders whose notes are never sent to the Anthropic API (still searched and indexed locally)
     frontmatter_no_default_folders: list[str] = field(default_factory=list)  # top-level folders where defaults are never added (e.g. a folder whose `status` means something else)
 
 

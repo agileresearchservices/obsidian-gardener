@@ -1,9 +1,8 @@
 """Candidate search for related-note linking. Three signals, one score:
 lexical (exact names), semantic (related ideas), backlinks. Pluggable behind `Searcher`.
-LocalSearcher is a dependency-free stand-in (TF-IDF cosine for 'semantic'); OpenSearchSearcher
-talks to the home OpenSearch index once we confirm the file watcher indexes the vault."""
+LocalSearcher is a dependency-free stand-in (TF-IDF cosine for 'semantic'); SqliteSearcher (FTS5 + sqlite-vec, embeddings via local Ollama) is the real backend."""
 from __future__ import annotations
-import json, math, re, urllib.request
+import math, re
 from collections import Counter
 from dataclasses import dataclass
 from typing import Protocol
@@ -75,82 +74,9 @@ class LocalSearcher:
         return sorted(out, key=lambda c: -c.score)[:limit]
 
 
-class OpenSearchSearcher:
-    default_min_score = 0.25
-    """Related-note candidates from the home hybrid-obsidian-mcp index (verified against its mapping, not yet a live cluster).
-
-    Signals (each 0-1), combined with the same exact-name and backlink signals LocalSearcher uses:
-      semantic: the note's own chunk embeddings (averaged) -> kNN on the chunk index, best chunk per note
-      topical:  BM25 of the note's topics/entities/title over the parent index's summary/topics/entities/title
-      lexical:  another note's title appears verbatim in this note (local, exact)
-      backlink: the other note already links here (local)
-    Index/field names follow hybrid-obsidian-mcp: `obsidian_notes` (chunks, `embedding`, `file_path`) and
-    `obsidian_notes_docs` (parent records). `file_path` is vault-relative, so the index must cover the same vault."""
-    W_SEM, W_TOP, W_LEX, W_BACK = 0.45, 0.20, 0.25, 0.10
-
-    def __init__(self, url: str, index: str, notes: list[Note], post=None) -> None:
-        self.url, self.index = url.rstrip("/"), index
-        self.docs_index = f"{index}_docs"
-        self.by_path = {n.path: n for n in notes}
-        self.local = LocalSearcher(notes)  # for exact-name + backlink signals only
-        self._post = post or self._http_post
-
-    def _http_post(self, path: str, body: dict) -> dict:
-        req = urllib.request.Request(f"{self.url}/{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
-        return json.load(urllib.request.urlopen(req, timeout=30))
-
-    def _own_embedding(self, path: str) -> list[float] | None:
-        hits = self._post(f"{self.index}/_search", {"size": 20, "_source": ["embedding"],
-                          "query": {"term": {"file_path": path}}})["hits"]["hits"]
-        vecs = [h["_source"]["embedding"] for h in hits if h["_source"].get("embedding")]
-        if not vecs:
-            return None
-        return [sum(c) / len(vecs) for c in zip(*vecs)]
-
-    def _semantic(self, note: Note, k: int) -> dict[str, float]:
-        vec = self._own_embedding(note.path)
-        if vec is None:
-            return {}
-        q = {"size": k, "_source": ["file_path"], "query": {"knn": {"embedding": {"vector": vec, "k": k * 3, "filter": {
-            "bool": {"must_not": [{"term": {"file_path": note.path}}]}}}}}}
-        best: dict[str, float] = {}
-        for h in self._post(f"{self.index}/_search", q)["hits"]["hits"]:
-            fp = h["_source"]["file_path"]
-            best[fp] = max(best.get(fp, 0.0), h["_score"])  # lucene cosinesimil score is already 0-1
-        return best
-
-    def _topical(self, note: Note, k: int) -> dict[str, float]:
-        parent = self._post(f"{self.docs_index}/_search", {"size": 1, "_source": ["topics", "entities", "title"],
-                            "query": {"term": {"file_path": note.path}}})["hits"]["hits"]
-        if not parent:
-            return {}
-        src = parent[0]["_source"]
-        text = " ".join([src.get("title", ""), *(src.get("topics") or []), *(src.get("entities") or [])]) \
-            if isinstance(src.get("topics", []), list) else note.title
-        q = {"size": k, "_source": ["file_path"], "query": {"bool": {
-            "must": [{"multi_match": {"query": text, "fields": ["title^2", "topics^2", "entities^2", "summary"]}}],
-            "must_not": [{"term": {"file_path": note.path}}]}}}
-        hits = self._post(f"{self.docs_index}/_search", q)["hits"]["hits"]
-        top = max((h["_score"] for h in hits), default=0.0) or 1.0
-        return {h["_source"]["file_path"]: h["_score"] / top for h in hits}
-
-    def related(self, note: Note, limit: int = 10) -> list[Candidate]:
-        sem, top = self._semantic(note, limit * 3), self._topical(note, limit * 3)
-        out: list[Candidate] = []
-        for path in set(sem) | set(top):
-            other = self.by_path.get(path)
-            if other is None or other.path == note.path:
-                continue  # not in this vault (stale index entry) or itself
-            lex, back = self.local.exact_signals(note, other)  # only for index candidates, not the whole vault
-            sg = {"semantic": round(sem.get(path, 0.0), 3), "topical": round(top.get(path, 0.0), 3), "lexical": lex, "backlink": back}
-            score = min(1.0, self.W_SEM * sg["semantic"] + self.W_TOP * sg["topical"] + self.W_LEX * lex + self.W_BACK * back)
-            out.append(Candidate(other.title, round(score, 3), sg))
-        return sorted(out, key=lambda c: -c.score)[:limit]
-
-
 class SqliteSearcher:
     """Related-note candidates from the self-built SQLite index (FTS5 + optional sqlite-vec). Same signals and
-    Candidate shape as OpenSearchSearcher: semantic (chunk kNN), topical (BM25 of title/tags/key terms),
+    Candidate shape (shared by all searchers): semantic (chunk kNN), topical (BM25 of title/tags/key terms),
     lexical (title mentioned verbatim), backlink. Without vectors the semantic weight is redistributed."""
     W_SEM, W_TOP, W_LEX, W_BACK = 0.45, 0.20, 0.25, 0.10
     default_min_score = 0.45  # tuned for rescaled semantic scores (see calibrate)
@@ -199,19 +125,14 @@ class SqliteSearcher:
         return sorted(out, key=lambda c: -c.score)[:limit]
 
 
-BACKENDS = ("local", "opensearch", "sqlite")
+BACKENDS = ("local", "sqlite")
 
 
-def make_searcher(backend: str, notes: list[Note], *, opensearch_url: str = "", opensearch_index: str = "obsidian_notes",
-                  sqlite_path: str = "", embed=None) -> Searcher:
-    """Pick a search backend. An empty `backend` keeps the old behaviour: OpenSearch if a URL is given, else local."""
-    backend = backend or ("opensearch" if opensearch_url else "local")
+def make_searcher(backend: str, notes: list[Note], *, sqlite_path: str = "", embed=None) -> Searcher:
+    """Pick a search backend; an empty `backend` means local."""
+    backend = backend or "local"
     if backend == "local":
         return LocalSearcher(notes)
-    if backend == "opensearch":
-        if not opensearch_url:
-            raise ValueError("search_backend='opensearch' needs opensearch_url")
-        return OpenSearchSearcher(opensearch_url, opensearch_index, notes)
     if backend == "sqlite":
         if not sqlite_path:
             raise ValueError("search_backend='sqlite' needs sqlite_path")

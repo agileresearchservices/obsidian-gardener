@@ -54,11 +54,9 @@ class ReorgInput:
     git_dir: str = ""  # set to also apply approved moves in batches
     batch_size: int = 5
     mode: str = "reorg"  # reorg | links | frontmatter | propagate
-    opensearch_url: str = ""
-    opensearch_index: str = "obsidian_notes"
     min_score: float | None = None  # None = the chosen backend's default (sqlite 0.45, others 0.25)
     max_links_per_note: int = 5
-    search_backend: str = ""  # local | opensearch | sqlite ("" = opensearch if opensearch_url else local)
+    search_backend: str = ""  # local | sqlite ("" = local)
     sqlite_path: str = ""  # sqlite backend: index file, keep it outside the vault
     ollama_url: str = ""  # sqlite backend: embeddings via Ollama; empty = FTS5-only
     embed_model: str = "nomic-embed-text"
@@ -68,6 +66,8 @@ class ReorgInput:
     batch_max_wait_hours: int = 25  # batches expire after 24h; give up (keep heuristics) shortly after
     llm_min_value: int = 4
     state_path: str = ""  # propagate mode: file (outside the vault) remembering which notes were already propagated
+    propagate_quiet_minutes: int = 10  # propagate mode: skip notes edited more recently than this (autosave)
+    propagate_max_notes: int = 20  # propagate mode: at most this many changed notes (API calls) per run
     propagate_include_existing: bool = False  # propagate mode: treat every note as changed on the very first run
     llm_cache_path: str = ""  # verdict cache file (outside the vault); "" = judge every pair every run
 
@@ -130,7 +130,7 @@ class ReorgPlanWorkflow:
             raise ApplicationError("propagate mode needs state_path", non_retryable=True)
         cfg = inp.config or DriftConfig()
         changed = await workflow.execute_activity(
-            detect_changes_activity, args=[inp.vault_path, cfg, inp.state_path, inp.propagate_include_existing],
+            detect_changes_activity, args=[inp.vault_path, cfg, inp.state_path, inp.propagate_include_existing, inp.propagate_quiet_minutes, inp.propagate_max_notes],
             task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
         if not changed:
             return []
@@ -141,7 +141,7 @@ class ReorgPlanWorkflow:
         plan = await workflow.execute_activity(
             plan_propagation_activity,
             args=[inp.vault_path, cfg, changed, inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model,
-                  inp.opensearch_url, inp.opensearch_index, inp.min_score, inp.llm_model, workflow.now().strftime("%Y-%m-%d")],
+                  inp.min_score, inp.llm_model, workflow.now().strftime("%Y-%m-%d")],
             task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=30), retry_policy=RetryPolicy(maximum_attempts=2))
         await workflow.execute_activity(  # proposals are now durable in this workflow: don't re-propose these changes
             mark_seen_activity, args=[inp.state_path, plan.processed],
@@ -157,8 +157,8 @@ class ReorgPlanWorkflow:
                                                 inp.ollama_url, inp.embed_model],
                     task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=RetryPolicy(maximum_attempts=3))
             props = await workflow.execute_activity(
-                plan_links_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.opensearch_url,
-                                           inp.opensearch_index, inp.min_score, inp.max_links_per_note,
+                plan_links_activity, args=[inp.vault_path, inp.config or DriftConfig(),
+                                           inp.min_score, inp.max_links_per_note,
                                            inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30))
             if inp.llm_model and props:

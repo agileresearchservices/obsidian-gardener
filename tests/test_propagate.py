@@ -122,7 +122,7 @@ def test_judge_request_shape_and_parse():
 
 
 def test_planner_skips_default_in_opted_out_folders_but_still_cleans_tags():
-    cfg = DriftConfig(frontmatter_no_default_folders=["Articles"])
+    cfg = DriftConfig(frontmatter_defaults={"status": "current"}, frontmatter_no_default_folders=["Articles"])
     ns = [parse_note("Articles/a.md", "---\ntags: [Big Idea]\n---\nb"), parse_note("People/p.md", "b")]
     got = {p.target: p.payload["set"] for p in plan_frontmatter(ns, cfg)}
     assert got == {"Articles/a.md": {"tags": ["big-idea"]}, "People/p.md": {"status": "current"}}
@@ -145,7 +145,7 @@ async def test_propagate_workflow_baseline_then_edit_then_apply(tmp_path, monkey
     except Exception as e:
         pytest.skip(str(e))
     state = str(tmp_path / "state.db")
-    inp = lambda: ReorgInput(str(v), mode="propagate", state_path=state, min_score=0.0, git_dir=str(tmp_path / "s.git"), batch_size=5, approval_timeout_days=1)
+    inp = lambda: ReorgInput(str(v), mode="propagate", state_path=state, min_score=0.0, propagate_quiet_minutes=0, git_dir=str(tmp_path / "s.git"), batch_size=5, approval_timeout_days=1)
     async with env:
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
                           activities=[a.detect_changes_activity, a.mark_seen_activity]), \

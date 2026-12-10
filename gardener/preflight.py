@@ -142,7 +142,7 @@ def render(checks: list[Check]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--vault", required=True)
-    ap.add_argument("--backend", default="local", choices=["local", "opensearch", "sqlite"])
+    ap.add_argument("--backend", default="local", choices=["local", "sqlite"])
     ap.add_argument("--sqlite-path", default="")
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--embed-model", default="nomic-embed-text")

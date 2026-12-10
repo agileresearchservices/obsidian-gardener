@@ -8,9 +8,9 @@ Plain Temporal (Python). `DriftDetectorWorkflow` scans a vault, writes `drift-<s
     .venv/bin/python -m gardener.worker
     .venv/bin/python -m gardener.schedule <vault_path> <report_dir>   # weekly
 
-Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approve yes <wf> "link:*"`. Set `opensearch_url` (e.g. http://localhost:9201) to use the hybrid-obsidian-mcp index (`obsidian_notes` + `_docs`; its `file_path` values must match this vault). Otherwise a local TF-IDF stand-in is used.
+Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approve yes <wf> "link:*"`. Search uses `search_backend="sqlite"` (below); the default `local` is a dependency-free TF-IDF stand-in.
 
-## SQLite search backend (no OpenSearch needed)
+## SQLite search backend
 `pip install -e '.[sqlite]'`, then start `ReorgPlanWorkflow` with `mode="links"`, `search_backend="sqlite"`,
 `sqlite_path=<file outside the vault>`. Optional semantic signal: `ollama_url="http://localhost:11434"` and
 `ollama pull nomic-embed-text`. Without Ollama the index is FTS5-only.
@@ -50,3 +50,11 @@ python -m gardener.approve list <workflow-id>   |   python -m gardener.approve y
 `--home` (default `~/.gardener`) holds the SQLite index, verdict cache, propagation state and git snapshots; none of it
 lives in the vault. Propagation addenda go at the end of the section Claude names (falling back to before `## Related`).
 Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is the precise filter there, so recall matters.
+
+## Privacy and limits
+- `DriftConfig.no_llm_folders` (CLI: `--no-llm-folder Folder`, repeatable): notes under these folders are never sent to the
+  Anthropic API, neither as a propagation source/candidate nor in link judging (link proposals touching them are dropped when
+  LLM judging is on). Search and indexing stay local and cover everything.
+- Propagation skips notes edited within the last 10 minutes and handles at most 20 changed notes per run (`--quiet-minutes`, `--max-notes`).
+- Frontmatter defaults are opt-in (`--fm-default status=current`); without one, a missing required key is only reported.
+- An addendum is skipped at apply time (`skipped:changed_since_plan`) if its target note was edited after planning.
