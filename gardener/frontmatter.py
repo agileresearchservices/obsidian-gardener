@@ -40,7 +40,7 @@ def plan_frontmatter(notes: list[Note], cfg: DriftConfig) -> list[Proposal]:
     a clean list (lowercase, hyphenated, deduplicated). Nothing is invented: keys without a default are left to the user."""
     out: list[Proposal] = []
     for n in notes:
-        if n.path.lower() == "todo.md" or is_private(n.path, cfg):   # private notes are never proposed for change, with or without Slack
+        if n.path.lower() == "todo.md" or n.path in cfg.system_notes or n.path == cfg.tag_taxonomy_note or is_private(n.path, cfg):   # private notes are never proposed for change, with or without Slack
             continue
         fm = n.frontmatter
         setv: dict = {}

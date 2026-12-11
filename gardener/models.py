@@ -53,6 +53,7 @@ class DriftConfig:
     tag_new_min_notes: int = 3  # tags mode: a word in this many note titles may become a new tag
     tag_max_new_tags: int = 5  # tags mode: at most this many new tags per run
     tag_max_renames: int = 100  # tags mode: at most this many rename_tag proposals per run
+    system_notes: list[str] = field(default_factory=lambda: ["Folder Rules.md", "Tag Taxonomy.md"])  # Gardener's own notes: never proposed for frontmatter changes
     tag_taxonomy_note: str = "Tag Taxonomy.md"  # tags mode: optional note at the vault root: canonical tags, aliases, never-use tags
     tag_blocklist: list[str] = field(default_factory=list)  # tags mode: never proposed
 

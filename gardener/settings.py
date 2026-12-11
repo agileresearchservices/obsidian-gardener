@@ -36,6 +36,7 @@ def drift_config(conf: dict, base: DriftConfig | None = None) -> DriftConfig:
         frontmatter_defaults={**conf.get("frontmatter_defaults", {}), **base.frontmatter_defaults},
         frontmatter_no_default_folders=_union(conf.get("frontmatter_no_default_folders", []), base.frontmatter_no_default_folders),
         tag_blocklist=_union(conf.get("tag_blocklist", []), base.tag_blocklist),
+        system_notes=_union(conf.get("system_notes", []), base.system_notes),
         **{k: conf[k] for k in (*REORG_KEYS, *TAG_KEYS, *DIGEST_KEYS) if k in conf})
 
 

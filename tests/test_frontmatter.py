@@ -122,3 +122,13 @@ def test_applier_preserves_crlf_line_endings(tmp_path):
     assert p.read_bytes() == b"---\r\nstatus: x\r\n---\r\nbody\r\n\r\n## Related\r\n- [[Bob]]\r\n"
     assert apply_move(str(tmp_path), Proposal("m", "move", "inbox/mv.md", "r", {"to": "notes/mv.md"})) == "applied"
     assert q.read_bytes() == b"see [[notes/mv]]\r\nmore\r\n"  # link rewritten, CRLF kept
+
+
+def test_gardeners_own_notes_are_never_proposed_for_frontmatter():
+    from gardener.frontmatter import plan_frontmatter
+    from gardener.models import DriftConfig, Note
+    cfg = DriftConfig(frontmatter_defaults={"status": "current"})
+    notes = [Note("Folder Rules.md", "Folder Rules"), Note("Tag Taxonomy.md", "Tag Taxonomy"), Note("Projects/A.md", "A")]
+    assert [p.id for p in plan_frontmatter(notes, cfg)] == ["fm:Projects/A.md"]
+    from gardener.settings import drift_config
+    assert "Reading List.md" in drift_config({"system_notes": ["Reading List.md"]}).system_notes
