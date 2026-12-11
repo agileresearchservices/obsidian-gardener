@@ -10,6 +10,7 @@ import argparse, asyncio, json, os, sys, uuid
 from pathlib import Path
 from temporalio.client import Client
 from . import preflight
+from .llm import DEFAULT_MODEL
 from .models import DriftConfig
 from .workflows import SLOW_QUEUE, ReorgInput, ReorgPlanWorkflow
 
@@ -59,11 +60,11 @@ async def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     uses_llm = bool(a.llm) or a.mode == "propagate"
     if a.mode == "propagate" and not a.llm:
-        a.llm = "claude-haiku-5-5"
+        a.llm = DEFAULT_MODEL
     inp = build_input(a)
     if not a.skip_preflight:
         checks = await preflight.run(inp.vault_path, inp.sqlite_path, a.ollama_url, "nomic-embed-text", uses_llm,
-                                     a.llm or "claude-haiku-5-5", a.apply, inp.state_path, inp.llm_cache_path, inp.git_dir,
+                                     a.llm or DEFAULT_MODEL, a.apply, inp.state_path, inp.llm_cache_path, inp.git_dir,
                                      slack=bool(inp.slack_channel))
         print(preflight.render(checks))
         if any(c.level == preflight.FAIL for c in checks):

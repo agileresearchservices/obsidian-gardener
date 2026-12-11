@@ -9,7 +9,7 @@ from gardener.models import Proposal
 from gardener.planner import plan_links
 from gardener.search import LocalSearcher
 from gardener.vault import parse_note, scan_vault
-from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, Decision, ApplyBatchesWorkflow, DriftDetectorWorkflow,
+from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, Decision, ApplyBatchesWorkflow,
                                 ReorgInput, ReorgPlanWorkflow)
 
 NOTES = {

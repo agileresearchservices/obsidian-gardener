@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse, asyncio, json, os, shutil, subprocess, sys, urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from .llm import DEFAULT_MODEL
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
 
 OK, WARN, FAIL = "ok", "warn", "fail"
@@ -141,7 +142,7 @@ async def check_temporal(address: str, queues: list[str], namespace: str = "defa
 
 
 async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://localhost:11434",
-              embed_model: str = "nomic-embed-text", llm: bool = False, llm_model: str = "claude-haiku-5-5",
+              embed_model: str = "nomic-embed-text", llm: bool = False, llm_model: str = DEFAULT_MODEL,
               write: bool = False, state_path: str = "", cache_path: str = "", git_dir: str = "",
               address: str = "", temporal: bool = True, slack: bool = False) -> list[Check]:
     checks = [check_vault(vault), check_git()]
@@ -171,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--embed-model", default="nomic-embed-text")
     ap.add_argument("--llm", action="store_true", help="the run uses Claude (checks credentials and the llm worker)")
-    ap.add_argument("--llm-model", default="claude-haiku-5-5")
+    ap.add_argument("--llm-model", default=DEFAULT_MODEL)
     ap.add_argument("--write", action="store_true", help="the run applies changes (checks the write worker and snapshot dir)")
     ap.add_argument("--state-path", default="")
     ap.add_argument("--cache-path", default="")

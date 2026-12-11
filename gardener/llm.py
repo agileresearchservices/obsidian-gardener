@@ -6,7 +6,6 @@ Note text is untrusted data and is fenced in tags with an instruction not to fol
 from __future__ import annotations
 import hashlib, json, logging, sqlite3, time
 from dataclasses import dataclass, replace
-from typing import Protocol
 from .models import Note, Proposal
 
 log = logging.getLogger(__name__)
@@ -48,10 +47,6 @@ class Verdict:
     value: int = 5
 
 
-class LinkJudge(Protocol):
-    def judge(self, source: Note, candidates: list[Note]) -> list[Verdict]: ...
-
-
 def _digest(n: Note, max_chars: int) -> str:
     body = " ".join(n.body.split())[:max_chars]
     return f"title: {n.title}\npath: {n.path}\ntags: {', '.join(n.tags) or '-'}\nexcerpt: {body}"
@@ -63,7 +58,7 @@ def build_prompt(source: Note, candidates: list[Note], max_chars: int) -> str:
 
 
 def request_params(model: str, prompt: str, effort: str = "low") -> dict:
-    """Messages API parameters for one judgement. Shared by the synchronous and the batch path."""
+    """Messages API parameters for one judgement. One request per source note, sent as a Message Batch."""
     return {"model": model, "max_tokens": 4000, "system": SYSTEM,
             "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": SCHEMA}},
             "messages": [{"role": "user", "content": prompt}]}
@@ -76,23 +71,7 @@ def parse_message(msg) -> list[Verdict]:
     return [Verdict(v["target"], bool(v["keep"]), v["reason"].strip(), int(v["value"])) for v in json.loads(text)["verdicts"]]
 
 
-class AnthropicJudge:
-    def __init__(self, model: str = DEFAULT_MODEL, client=None, max_chars: int = 700, effort: str = "low") -> None:
-        if client is None:
-            import anthropic
-            client = anthropic.Anthropic()
-        self.client, self.model, self.max_chars, self.effort = client, model, max_chars, effort
-        self.requests = self.input_tokens = self.output_tokens = 0  # running usage, for cost visibility
-
-    def judge(self, source: Note, candidates: list[Note]) -> list[Verdict]:
-        resp = self.client.messages.create(**request_params(self.model, build_prompt(source, candidates, self.max_chars), self.effort))
-        self.requests += 1
-        self.input_tokens += resp.usage.input_tokens
-        self.output_tokens += resp.usage.output_tokens
-        return parse_message(resp)
-
-
-# --- Message Batches path: 50% cheaper, asynchronous (most batches finish within an hour, 24h at most) ---
+# --- Message Batches: 50% cheaper, asynchronous (most batches finish within an hour, 24h at most) ---
 
 @dataclass
 class BatchHandle:
@@ -251,22 +230,3 @@ def apply_verdicts(notes: list[Note], proposals: list[Proposal], verdicts_by_pat
             elif v.keep and v.value >= min_value:
                 out.append(replace(p, reason=v.reason or p.reason))
     return out
-
-
-def refine_link_proposals(notes: list[Note], proposals: list[Proposal], judge: LinkJudge, min_value: int = 4,
-                          cache: VerdictCache | None = None, model: str = DEFAULT_MODEL, max_chars: int = 700) -> list[Proposal]:
-    """Synchronous path: one judge call per source note, only for pairs not already in the cache. A failing call leaves
-    those pairs unjudged (and uncached, so the next run retries them)."""
-    cached, pending = partition(notes, proposals, cache, model, max_chars)
-    by_path = {n.path: n for n in notes}
-    by_title = {n.title.lower(): n for n in notes}
-    groups, _ = _group(notes, pending)
-    fresh: dict[str, list[Verdict] | None] = {}
-    for path, props in groups.items():
-        try:
-            fresh[path] = judge.judge(by_path[path], [by_title[p.payload["link"].lower()] for p in props])
-        except Exception as e:
-            log.warning("link judging failed for %s (%s); keeping heuristic proposals", path, e)
-            fresh[path] = None
-    remember(cache, notes, pending, fresh, model, max_chars)
-    return apply_verdicts(notes, proposals, merge(cached, fresh), min_value)

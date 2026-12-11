@@ -28,15 +28,13 @@ def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", 
         return "already_applied" if dst.exists() else "skipped:source_missing"
     if dst.exists():
         return "skipped:destination_exists"
+    mds = [m for m in root.rglob("*.md") if not set(ignore) & set(m.relative_to(root).parts)]  # one walk serves the clash check and the link rewrite
     # moving would make [[stem]] ambiguous if another note already has this stem
-    clash = [q for q in root.rglob(src.name) if q != src and not set(ignore) & set(q.relative_to(root).parts)]
-    if clash:
+    if any(m.name == src.name and m != src for m in mds):
         return "skipped:stem_collision"
     dst.parent.mkdir(parents=True, exist_ok=True)
     src.rename(dst)
-    for md in root.rglob("*.md"):
-        if set(ignore) & set(md.relative_to(root).parts):
-            continue
+    for md in (dst if m == src else m for m in mds):
         try:
             tf = load(md)
         except SkipFile as e:

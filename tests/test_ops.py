@@ -48,7 +48,7 @@ def test_reorg_without_a_rules_note_proposes_nothing_instead_of_failing(tmp_path
     import asyncio
     from temporalio.testing import ActivityEnvironment
     from gardener.activities import plan_reorg_activity
-    from gardener.drift import DriftConfig
+    from gardener.models import DriftConfig
     (tmp_path / "Inbox").mkdir()
     (tmp_path / "Inbox" / "a.md").write_text("# a\n")
     out = asyncio.run(ActivityEnvironment().run(plan_reorg_activity, str(tmp_path), "Folder Rules.md", DriftConfig()))

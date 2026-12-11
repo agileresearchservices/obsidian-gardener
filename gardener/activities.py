@@ -1,12 +1,9 @@
-"""Activities. The only I/O boundary; DriftDetector is strictly read-only on the vault.
-The report goes to REPORT_DIR (outside the vault) so the control laptop never writes into it here."""
+"""Activities: the only I/O boundary. Planning activities are read-only on the vault; only the write-queue ones change it."""
 from __future__ import annotations
 import asyncio, contextvars, functools, os, time, logging
-from dataclasses import asdict
 from pathlib import Path
 from temporalio import activity
-from .drift import detect_drift, render_report
-from .models import DriftConfig, DriftReport, Finding, PropagationPlan, Proposal
+from .models import DriftConfig, PropagationPlan, Proposal
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
 from .decisions import DecisionStore, drop_rejected
@@ -18,8 +15,8 @@ from .snapshot import snapshot_or_zip
 from .planner import parse_never_move, parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
-from .llm import (DEFAULT_MODEL, AnthropicJudge, BatchHandle, apply_verdicts, batch_status, cancel_batch, fetch_batch_verdicts,
-                  refine_link_proposals, submit_link_batch, VerdictCache, merge, partition, remember)
+from .llm import (DEFAULT_MODEL, BatchHandle, apply_verdicts, batch_status, cancel_batch, fetch_batch_verdicts,
+                  submit_link_batch, VerdictCache, merge, partition, remember)
 from .vault import scan_vault
 
 log = logging.getLogger(__name__)
@@ -46,23 +43,6 @@ def heartbeat(*details) -> None:
         activity.heartbeat(*details)
     else:
         loop.call_soon_threadsafe(activity.heartbeat, *details, context=contextvars.copy_context())
-
-
-@activity.defn
-@offload
-def run_drift_scan(vault_path: str, cfg: DriftConfig) -> DriftReport:
-    notes = scan_vault(vault_path, cfg.ignore_dirs)
-    return detect_drift(notes, cfg)
-
-
-@activity.defn
-@offload
-def write_report(report: DriftReport, report_dir: str, stamp: str) -> str:
-    out = Path(report_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    path = out / f"drift-{stamp}.md"
-    path.write_text(render_report(report), encoding="utf-8")
-    return str(path)
 
 
 @activity.defn
@@ -171,22 +151,6 @@ def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, ol
         return {**stats, "embed_failed": index.embed_failed}
     finally:
         index.db.close()
-
-
-@activity.defn
-@offload
-def judge_links_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str,
-                               cache_path: str = "", min_value: int = 4) -> list[Proposal]:
-    """LLM filter over heuristic link proposals (needs ANTHROPIC_API_KEY or `ant auth login` on this worker).
-    Sends only titles, tags and short excerpts. Falls back to the heuristic proposals per note on any failure."""
-    notes = scan_vault(vault_path, cfg.ignore_dirs)
-    proposals = sendable_links(notes, proposals, cfg)  # proposals touching never-send folders are dropped, not judged
-    cache = VerdictCache(cache_path) if cache_path else None
-    try:
-        return refine_link_proposals(notes, proposals, AnthropicJudge(model or DEFAULT_MODEL), min_value, cache, model or DEFAULT_MODEL)
-    finally:
-        if cache:
-            cache.close()
 
 
 def _anthropic():

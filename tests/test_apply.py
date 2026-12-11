@@ -8,7 +8,7 @@ from gardener.applier import apply_move, rewrite_links
 from gardener.models import Proposal
 from gardener.settle import check_settled, find_conflicts
 from gardener.snapshot import snapshot
-from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ApplyInput, DriftDetectorWorkflow,
+from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ApplyInput,
                                 ReorgPlanWorkflow)
 
 
@@ -75,8 +75,8 @@ async def env_or_skip():
 
 
 def workers(env):
-    return (Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ApplyBatchesWorkflow, ReorgPlanWorkflow, DriftDetectorWorkflow],
-                   activities=[a.run_drift_scan, a.write_report, a.plan_reorg_activity]),
+    return (Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ApplyBatchesWorkflow, ReorgPlanWorkflow],
+                   activities=[a.plan_reorg_activity]),
             Worker(env.client, task_queue=WRITE_QUEUE, workflows=[ApplyBatchesWorkflow],
                    activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]))
 
@@ -121,3 +121,25 @@ async def test_apply_halts_on_conflict(tmp_path):
                 id=str(uuid.uuid4()), task_queue=WRITE_QUEUE)
     assert res.halted.startswith("conflict copies after batch 1")
     assert (v / "inbox/n2.md").exists(), "batch 2 must not run after a conflict"
+
+
+async def test_apply_halts_on_conflict_without_the_icloud_wait(tmp_path):
+    from temporalio import activity
+    (tmp_path / "v").mkdir(); v = mkvault(tmp_path / "v")
+
+    @activity.defn(name="apply_batch_activity")
+    async def apply_with_conflict(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
+        out = {p.id: apply_move(vault_path, p) for p in batch}
+        (Path(vault_path) / "projects/a 2.md").write_text("conflict copy")
+        return out
+
+    env = await env_or_skip()
+    async with env:
+        async with Worker(env.client, task_queue=WRITE_QUEUE, workflows=[ApplyBatchesWorkflow],
+                          activities=[a.snapshot_activity, a.conflicts_activity, apply_with_conflict]):  # no settle activity registered
+            res = await env.client.execute_workflow(
+                ApplyBatchesWorkflow.run,
+                ApplyInput(str(v), str(tmp_path / "s.git"),
+                           [mv("inbox/n1.md", "projects/n1.md"), mv("inbox/n2.md", "projects/n2.md")], batch_size=1, sync_check=False),
+                id=str(uuid.uuid4()), task_queue=WRITE_QUEUE)
+    assert res.halted.startswith("conflict copies after batch 1") and (v / "inbox/n2.md").exists()

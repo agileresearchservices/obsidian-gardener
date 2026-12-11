@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from .frontmatter import apply_set_frontmatter
 from .llm import DEFAULT_MODEL, _digest
-from .models import Note, Proposal, PropagationPlan
+from .models import Note, Proposal
 from .rawio import SkipFile, load, save
 from .search import tokens
 from .vault import parse_note
@@ -20,7 +20,6 @@ log = logging.getLogger(__name__)
 
 # `status` is taken in real vaults (e.g. `status: unread` on articles), so lifecycle gets its own key.
 LIFECYCLE_KEY, UPDATED_KEY, SUPERSEDED_BY_KEY = "lifecycle", "updated", "superseded_by"
-MANAGED_KEYS = {LIFECYCLE_KEY, UPDATED_KEY, SUPERSEDED_BY_KEY}
 IMPACTS = ("none", "updates", "outdated", "superseded")
 PROPAGATION_RECALL = 0.35  # candidate floor = the backend's link min_score x this (sqlite 0.45 -> ~0.16); a buried-but-affected note scored 0.30
 _BLOCK = re.compile(r"(?:^>.*\n)+<!-- gardener:addendum:[0-9a-f]+ -->\n?", re.M)

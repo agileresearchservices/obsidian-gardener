@@ -3,10 +3,10 @@ from datetime import timedelta
 import pytest
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
-from gardener.activities import plan_reorg_activity, run_drift_scan, write_report
+from gardener.activities import plan_reorg_activity
 from gardener.models import DriftConfig
 from gardener.planner import parse_rules
-from gardener.workflows import SLOW_QUEUE, Decision, DriftDetectorWorkflow, ReorgInput, ReorgPlanWorkflow
+from gardener.workflows import SLOW_QUEUE, Decision, ReorgInput, ReorgPlanWorkflow
 
 RULES = "# Rules\n\n## Folders\n- projects\n- people\n\n## Other\n- ignored\n"
 
@@ -33,8 +33,8 @@ async def run_wf(tmp, drive):
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[DriftDetectorWorkflow, ReorgPlanWorkflow],
-                          activities=[run_drift_scan, write_report, plan_reorg_activity]):
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow],
+                          activities=[plan_reorg_activity]):
             h = await env.client.start_workflow(ReorgPlanWorkflow.run, ReorgInput(str(tmp), approval_timeout_days=3, search_backend="local"),
                                                 id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             return await drive(env, h)
@@ -92,8 +92,8 @@ async def test_failed_reindex_does_not_stop_reorg(tmp_path):
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[DriftDetectorWorkflow, ReorgPlanWorkflow],
-                          activities=[run_drift_scan, write_report, plan_reorg_activity, broken_index]):
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow],
+                          activities=[plan_reorg_activity, broken_index]):
             inp = ReorgInput(str(v), approval_timeout_days=3, search_backend="sqlite", sqlite_path=str(tmp_path / "idx.db"))
             h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             p = await wait_pending(h)
@@ -121,8 +121,8 @@ async def test_failed_reindex_does_not_stop_links_either(tmp_path):
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[DriftDetectorWorkflow, ReorgPlanWorkflow],
-                          activities=[run_drift_scan, write_report, plan_links_activity, broken_index]):
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow],
+                          activities=[plan_links_activity, broken_index]):
             inp = ReorgInput(str(v), mode="links", approval_timeout_days=1, search_backend="sqlite", sqlite_path=str(tmp_path / "idx.db"))
             await env.client.execute_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
     assert calls  # the index step ran, failed, and the run still completed

@@ -1,5 +1,5 @@
 from __future__ import annotations
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -9,8 +9,8 @@ with workflow.unsafe.imports_passed_through():
     from .decisions import AUTO_SAFE
     from .slack_notify import is_hidden
     from .activities import (apply_batch_activity, cancel_judge_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity,
-                             judge_links_activity, plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
-                             settle_activity, snapshot_activity, submit_judge_batch_activity, write_report)
+                             plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, 
+                             settle_activity, snapshot_activity, submit_judge_batch_activity,)
     from .models import DriftConfig, Proposal
 
 SLOW_QUEUE = "gardener-slow"
@@ -19,35 +19,6 @@ WRITE_QUEUE = "gardener-write"  # served only by the control laptop: the single 
 # No activity retries forever: a stuck one would silently wedge its schedule (overlap SKIP).
 PLAN_RETRY = RetryPolicy(maximum_attempts=3)
 WRITE_RETRY = RetryPolicy(maximum_attempts=5)
-
-
-@dataclass
-class DriftInput:
-    vault_path: str
-    report_dir: str
-    config: DriftConfig | None = None
-
-
-@workflow.defn
-class DriftDetectorWorkflow:
-    """Read-only. Scans the vault, writes a report outside it, returns the report path."""
-
-    @workflow.run
-    async def run(self, inp: DriftInput) -> str:
-        report = await workflow.execute_activity(
-            run_drift_scan,
-            args=[inp.vault_path, inp.config or DriftConfig()],
-            task_queue=SLOW_QUEUE,
-            start_to_close_timeout=timedelta(minutes=10),
-            retry_policy=RetryPolicy(maximum_attempts=3),
-        )
-        stamp = workflow.now().strftime("%Y%m%d-%H%M%S")
-        return await workflow.execute_activity(
-            write_report,
-            args=[report, inp.report_dir, stamp],
-            task_queue=SLOW_QUEUE,
-            start_to_close_timeout=timedelta(minutes=1),
-        )
 
 
 @dataclass
@@ -65,8 +36,7 @@ class ReorgInput:
     sqlite_path: str = "~/.gardener/index.db"  # index file; keep it outside the vault
     ollama_url: str = "http://localhost:11434"  # embeddings via Ollama; if unreachable the index degrades to FTS5-only (and retries)
     embed_model: str = "nomic-embed-text"
-    llm_model: str = ""  # set (e.g. "claude-haiku-5-5") to have Claude judge each link proposal; "" = heuristics only
-    llm_mode: str = "batch"  # batch = Message Batches (50% cheaper, usually < 1h, durable polling) | sync = one request per note
+    llm_model: str = ""  # set (llm.DEFAULT_MODEL) to have Claude judge each link proposal; "" = heuristics only
     batch_poll_minutes: int = 5
     batch_max_wait_hours: int = 25  # batches expire after 24h; give up (keep heuristics) shortly after
     llm_min_value: int = 4
@@ -107,10 +77,6 @@ class ReorgPlanWorkflow:
 
     async def _judge(self, inp: "ReorgInput", props: list["Proposal"]) -> list["Proposal"]:
         cfg = inp.config or DriftConfig()
-        if inp.llm_mode != "batch":
-            return await workflow.execute_activity(
-                judge_links_activity, args=[inp.vault_path, cfg, props, inp.llm_model, inp.llm_cache_path, inp.llm_min_value],
-                task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=30), retry_policy=RetryPolicy(maximum_attempts=2))
         handle = await workflow.execute_activity(
             submit_judge_batch_activity, args=[inp.vault_path, cfg, props, inp.llm_model, inp.llm_cache_path], task_queue=LLM_QUEUE,
             start_to_close_timeout=timedelta(minutes=5), retry_policy=RetryPolicy(maximum_attempts=2))
@@ -266,10 +232,6 @@ class ApplyBatchesWorkflow:
     def __init__(self) -> None:
         self.done: dict[str, str] = {}
 
-    @workflow.query
-    def progress(self) -> dict[str, str]:
-        return self.done
-
     @workflow.run
     async def run(self, inp: ApplyInput) -> ApplyResult:
         opts = dict(task_queue=WRITE_QUEUE, start_to_close_timeout=timedelta(minutes=5), retry_policy=WRITE_RETRY)
@@ -285,9 +247,10 @@ class ApplyBatchesWorkflow:
             self.done.update(res)
             await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"after batch {n}"], **opts)
             if not inp.sync_check:  # local-only vault: no sync to wait for, but still catch a conflict copy right away
-                state, *detail = await workflow.execute_activity(settle_activity, args=[inp.vault_path, baseline, 0], **opts)
-                if state == "conflict":
-                    return ApplyResult(self.done, f"conflict copies after batch {n}: {detail}")
+                now = await workflow.execute_activity(conflicts_activity, inp.vault_path, **opts)  # a cheap scan, not the full settle walk
+                new = sorted(set(now) - set(baseline))
+                if new:
+                    return ApplyResult(self.done, f"conflict copies after batch {n}: {new}")
                 continue
             for _ in range(inp.settle_max_polls):
                 await workflow.sleep(timedelta(seconds=inp.settle_poll_seconds))

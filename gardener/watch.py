@@ -6,7 +6,7 @@ an earlier reorg run waits for approval is queued rather than dropped. A note co
 the trigger; failures retry with backoff. The first run only records what is there."""
 from __future__ import annotations
 import argparse, asyncio, json, os, sys, tempfile, time
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 SCHEDULE_ID = "gardener-reorg"
 

@@ -16,13 +16,6 @@ class Note:
 
 
 @dataclass
-class Finding:
-    kind: str  # orphan | oversized_folder | inbox_dump | missing_frontmatter
-    path: str
-    detail: str
-
-
-@dataclass
 class Proposal:
     id: str
     action: str  # move | add_link | add_addendum | set_frontmatter
@@ -35,9 +28,7 @@ class Proposal:
 
 @dataclass
 class DriftConfig:
-    max_folder_notes: int = 40
     inbox_folders: list[str] = field(default_factory=lambda: ["inbox", "unsorted", "misc"])
-    max_inbox_notes: int = 10
     required_frontmatter: list[str] = field(default_factory=lambda: ["status"])
     ignore_dirs: list[str] = field(default_factory=lambda: [".obsidian", ".git", ".trash", "archive"])  # planners (reorg, frontmatter, links, propagate) skip these
     index_ignore_dirs: list[str] = field(default_factory=lambda: [".obsidian", ".git", ".trash"])  # the search index skips only system folders: archived notes stay searchable
@@ -50,12 +41,6 @@ class DriftConfig:
     reorg_hub_backlinks: int = 3  # reorg: a loose root note linked from this many notes is a hub and stays put
     reorg_quiet_minutes: int = 0  # reorg: skip notes edited more recently than this (set ~10 in config.json to dodge autosave)
     reorg_neighbors: int = 8  # reorg: how many nearest notes (embedding index) vote for a folder
-
-
-@dataclass
-class DriftReport:
-    note_count: int
-    findings: list[Finding]
 
 
 @dataclass

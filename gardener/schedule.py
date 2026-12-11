@@ -4,7 +4,6 @@
   python -m gardener.schedule list
   python -m gardener.schedule enable gardener-propagate       start one (the LLM ones call the Anthropic API on vault content)
   python -m gardener.schedule disable gardener-propagate
-  python -m gardener.schedule drift <vault> <reports>         the original weekly drift report
 
 Every scheduled run only PLANS: proposals go to Slack/the CLI and nothing is written without an approval. Overlap is
 SKIP, so a run still waiting for approval is never stacked with the next one. Each run re-indexes the vault first."""
@@ -15,9 +14,9 @@ from pathlib import Path
 from temporalio.client import (Client, Schedule, ScheduleActionStartWorkflow, ScheduleAlreadyRunningError, ScheduleIntervalSpec,
                                ScheduleOverlapPolicy, SchedulePolicy, ScheduleSpec, ScheduleState, ScheduleUpdate)
 from .run import build_input
-from .workflows import SLOW_QUEUE, DriftDetectorWorkflow, DriftInput, ReorgPlanWorkflow
+from .llm import DEFAULT_MODEL
+from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
 
-LLM = "claude-haiku-5-5"
 # name -> (mode, interval, uses the Anthropic API)
 PLANS = {
     "gardener-propagate": ("propagate", timedelta(minutes=30), True),
@@ -28,7 +27,7 @@ PLANS = {
 
 
 def _args(vault: str, home: str, mode: str, llm: bool) -> argparse.Namespace:
-    return argparse.Namespace(vault=vault, home=home, mode=mode, ollama_url="http://localhost:11434", llm=LLM if llm else "", apply=True,
+    return argparse.Namespace(vault=vault, home=home, mode=mode, ollama_url="http://localhost:11434", llm=DEFAULT_MODEL if llm else "", apply=True,
                               min_score=None, include_existing=False, no_llm_folder=[], fm_default=[], auto_approve=[], slack_channel="",
                               quiet_minutes=10, max_notes=20)
 
@@ -80,13 +79,6 @@ async def list_all() -> None:
             print(f"{s.id:24} {'paused' if d.schedule.state.paused else 'ENABLED'}")
 
 
-async def drift(vault: str, reports: str) -> None:
-    client = await _client()
-    await client.create_schedule("gardener-drift-weekly", Schedule(
-        action=ScheduleActionStartWorkflow(DriftDetectorWorkflow.run, DriftInput(vault, reports), id="gardener-drift", task_queue=SLOW_QUEUE),
-        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(days=7))])))
-
-
 def main(argv: list[str]) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -94,11 +86,9 @@ def main(argv: list[str]) -> None:
     sub.add_parser("list")
     for c in ("enable", "disable"):
         sub.add_parser(c).add_argument("names", nargs="+", choices=sorted(PLANS))
-    d = sub.add_parser("drift"); d.add_argument("vault"); d.add_argument("reports")
     a = ap.parse_args(argv)
     asyncio.run({"install": lambda: install(a.vault, a.home), "list": list_all,
-                 "enable": lambda: set_paused(a.names, False), "disable": lambda: set_paused(a.names, True),
-                 "drift": lambda: drift(a.vault, a.reports)}[a.cmd]())
+                 "enable": lambda: set_paused(a.names, False), "disable": lambda: set_paused(a.names, True)}[a.cmd]())
 
 
 if __name__ == "__main__":
