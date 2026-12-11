@@ -185,9 +185,11 @@ def build_result_message(wf_id: str, results: dict[str, str], halted: str) -> tu
                   {"type": "context", "elements": [{"type": "mrkdwn", "text": f"workflow `{wf_id}`"}]}]
 
 
-def build_warning_message(wf_id: str, text: str) -> tuple[str, list[dict]]:
-    """A short operational warning. Callers pass counts only, never note names or content."""
-    return f"Gardener warning: {text}", [{"type": "section", "text": {"type": "mrkdwn", "text": f":warning: {text}"[:2900]}},
+def build_warning_message(wf_id: str, text: str, style: str = "warning") -> tuple[str, list[dict]]:
+    """A short operational message (style "warning", or "info" for routine notes such as auto-rejections). Callers pass counts
+    only, never note names or content."""
+    icon, label = (":warning:", "warning") if style == "warning" else (":broom:", "note")
+    return f"Gardener {label}: {text}", [{"type": "section", "text": {"type": "mrkdwn", "text": f"{icon} {text}"[:2900]}},
                                          {"type": "context", "elements": [{"type": "mrkdwn", "text": f"workflow `{wf_id}`"}]}]
 
 

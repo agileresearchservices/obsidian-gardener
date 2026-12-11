@@ -153,6 +153,18 @@ tag, a link the LLM judge never saw (`(unjudged)`), and the taxonomy note. Nothi
 `"auto_approve": ["rename_tag", "add_tag", "add_link"]`; the apply result in Slack says how many of each kind were applied, and the
 snapshot before every batch makes it reversible. An addendum's confidence is a search score, not a judgment of the change: give
 `add_addendum` a higher floor, or leave it off, if you want to read prose before it lands.
+**Auto-reject** is the mirror image, three opt-in mechanisms in config.json (all off by default):
+- `auto_reject_below`, per-action confidence floors, e.g. `{"add_link": 0.5, "add_addendum": 0.5, "move": 0.65}`: a proposal below its
+  floor is dropped before anyone is asked. It is logged once as *suppressed* but NOT remembered as rejected, so it comes back if its
+  score rises. Pick floors from `python -m gardener.approve stats` (its "min conf" column is the lowest confidence you have approved).
+- `auto_reject_learn_after: N` (recommended 3): a pattern you keep rejecting (the folder of the note, the tag, the link title, the rename,
+  the move destination) with N rejections and no approval stops being proposed; one approval of that pattern lifts it. Only your own
+  rejections count (the automatic private-folder ones and timeouts do not).
+- `reject_expired: true` (and `approval_timeout_days`, default 14): a proposal nobody answers in time is rejected for good and remembered,
+  instead of expiring and returning at the next run.
+Nothing is silent: when something new is dropped, Slack gets one count-only line ("auto-rejected: 3 add_link (below floor)"),
+`python -m gardener.approve suppressed` lists them with the reason, and `python -m gardener.approve release <key-or-scope-text>` forgets a
+rejection or suppression so it can be proposed again. Auto-reject runs before auto-approve, so a proposal in both ranges is rejected.
 `sync_check` (default true) waits for a quiet period between apply batches, which is only needed for a vault synced by
 iCloud/Dropbox. Set it to `false` for a local-only vault: the wait is skipped, but a new conflict copy still halts the apply.
 

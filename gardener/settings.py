@@ -46,5 +46,9 @@ def apply_settings(inp, conf: dict):
         config=drift_config(conf, inp.config),
         auto_approve=_union(conf.get("auto_approve", []), inp.auto_approve),
         auto_approve_min_confidence={**conf.get("auto_approve_min_confidence", {}), **inp.auto_approve_min_confidence},
+        auto_reject_below={**conf.get("auto_reject_below", {}), **inp.auto_reject_below},
+        auto_reject_learn_after=inp.auto_reject_learn_after or int(conf.get("auto_reject_learn_after", 0)),
+        reject_expired=inp.reject_expired or bool(conf.get("reject_expired", False)),
+        approval_timeout_days=int(conf.get("approval_timeout_days", inp.approval_timeout_days)),
         slack_channel=inp.slack_channel or conf.get("slack_channel", ""),
         sync_check=conf.get("sync_check", inp.sync_check))

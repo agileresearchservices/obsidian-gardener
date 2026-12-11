@@ -3,12 +3,12 @@ from __future__ import annotations
 import asyncio, contextvars, functools, os, time, logging
 from pathlib import Path
 from temporalio import activity
-from .models import DriftConfig, PropagationPlan, Proposal, ReorgInput
+from .models import AutoRejectResult, DriftConfig, PropagationPlan, Proposal, ReorgInput
 from .settings import apply_settings, load_settings
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
 from .tagging import apply_add_tag, apply_rename_tag, apply_write_taxonomy, parse_taxonomy, plan_tags
-from .decisions import DecisionStore, drop_pending, drop_rejected
+from .decisions import DecisionStore, auto_reject_reason, drop_pending, drop_rejected, reason_kind
 from . import digest, slack_notify
 from .privacy import is_private, sendable_links
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
@@ -313,6 +313,29 @@ def filter_rejected_activity(state_path: str, proposals: list[Proposal]) -> list
 
 @activity.defn
 @offload
+def auto_reject_activity(state_path: str, cfg: DriftConfig, proposals: list[Proposal], floors: dict[str, float], learn_after: int) -> AutoRejectResult:
+    """Drop proposals below a confidence floor or matching a pattern the user keeps rejecting, before anyone is asked. They are
+    logged once as `suppressed` (not remembered as rejected: they come back if their score rises or the pattern is lifted).
+    `new` counts what was newly dropped, by action and kind of reason, for a count-only Slack line."""
+    store = DecisionStore(state_path)
+    try:
+        counts = store.scope_counts(cfg) if learn_after > 0 else {}
+        kept: list[Proposal] = []
+        dropped: list[tuple[Proposal, str]] = []
+        for p in proposals:
+            reason = auto_reject_reason(p, floors, counts, learn_after)
+            (dropped if reason else kept).append((p, reason) if reason else p)
+        new: dict[str, int] = {}
+        for p, reason in store.record_suppressed(dropped):
+            k = f"{p.action} ({reason_kind(reason)})"
+            new[k] = new.get(k, 0) + 1
+        return AutoRejectResult(kept, new)
+    finally:
+        store.close()
+
+
+@activity.defn
+@offload
 def filter_pending_activity(state_path: str, proposals: list[Proposal], max_age_days: float) -> list[Proposal]:
     """Drop proposals that an earlier run still has waiting for approval (the schedule is no longer blocked by it)."""
     store = DecisionStore(state_path)
@@ -383,10 +406,10 @@ async def notify_proposals_activity(cfg: DriftConfig, channel: str, wf_id: str, 
 
 @activity.defn
 @offload
-def notify_warning_activity(channel: str, wf_id: str, text: str) -> bool:
+def notify_warning_activity(channel: str, wf_id: str, text: str, style: str = "warning") -> bool:
     try:
         client = slack_notify.make_client()
-        msg, blocks = slack_notify.build_warning_message(wf_id, text)
+        msg, blocks = slack_notify.build_warning_message(wf_id, text, style)
         client.chat_postMessage(channel=slack_notify.resolve_channel(client, channel), text=msg, blocks=blocks)
         return True
     except Exception as e:

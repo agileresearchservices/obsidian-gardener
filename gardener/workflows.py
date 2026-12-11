@@ -9,7 +9,7 @@ from temporalio.exceptions import ActivityError, ApplicationError
 with workflow.unsafe.imports_passed_through():
     from .decisions import auto_ok
     from .slack_notify import is_hidden
-    from .activities import (apply_batch_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
+    from .activities import (apply_batch_activity, auto_reject_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
                              plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, plan_tags_activity,
                              settle_activity, snapshot_activity, submit_judge_batch_activity,)
     from .models import DriftConfig, Proposal, ReorgInput
@@ -77,9 +77,17 @@ class ApprovalWorkflow:
                 lambda: not any(p.status == "pending" for p in self._props.values()),
                 timeout=timedelta(days=inp.approval_timeout_days))
         except TimeoutError:
+            stale = inp.reject_expired and workflow.patched("reject-expired")  # patched: approvals stay open for days across deploys
+            gone = 0
             for p in self._props.values():
                 if p.status == "pending":
-                    p.status = "expired"
+                    p.status = "auto_rejected" if stale else "expired"  # stale: rejected for good (recorded), not proposed again
+                    gone += stale
+            if gone and inp.slack_channel:
+                await workflow.execute_activity(
+                    notify_warning_activity, args=[inp.slack_channel, workflow.info().workflow_id,
+                                                   f"{gone} proposal(s) with no decision for {inp.approval_timeout_days} days were auto-rejected", "info"],
+                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
         approved = [p for p in self._props.values() if p.status == "approved"]
         if inp.state_path:
             await workflow.execute_activity(
@@ -216,6 +224,17 @@ class ReorgPlanWorkflow:
                 props = await workflow.execute_activity(
                     filter_pending_activity, args=[inp.state_path, props, float(inp.approval_timeout_days)],
                     task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+            if props and (inp.auto_reject_below or inp.auto_reject_learn_after > 0):  # below a floor, or a pattern the user keeps rejecting
+                res = await workflow.execute_activity(
+                    auto_reject_activity, args=[inp.state_path, inp.config or DriftConfig(), props, inp.auto_reject_below, inp.auto_reject_learn_after],
+                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+                props = res.kept
+                if res.new and inp.slack_channel:  # counts only: newly dropped ones are announced once, never named
+                    await workflow.execute_activity(
+                        notify_warning_activity, args=[inp.slack_channel, workflow.info().workflow_id,
+                                                       "auto-rejected: " + ", ".join(f"{n} {k}" for k, n in sorted(res.new.items()))
+                                                       + " (`python -m gardener.approve suppressed` lists them)", "info"],
+                        task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
         if not props:
             return []
         auto = [p.id for p in props if auto_ok(p, inp.auto_approve, inp.auto_approve_min_confidence)]

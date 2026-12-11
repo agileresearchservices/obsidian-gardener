@@ -143,3 +143,167 @@ async def test_workflow_auto_approves_opted_in_renames_but_leaves_other_proposal
             approved = await asyncio.wait_for(h.result(), 30)
     assert sorted(p.action for p in approved) == ["add_tag", "rename_tag"]
     assert "tags: [meeting, team]" in (v / "Other/v.md").read_text() and "acme" in (v / "Cust/new.md").read_text()
+
+
+# ---------------------------------------------------------------- auto-reject
+
+def _prop(action, target, conf=0.9, **payload):
+    return Proposal(f"{action}:{target}", action, target, "r", payload, conf)
+
+
+def test_floor_rejects_strictly_below_and_only_for_listed_actions():
+    from gardener.decisions import auto_reject_reason, reason_kind
+    link = _prop("add_link", "A/x.md", 0.47, link="B")
+    r = auto_reject_reason(link, {"add_link": 0.5})
+    assert r == "confidence 0.47 below 0.5" and reason_kind(r) == "below floor"
+    assert auto_reject_reason(_prop("add_link", "A/x.md", 0.5, link="B"), {"add_link": 0.5}) == ""     # exactly at the floor stays
+    assert auto_reject_reason(link, {"move": 0.9}) == "" and auto_reject_reason(link, {}) == "" and auto_reject_reason(link) == ""
+
+
+def test_scopes_name_the_pattern_of_each_action():
+    from gardener.decisions import scopes
+    assert scopes(_prop("add_link", "Articles/Sub/Deep/x.md", link="Bob")) == ["add_link|folder:Articles/Sub", "add_link|link:bob"]
+    assert scopes(_prop("add_tag", "x.md", tag="temporal")) == ["add_tag|folder:(vault root)", "add_tag|tag:temporal"]
+    assert scopes(_prop("rename_tag", "A/x.md", old="a", new="b"))[1] == "rename_tag|a->b"
+    assert scopes(_prop("move", "inbox/x.md", to="Projects/Paid Once/x.md"))[1] == "move|to:Projects/Paid Once"
+    assert scopes(_prop("set_frontmatter", "A/x.md", set={}))[0] == "set_frontmatter|folder:A"
+
+
+def _rec(store, action, target, status, **payload):
+    p = _prop(action, f"{target}", 0.7, **payload); p.status = status
+    p.id = f"{action}:{target}:{status}:{len(store.db.execute('select * from decisions').fetchall())}"
+    store.record([p])
+
+
+def test_a_pattern_is_learned_after_n_human_rejections_and_lifted_by_one_approval(tmp_path):
+    from gardener.decisions import auto_reject_reason
+    cfg = DriftConfig(no_llm_folders=["Payroll"])
+    st = DecisionStore(str(tmp_path / "s.db"))
+    for i in range(2):
+        _rec(st, "add_link", f"Articles/n{i}.md", "rejected", link=f"T{i}")
+    probe = _prop("add_link", "Articles/new.md", 0.9, link="Z")
+    assert auto_reject_reason(probe, None, st.scope_counts(cfg), 3) == ""                          # 2 rejections: not yet
+    _rec(st, "add_link", "Articles/n9.md", "rejected", link="T9")
+    reason = auto_reject_reason(probe, None, st.scope_counts(cfg), 3)
+    assert reason.startswith("learned: 3 similar rejected, none approved (add_link|folder:Articles)")
+    assert auto_reject_reason(probe, None, st.scope_counts(cfg), 0) == ""                          # off unless configured
+    assert auto_reject_reason(_prop("add_link", "Projects/p.md", 0.9, link="Z"), None, st.scope_counts(cfg), 3) == ""   # other folders unaffected
+    _rec(st, "add_link", "Articles/ok.md", "approved", link="Y")
+    assert auto_reject_reason(probe, None, st.scope_counts(cfg), 3) == ""                          # one approval lifts it
+
+
+def test_learning_ignores_private_folder_rejections_and_stale_ones(tmp_path):
+    from gardener.decisions import auto_reject_reason
+    cfg = DriftConfig(no_llm_folders=["Payroll"])
+    st = DecisionStore(str(tmp_path / "s.db"))
+    for i in range(5):
+        _rec(st, "set_frontmatter", f"Payroll/n{i}.md", "rejected", set={"status": "current"})    # the automatic private-folder rejections
+    for i in range(5):
+        _rec(st, "add_link", f"Articles/s{i}.md", "auto_rejected", link=f"T{i}")                  # unanswered, not a judgment
+    assert st.scope_counts(cfg) == {}
+    assert auto_reject_reason(_prop("set_frontmatter", "Payroll/new.md", 1.0, set={}), None, st.scope_counts(cfg), 3) == ""
+
+
+def test_suppressed_is_logged_once_and_never_permanent_stale_is_permanent_and_release_forgets(tmp_path):
+    st = DecisionStore(str(tmp_path / "s.db"))
+    p = _prop("add_link", "A/x.md", 0.4, link="B")
+    assert len(st.record_suppressed([(p, "confidence 0.4 below 0.5")])) == 1
+    assert st.record_suppressed([(p, "confidence 0.41 below 0.5")]) == []                        # same proposal, same kind: not logged again
+    assert len(st.record_suppressed([(p, "learned: 3 similar rejected, none approved (x)")])) == 1   # a different kind is
+    assert st.rejected() == set() and len(st.suppressed()) == 2
+    stale = _prop("add_link", "A/y.md", 0.9, link="C"); stale.status = "auto_rejected"
+    st.record([stale])
+    assert reject_key(stale) in st.rejected()                                                    # stale = never proposed again
+    assert st.release("add_link:A/y") == 1 and st.rejected() == set()
+    assert st.release("add_link|link:b") == 2                                                    # by scope text too
+    with pytest.raises(ValueError):
+        st.release("a")
+
+
+def test_an_older_state_db_gains_the_new_columns(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "old.db")
+    db = sqlite3.connect(path)
+    db.execute("create table decisions(key text, action text, decision text, ts real)")
+    db.execute("insert into decisions values ('link:a->b', 'add_link', 'approved', 1.0)")
+    db.commit(); db.close()
+    st = DecisionStore(path)
+    p = _prop("add_link", "A/x.md", 0.9, link="B"); p.status = "approved"
+    st.record([p])
+    assert st.stats() == [("add_link", 2, 0, 0)] and st.stats_extra()["add_link"]["min_conf"] == 0.9    # old row has no confidence: ignored
+
+
+async def test_approve_cli_stats_suppressed_and_release(tmp_path, capsys):
+    from gardener import approve
+    path = str(tmp_path / "s.db")
+    st = DecisionStore(path)
+    st.record_suppressed([(_prop("add_link", "A/x.md", 0.4, link="B"), "confidence 0.4 below 0.5")])
+    ok = _prop("add_link", "A/y.md", 0.8, link="C"); ok.status = "approved"
+    st.record([ok]); st.close()
+    await approve.main(["stats", "--state", path])
+    out = capsys.readouterr().out
+    assert "suppressed" in out and "min conf" in out and "add_link" in out and "0.80" in out
+    await approve.main(["suppressed", "--state", path])
+    out = capsys.readouterr().out
+    assert "link:A/x.md" in out and "confidence 0.4 below 0.5" in out and "1 suppressed" in out
+    await approve.main(["release", "add_link:A/x", "--state", path])
+    assert "released 1 row(s)" in capsys.readouterr().out
+    await approve.main(["release", "x", "--state", path])
+    assert "at least 3 characters" in capsys.readouterr().out
+    await approve.main(["suppressed", "--state", path])
+    assert "nothing suppressed" in capsys.readouterr().out
+
+
+async def test_workflow_drops_below_floor_proposals_before_asking_and_logs_them(tmp_path):
+    v, state = tmp_path / "v", str(tmp_path / "state.db")
+    v.mkdir()
+    (v / "a.md").write_text("---\ntitle: A\n---\nbody\n")                              # status default -> set_frontmatter at 0.8
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    inp = ReorgInput(str(v), mode="frontmatter", state_path=state, approval_timeout_days=1,
+                     config=DriftConfig(frontmatter_defaults={"status": "current"}), auto_reject_below={"set_frontmatter": 0.9})
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow],
+                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.auto_reject_activity]):
+            res = await env.client.execute_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            assert res == []                                                           # nothing reached an approval
+            await env.client.execute_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+    st = DecisionStore(state)
+    rows = st.suppressed()
+    assert len(rows) == 1 and rows[0][1] == "set_frontmatter" and rows[0][2] == "confidence 0.8 below 0.9"   # logged once, not twice
+    assert st.rejected() == set()                                                      # and not remembered as rejected
+
+
+async def _stale_run(tmp_path, reject_expired):
+    v, state = tmp_path / "v", str(tmp_path / "state.db")
+    v.mkdir(exist_ok=True)
+    (v / "a.md").write_text("---\ntitle: A\n---\nbody\n")
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    inp = ReorgInput(str(v), mode="frontmatter", state_path=state, approval_timeout_days=1, reject_expired=reject_expired,
+                     config=DriftConfig(frontmatter_defaults={"status": "current"}))
+    acts = [a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity,
+            a.clear_pending_activity, a.record_decisions_activity]
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow], activities=acts):
+            h = await start_plan(env, inp)
+            assert [p.id for p in await h.query(ApprovalWorkflow.pending)] == ["fm:a.md"]
+            await asyncio.wait_for(h.result(), 60)                                     # nobody answers: the timeout passes (time skipping)
+            again = await env.client.execute_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+    return state, again
+
+
+async def test_unanswered_proposals_are_rejected_for_good_when_configured(tmp_path):
+    state, again = await _stale_run(tmp_path, True)
+    st = DecisionStore(state)
+    assert st.stats_extra()["set_frontmatter"]["auto_rejected"] == 1 and len(st.rejected()) == 1
+    assert again == []                                                                 # never proposed again
+
+
+async def test_unanswered_proposals_come_back_by_default(tmp_path):
+    state, again = await _stale_run(tmp_path, False)
+    assert DecisionStore(state).rejected() == set() and [p.id for p in again] == ["fm:a.md"]

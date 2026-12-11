@@ -2,8 +2,10 @@
   python -m gardener.approve list <approval_workflow_id> [--full]       grouped view (one decision per group); --full lists every proposal
   python -m gardener.approve yes|no <workflow_id> <proposal_id>...   (ids may be prefixes ending in '*', e.g. 'move:inbox/*')
   python -m gardener.approve yes|no <workflow_id> --group <text>     every proposal whose group label contains <text>
-  python -m gardener.approve stats [--state ~/.gardener/state.db]    approved/rejected/auto counts per action"""
-import asyncio, os, sys
+  python -m gardener.approve stats [--state ~/.gardener/state.db]    approved/rejected/auto counts per action
+  python -m gardener.approve suppressed [--limit N] [--state ...]    what floors and learned patterns dropped, with the reason
+  python -m gardener.approve release <key-or-scope-text> [--state ...]  forget those rejections/suppressions so they can be proposed again"""
+import asyncio, os, sys, time
 from collections import defaultdict
 from temporalio.client import Client
 from .decisions import DecisionStore, group_label
@@ -54,11 +56,34 @@ async def main(argv: list[str]) -> None:
     if argv[0] == "stats":
         path = argv[argv.index("--state") + 1] if "--state" in argv else "~/.gardener/state.db"
         store = DecisionStore(path)
-        rows = store.stats()
-        print(f"{'action':<16}{'approved':>9}{'rejected':>9}{'auto':>6}{'approval rate':>15}")
+        rows, extra = store.stats(), store.stats_extra()
+        print(f"{'action':<16}{'approved':>9}{'rejected':>9}{'auto':>6}{'approval rate':>15}{'suppressed':>12}{'stale':>7}{'min conf':>10}")
         for action, a, r, au in rows:
             human = (a or 0) + (r or 0)
-            print(f"{action:<16}{a or 0:>9}{r or 0:>9}{au or 0:>6}{(f'{(a or 0) / human:.0%}' if human else '-'):>15}")
+            e = extra.get(action, {})
+            lo = f"{e['min_conf']:.2f}" if e.get("min_conf") is not None else "-"
+            print(f"{action:<16}{a or 0:>9}{r or 0:>9}{au or 0:>6}{(f'{(a or 0) / human:.0%}' if human else '-'):>15}"
+                  f"{e.get('suppressed', 0):>12}{e.get('auto_rejected', 0):>7}{lo:>10}")
+        return
+    if argv[0] in ("suppressed", "release"):
+        rest = argv[1:]
+        path = "~/.gardener/state.db"
+        if "--state" in rest:
+            i = rest.index("--state"); path = rest[i + 1]; rest = rest[:i] + rest[i + 2:]
+        store = DecisionStore(path)
+        if argv[0] == "release":
+            try:
+                print(f"released {store.release(' '.join(rest))} row(s); they may be proposed again")
+            except ValueError as e:
+                print(e)
+            return
+        limit = 50
+        if "--limit" in rest:
+            i = rest.index("--limit"); limit = int(rest[i + 1])
+        rows = store.suppressed(limit)
+        for key, action, reason, conf, ts in rows:
+            print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(ts))}  {action:<14}{(f'{conf:.2f}' if conf is not None else '-'):>5}  {key}\n      {reason}")
+        print(f"{len(rows)} suppressed" if rows else "nothing suppressed")
         return
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     h = client.get_workflow_handle(argv[1])

@@ -56,6 +56,12 @@ class DriftConfig:
 
 
 @dataclass
+class AutoRejectResult:
+    kept: list[Proposal]
+    new: dict[str, int] = field(default_factory=dict)  # newly dropped, counted by "<action> (<below floor|learned>)": counts only, safe for Slack
+
+
+@dataclass
 class PropagationPlan:
     proposals: list[Proposal]
     processed: dict[str, str]  # path -> change_hash of the exact text judged; only these are marked seen
@@ -84,6 +90,9 @@ class ReorgInput:
     llm_min_value: int = 4
     state_path: str = ""  # durable state DB outside the vault: propagation baseline, rejected proposals, decision log ("" = none)
     slack_channel: str = ""  # channel id, or a member id (U...) for a DM; "" = no Slack notifications (tokens come from the environment, never from here)
+    auto_reject_below: dict[str, float] = field(default_factory=dict)  # per-action confidence floors: below it a proposal is dropped before anyone is asked (not remembered as rejected)
+    auto_reject_learn_after: int = 0  # >0: a pattern (folder/tag/link/destination) rejected this many times and never approved stops being proposed
+    reject_expired: bool = False  # True: a proposal nobody answers within approval_timeout_days is rejected for good instead of coming back
     auto_approve_min_confidence: dict[str, float] = field(default_factory=dict)  # per-action floors for auto_approve (decisions.AUTO_FLOOR holds the defaults)
     auto_approve: list[str] = field(default_factory=list)  # action names approved without asking; only decisions.AUTO_SAFE ones are honoured, each above its confidence floor
     sync_check: bool = True  # False for a vault that is not on iCloud/Dropbox: skip the quiet-period wait between batches (a conflict-copy check still runs)
