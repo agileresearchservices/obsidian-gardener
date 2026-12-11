@@ -13,6 +13,8 @@ from .models import DriftConfig
 
 REORG_KEYS = ("inbox_folders", "reorg_min_confidence", "reorg_min_evidence", "reorg_max_moves", "reorg_hub_backlinks",
               "reorg_quiet_minutes", "reorg_neighbors")
+TAG_KEYS = ("tag_min_tags", "tag_min_uses", "tag_min_confidence", "tag_max_per_note", "tag_max_notes", "tag_neighbors",
+            "tag_new_min_notes", "tag_max_new_tags")
 
 
 def load_settings(home: str | Path) -> dict:
@@ -32,7 +34,8 @@ def drift_config(conf: dict, base: DriftConfig | None = None) -> DriftConfig:
         no_llm_folders=_union(conf.get("no_llm_folders", []), base.no_llm_folders),
         frontmatter_defaults={**conf.get("frontmatter_defaults", {}), **base.frontmatter_defaults},
         frontmatter_no_default_folders=_union(conf.get("frontmatter_no_default_folders", []), base.frontmatter_no_default_folders),
-        **{k: conf[k] for k in REORG_KEYS if k in conf})
+        tag_blocklist=_union(conf.get("tag_blocklist", []), base.tag_blocklist),
+        **{k: conf[k] for k in (*REORG_KEYS, *TAG_KEYS) if k in conf})
 
 
 def apply_settings(inp, conf: dict):

@@ -1,6 +1,6 @@
 # Obsidian Gardener
 
-Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Four jobs plan changes; nothing is written to the vault until you
+Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Five jobs plan changes; nothing is written to the vault until you
 approve it (in Slack or the CLI), and every apply is snapshotted first.
 
 | Job | What it proposes | Schedule | Model |
@@ -9,6 +9,7 @@ approve it (in Slack or the CLI), and every apply is snapshotted first.
 | `frontmatter` | missing required keys (opt-in defaults) and tag clean-up | daily | none |
 | `reorg` | moving loose notes (vault root, inbox folders) into the right folder | daily, and when a new loose note settles | none |
 | `links` | a `## Related` section linking notes that belong together | weekly | Haiku |
+| `tags` | tags for notes that have few, so they are easier to search and retrieve | daily | none |
 
     python -m venv .venv && .venv/bin/pip install -e . pytest pytest-asyncio
     .venv/bin/pytest -q
@@ -32,7 +33,17 @@ and the folders of its most similar notes in the local index. A move is proposed
 `reorg_min_confidence` (0.6) of at least `reorg_min_evidence` (1.0), at most `reorg_max_moves` (10) per run, most confident first.
 `reorg_quiet_minutes` skips notes edited recently. All of these can be set in `config.json`. Nothing leaves the machine.
 
-Modes: `ReorgInput(mode="reorg"|"links"|"frontmatter"|"propagate")`. Approve with `python -m gardener.approve yes <wf>-approve "link:*"`. Search is always the SQLite backend (below).
+**Tags (no LLM).** `python -m gardener.run tags --vault ~/Temporal`. Notes with fewer than `tag_min_tags` (2) tags get proposals; the
+vocabulary is whatever the vault already uses (a tag on `tag_min_uses`=3 or more notes), nothing is ported or invented from outside.
+A tag is proposed only when two signals agree and together reach `tag_min_confidence` (0.6): the share of tagged notes in the same
+folder that carry it, its name in the title or (twice or more) the text, co-occurrence with the note's own tags, and the tags of its
+nearest notes in the local index. A word that recurs in `tag_new_min_notes` (3) or more titles (but not most) may become a new tag, at
+most `tag_max_new_tags` (5) a run. One proposal per note and tag, grouped as "add #tag", so one decision covers every note that gets it;
+a rejected one is never proposed again. At most `tag_max_notes` (25) notes and `tag_max_per_note` (3) tags per run, most confident
+first, so a backlog drains over several approved runs. Tags are added to frontmatter `tags` only (byte-exact, existing tags kept) and are
+never auto-approved. Notes under `no_llm_folders` are neither sources nor targets. `tag_blocklist` (config.json) lists tags never proposed.
+
+Modes: `ReorgInput(mode="reorg"|"links"|"frontmatter"|"propagate"|"tags")`. Approve with `python -m gardener.approve yes <wf>-approve "link:*"`. Search is always the SQLite backend (below).
 
 ## Search: SQLite (FTS5 + sqlite-vec), the only backend
 `sqlite-vec` is a core dependency. Gardener builds and refreshes its own index (default `~/.gardener/index.db`, outside the
@@ -93,7 +104,8 @@ Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is 
 `index.db` (search index, disposable), `verdicts.db` (judge cache), `state.db` (propagation baseline, rejected proposals,
 decision log, proposals waiting for approval), `snapshots.git`, and `config.json`. Keys: `no_llm_folders`, `frontmatter_defaults`,
 `frontmatter_no_default_folders`, `auto_approve`, `slack_channel`, `sync_check`, `inbox_folders` and the reorg tuning keys
-`reorg_min_confidence`, `reorg_min_evidence`, `reorg_max_moves`, `reorg_hub_backlinks`, `reorg_quiet_minutes`, `reorg_neighbors`. It is read
+`reorg_min_confidence`, `reorg_min_evidence`, `reorg_max_moves`, `reorg_hub_backlinks`, `reorg_quiet_minutes`, `reorg_neighbors`, and the tag keys
+`tag_min_tags`, `tag_min_uses`, `tag_min_confidence`, `tag_max_per_note`, `tag_max_notes`, `tag_neighbors`, `tag_new_min_notes`, `tag_max_new_tags`, `tag_blocklist`. It is read
 when each run starts (and by the Slack bot and watcher on each use), so edits apply without reinstalling anything; flags add to it.
 The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. Run the Temporal dev server with its database here too,
 so pending approvals survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
@@ -144,7 +156,7 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
 - **Keep awake:** the `keepawake` service runs `caffeinate -s`, which stops the Mac sleeping on AC power. Schedules only fire while the Mac
   is awake (they catch up after waking). On battery it still sleeps. Remove with `python -m gardener.service uninstall --only keepawake`.
 - **Schedules:** `python -m gardener.schedule install --vault ~/Temporal` creates `gardener-propagate` (30 min), `gardener-frontmatter`
-  (daily), `gardener-reorg` (daily, no LLM) and `gardener-links` (weekly), all **paused**. `enable <name>` starts one; propagate and links call the
+  (daily), `gardener-reorg` (daily, no LLM), `gardener-tags` (daily, no LLM) and `gardener-links` (weekly), all **paused**. `enable <name>` starts one; propagate and links call the
   Anthropic API on vault content, so enable them deliberately. A scheduled run only plans: proposals go to Slack/CLI and nothing is
   written without approval. Overlap is SKIP for planning only (a run takes seconds to minutes); the wait for approval happens in a separate
   `<id>-approve` workflow, so it never holds the schedule up. Each run re-indexes first and reads `config.json` as it is at that moment.

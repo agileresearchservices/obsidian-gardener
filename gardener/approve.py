@@ -16,6 +16,8 @@ def describe(p) -> str:
         return f"[{d['impact']}] (under: {d.get('section') or 'end of note'}) {d['text']}"
     if p.action == "set_frontmatter":
         return f"set {d['set']}"
+    if p.action == "add_tag":
+        return f"#{d['tag']}"
     return str(d.get("to") or d.get("link") or d.get("text") or "")
 
 

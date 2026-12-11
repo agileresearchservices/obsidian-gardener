@@ -7,7 +7,7 @@ from gardener import schedule, service, snapshot
 
 def test_schedules_are_paused_skip_overlap_and_only_llm_ones_use_the_api():
     s = schedule.build_schedules("/v", "/h")
-    assert set(s) == {"gardener-propagate", "gardener-frontmatter", "gardener-links", "gardener-reorg"}
+    assert set(s) == {"gardener-propagate", "gardener-frontmatter", "gardener-links", "gardener-reorg", "gardener-tags"}
     for name, sc in s.items():
         assert sc.state.paused is True and sc.policy.overlap == ScheduleOverlapPolicy.SKIP
         assert sc.action.task_queue == "gardener-slow"

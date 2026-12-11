@@ -19,7 +19,7 @@ from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
 
 def make_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", choices=["reorg", "links", "frontmatter", "propagate"])
+    ap.add_argument("mode", choices=["reorg", "links", "frontmatter", "propagate", "tags"])
     ap.add_argument("--vault", required=True)
     ap.add_argument("--home", default="~/.gardener")
     ap.add_argument("--ollama-url", default="http://localhost:11434")

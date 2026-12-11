@@ -83,6 +83,8 @@ def detail_line(p: Proposal) -> str:
     bits = [f"`{p.target}`", f"_{p.action}_"]
     if p.action == "set_frontmatter":
         bits.append("set " + ", ".join(f"{k}={v}" for k, v in (pl.get("set") or {}).items()))
+    elif p.action == "add_tag":
+        bits.append(f"tag #{pl.get('tag', '?')}" + (" (new)" if pl.get("new") else ""))
     elif p.action == "add_link":
         bits.append(f"link to [[{pl.get('link', '')}]]")
     elif p.action == "add_addendum":

@@ -18,7 +18,7 @@ class Note:
 @dataclass
 class Proposal:
     id: str
-    action: str  # move | add_link | add_addendum | set_frontmatter
+    action: str  # move | add_link | add_addendum | set_frontmatter | add_tag
     target: str
     reason: str  # one line, required
     payload: dict = field(default_factory=dict)
@@ -41,6 +41,15 @@ class DriftConfig:
     reorg_hub_backlinks: int = 3  # reorg: a loose root note linked from this many notes is a hub and stays put
     reorg_quiet_minutes: int = 0  # reorg: skip notes edited more recently than this (set ~10 in config.json to dodge autosave)
     reorg_neighbors: int = 8  # reorg: how many nearest notes (embedding index) vote for a folder
+    tag_min_tags: int = 2  # tags mode: only notes with fewer tags than this get proposals
+    tag_min_uses: int = 3  # tags mode: a tag is vocabulary once this many notes use it
+    tag_min_confidence: float = 0.6  # tags mode: combined score of the agreeing signals (at least two are always required)
+    tag_max_per_note: int = 3  # tags mode: at most this many tags proposed per note
+    tag_max_notes: int = 25  # tags mode: at most this many notes per run, most confident first (a backlog drains over runs)
+    tag_neighbors: int = 8  # tags mode: how many nearest notes (embedding index) vote for a tag
+    tag_new_min_notes: int = 3  # tags mode: a word in this many note titles may become a new tag
+    tag_max_new_tags: int = 5  # tags mode: at most this many new tags per run
+    tag_blocklist: list[str] = field(default_factory=list)  # tags mode: never proposed
 
 
 @dataclass
@@ -59,7 +68,7 @@ class ReorgInput:
     approval_timeout_days: int = 14
     git_dir: str = ""  # set to also apply approved moves in batches
     batch_size: int = 5
-    mode: str = "reorg"  # reorg | links | frontmatter | propagate
+    mode: str = "reorg"  # reorg | links | frontmatter | propagate | tags
     min_score: float | None = None  # None = the search backend's default (sqlite 0.45)
     max_links_per_note: int = 5
     search_backend: str = "sqlite"  # sqlite is the search backend; "local" is an in-memory test double

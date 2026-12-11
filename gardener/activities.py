@@ -7,6 +7,7 @@ from .models import DriftConfig, PropagationPlan, Proposal, ReorgInput
 from .settings import apply_settings, load_settings
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
+from .tagging import apply_add_tag, plan_tags
 from .decisions import DecisionStore, drop_pending, drop_rejected
 from . import slack_notify
 from .privacy import is_private, sendable_links
@@ -90,6 +91,24 @@ def plan_frontmatter_activity(vault_path: str, cfg: DriftConfig) -> list[Proposa
     return plan_frontmatter(scan_vault(vault_path, cfg.ignore_dirs), cfg)
 
 
+@activity.defn
+@offload
+def plan_tags_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str = "") -> list[Proposal]:
+    """Read-only: proposes tags for notes that have few, learned from the vault's own tagged notes. Evidence: folder
+    siblings, the tag named in the text, co-occurrence and (when the local index has vectors) the tags of the nearest
+    notes. Nothing leaves the machine."""
+    notes = scan_vault(vault_path, cfg.ignore_dirs)
+    index = None
+    sqlite_path = os.path.expanduser(sqlite_path) if sqlite_path else ""
+    if sqlite_path and Path(sqlite_path).exists():
+        try:
+            index = SqliteIndex(sqlite_path)
+        except Exception as e:  # noqa: BLE001 - index is optional evidence
+            activity.logger.warning("tags: index unavailable (%s), using folders, text and co-occurrence only", e)
+    neighbors = (lambda path: index.semantic(path, cfg.tag_neighbors)) if index is not None and index.vectors_enabled else None
+    return plan_tags(notes, cfg, neighbors=neighbors)
+
+
 # --- write-side activities: run ONLY on the control laptop's WRITE_QUEUE worker ---
 
 @activity.defn
@@ -116,6 +135,8 @@ def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[str, st
             out[p.id] = apply_add_link(vault_path, p)
         elif p.action == "set_frontmatter":
             out[p.id] = apply_set_frontmatter(vault_path, p)
+        elif p.action == "add_tag":
+            out[p.id] = apply_add_tag(vault_path, p)
         elif p.action == "add_addendum":
             out[p.id] = apply_add_addendum(vault_path, p)
         else:

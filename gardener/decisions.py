@@ -23,6 +23,8 @@ def group_label(p: Proposal) -> str:
         return "set " + ", ".join(f"{k}={v}" for k, v in (d.get("set") or {}).items())
     if p.action == "add_addendum":
         return f"addenda from {d.get('source', '?')}"
+    if p.action == "add_tag":
+        return f"add {'new ' if d.get('new') else ''}tag #{d.get('tag', '?')}"
     if p.action == "add_link":
         return f"links added to {p.target}"
     if p.action == "move":

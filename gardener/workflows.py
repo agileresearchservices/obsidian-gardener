@@ -10,7 +10,7 @@ with workflow.unsafe.imports_passed_through():
     from .decisions import AUTO_SAFE
     from .slack_notify import is_hidden
     from .activities import (apply_batch_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
-                             plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, 
+                             plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, plan_tags_activity,
                              settle_activity, snapshot_activity, submit_judge_batch_activity,)
     from .models import DriftConfig, Proposal, ReorgInput
 
@@ -194,6 +194,11 @@ class ReorgPlanWorkflow:
         elif inp.mode == "frontmatter":
             props = await workflow.execute_activity(
                 plan_frontmatter_activity, args=[inp.vault_path, inp.config or DriftConfig()],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=PLAN_RETRY)
+        elif inp.mode == "tags":
+            await self._index(inp)
+            props = await workflow.execute_activity(
+                plan_tags_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=PLAN_RETRY)
         else:
             await self._index(inp)
