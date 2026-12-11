@@ -8,7 +8,7 @@ from temporalio.exceptions import ActivityError, ApplicationError
 with workflow.unsafe.imports_passed_through():
     from .decisions import AUTO_SAFE
     from .slack_notify import is_hidden
-    from .activities import (apply_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity,
+    from .activities import (apply_batch_activity, cancel_judge_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity,
                              judge_links_activity, plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, run_drift_scan,
                              settle_activity, snapshot_activity, submit_judge_batch_activity, write_report)
     from .models import DriftConfig, Proposal
@@ -125,7 +125,10 @@ class ReorgPlanWorkflow:
                 if status == "ended":
                     break
                 if workflow.now() >= deadline:
-                    handle = None  # give up on the batch: cached verdicts still apply, the rest stays '(unjudged)'
+                    await workflow.execute_activity(  # stop paying for it; cached verdicts still apply, the rest stays '(unjudged)'
+                        cancel_judge_batch_activity, handle.batch_id, task_queue=LLM_QUEUE,
+                        start_to_close_timeout=timedelta(minutes=2), retry_policy=RetryPolicy(maximum_attempts=2))
+                    handle = None
                     break
                 await workflow.sleep(timedelta(minutes=inp.batch_poll_minutes))
         return await workflow.execute_activity(
@@ -141,7 +144,8 @@ class ReorgPlanWorkflow:
         try:
             await workflow.execute_activity(
                 index_vault_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path, inp.ollama_url, inp.embed_model],
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=PLAN_RETRY)
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), heartbeat_timeout=timedelta(minutes=5),
+                retry_policy=PLAN_RETRY)
         except ActivityError as e:
             workflow.logger.warning("re-index failed, planning with the existing index: %s", e)
 

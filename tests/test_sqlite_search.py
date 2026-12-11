@@ -160,15 +160,74 @@ def test_failed_embedding_is_retried_on_the_next_index_run(tmp_path):
     assert idx.vectors_enabled and idx.index_notes(notes)["unchanged"] == 5
 
 
-def test_failed_embedding_is_retried_on_the_next_index_run(tmp_path):
+class Crash(BaseException):  # not an Exception: the indexer's own embedding handler must not swallow it
+    pass
+
+
+def test_index_uses_wal_commits_per_note_reports_progress_and_counts_failed_embeddings(tmp_path):
     notes = notes_of(vault(tmp_path))
-    calls = {"fail": True}
-    def flaky(texts):
-        if calls["fail"]:
-            raise ConnectionError("ollama down")
+    db = str(tmp_path / "i.db")
+    idx = SqliteIndex(db, fake_embed)
+    assert idx.db.execute("pragma journal_mode").fetchone()[0] == "wal"
+    ticks = []
+    idx.index_notes(notes, on_progress=lambda: ticks.append(1))
+    assert len(ticks) == 5 and idx.embed_failed == 0
+    # a crash part-way keeps every note that was already committed
+    n = {"calls": 0}
+    def dies_on_third(texts):
+        n["calls"] += 1
+        if n["calls"] == 3:
+            raise Crash
         return fake_embed(texts)
-    idx = SqliteIndex(str(tmp_path / "i.db"), flaky)
-    assert idx.index_notes(notes)["indexed"] == 5 and not idx.vectors_enabled
-    calls["fail"] = False
-    assert idx.index_notes(notes) == {"indexed": 5, "unchanged": 0, "deleted": 0}  # all retried, not skipped as unchanged
-    assert idx.vectors_enabled and idx.index_notes(notes)["unchanged"] == 5
+    db2 = str(tmp_path / "j.db")
+    with pytest.raises(Crash):
+        SqliteIndex(db2, dies_on_third).index_notes(notes)
+    kept = SqliteIndex(db2, fake_embed).db.execute("select count(*) from notes").fetchone()[0]
+    assert kept == 2
+    # embedding failures are counted
+    def down(texts):
+        raise ConnectionError("ollama down")
+    bad = SqliteIndex(str(tmp_path / "k.db"), down)
+    bad.index_notes(notes)
+    assert bad.embed_failed == 5
+
+
+def test_archived_notes_are_indexed_and_searchable_but_never_proposed(tmp_path):
+    from gardener.models import DriftConfig
+    from gardener.planner import plan_links
+    v = vault(tmp_path)
+    (v / "archive").mkdir()
+    (v / "archive/Old Plan.md").write_text("The gardening migration plan for the old project.\n")
+    (v / ".git").mkdir()
+    (v / ".git/x.md").write_text("system file\n")
+    db = str(tmp_path / "i.db")
+    stats = asyncio.run(a.index_vault_activity(str(v), DriftConfig(), db, "", ""))
+    idx = SqliteIndex(db, None)
+    paths = {r[0] for r in idx.db.execute("select path from notes")}
+    assert "archive/Old Plan.md" in paths and ".git/x.md" not in paths
+    assert idx.db.execute("select count(*) from fts where fts match 'migration'").fetchone()[0] >= 1   # searchable
+    planned = scan_vault(str(v), DriftConfig().ignore_dirs)                                           # planners skip archive
+    assert all(not n.path.startswith("archive") for n in planned)
+    props = plan_links(planned, SqliteSearcher(idx, planned), 0.0, 5)
+    assert all("archive" not in p.target and "Old Plan" not in str(p.payload) for p in props)
+
+
+def test_calibration_is_cached_until_the_index_changes(tmp_path, monkeypatch):
+    v = vault(tmp_path)
+    notes = notes_of(v)
+    idx = SqliteIndex(str(tmp_path / "i.db"), fake_embed)
+    idx.index_notes(notes)
+    runs = []
+    real = SqliteSearcher.calibrate
+    monkeypatch.setattr(SqliteSearcher, "calibrate", lambda self, n, k=10: (runs.append(1), real(self, n, k))[1])
+    SqliteSearcher(idx, notes)
+    SqliteSearcher(idx, notes)
+    assert len(runs) == 1                                   # second searcher reuses the stored floor and ceiling
+    idx.index_notes(notes)                                  # nothing changed: still cached
+    SqliteSearcher(idx, notes)
+    assert len(runs) == 1
+    (v / "people/Bob.md").write_text("Bob now works on gardening.\n")
+    idx.index_notes(notes_of(v))                            # the index changed: recalibrate once
+    SqliteSearcher(idx, notes_of(v))
+    SqliteSearcher(idx, notes_of(v))
+    assert len(runs) == 2

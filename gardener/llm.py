@@ -212,6 +212,14 @@ def batch_status(client, batch_id: str) -> str:
     return client.messages.batches.retrieve(batch_id).processing_status  # in_progress | canceling | ended
 
 
+def cancel_batch(client, batch_id: str) -> None:
+    """Best effort: stop paying for a batch we have given up on."""
+    try:
+        client.messages.batches.cancel(batch_id)
+    except Exception as e:  # noqa: BLE001 - already ended or unknown: nothing to cancel
+        log.warning("could not cancel batch %s: %s", batch_id, e)
+
+
 def fetch_batch_verdicts(client, handle: BatchHandle) -> dict[str, list[Verdict] | None]:
     """path -> verdicts, or None where the request errored, expired, was canceled or refused. Results arrive in any order."""
     out: dict[str, list[Verdict] | None] = {path: None for path in handle.ids.values()}

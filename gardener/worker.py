@@ -7,7 +7,7 @@ from . import activities as a
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, DriftDetectorWorkflow, ReorgPlanWorkflow
 
 READ = [a.run_drift_scan, a.write_report, a.plan_reorg_activity, a.plan_links_activity, a.index_vault_activity, a.plan_frontmatter_activity, a.detect_changes_activity, a.mark_seen_activity, a.filter_rejected_activity, a.record_decisions_activity, a.notify_proposals_activity, a.notify_result_activity]
-LLM = [a.plan_propagation_activity, a.judge_links_activity, a.submit_judge_batch_activity, a.judge_batch_status_activity, a.collect_judge_batch_activity]
+LLM = [a.plan_propagation_activity, a.judge_links_activity, a.submit_judge_batch_activity, a.judge_batch_status_activity, a.cancel_judge_batch_activity, a.collect_judge_batch_activity]
 WRITE = [a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]
 
 

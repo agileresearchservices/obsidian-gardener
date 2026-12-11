@@ -49,7 +49,9 @@ def _fts_quote(term: str) -> str:
 
 class SqliteIndex:
     def __init__(self, path: str, embed: Embedder | None = None) -> None:
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, timeout=30)  # wait for a competing writer instead of failing after the default 5 s
+        self.db.execute("pragma journal_mode=wal")      # readers (planners) never block the indexer, or the other way round
+        self.embed_failed = 0                           # notes whose embedding failed in this run (Ollama down)
         self.embed = embed
         self.has_vec = self._load_vec()
         self.dim: int | None = None
@@ -88,14 +90,17 @@ class SqliteIndex:
     def vectors_enabled(self) -> bool:
         return self.has_vec and self.dim is not None
 
-    def index_notes(self, notes: list[Note]) -> dict[str, int]:
-        """Sync the index to `notes`: add/update changed, delete vanished. Returns counts."""
+    def index_notes(self, notes: list[Note], on_progress=None) -> dict[str, int]:
+        """Sync the index to `notes`: add/update changed, delete vanished. Returns counts. Commits per note, so a run that is
+        interrupted keeps what it already indexed; `on_progress()` is called after each (the activity heartbeats with it)."""
         known = dict(self.db.execute("select path, hash from notes"))
         current = {n.path: n for n in notes}
         stats = {"indexed": 0, "unchanged": 0, "deleted": 0}
         for path in set(known) - set(current):
             self._delete(path)
             stats["deleted"] += 1
+        self.db.commit()
+        changed = bool(stats["deleted"])
         for n in notes:
             h = content_hash(n)
             if known.get(n.path) == h:
@@ -103,9 +108,31 @@ class SqliteIndex:
                 continue
             self._delete(n.path)
             self._insert(n, h)
+            self.db.commit()
             stats["indexed"] += 1
-        self.db.commit()
+            changed = True
+            if on_progress:
+                on_progress()
+        if changed:
+            self.db.execute("insert or replace into meta values ('generation', ?)", (str(self.generation() + 1),))
+            self.db.commit()
         return stats
+
+    def generation(self) -> int:
+        """Counts index runs that changed something; keys the calibration cache."""
+        row = self.db.execute("select v from meta where k='generation'").fetchone()
+        return int(row[0]) if row else 0
+
+    def cached_calibration(self, key: str) -> tuple[float, float] | None:
+        row = self.db.execute("select v from meta where k='calibration'").fetchone()
+        if not row:
+            return None
+        k, lo, hi = row[0].split("|")
+        return (float(lo), float(hi)) if k == key else None
+
+    def store_calibration(self, key: str, lo: float, hi: float) -> None:
+        self.db.execute("insert or replace into meta values ('calibration', ?)", (f"{key}|{lo}|{hi}",))
+        self.db.commit()
 
     def _delete(self, path: str) -> None:
         if self.vectors_enabled:
@@ -125,6 +152,7 @@ class SqliteIndex:
             try:
                 vecs = self.embed(chunks)
             except Exception as e:
+                self.embed_failed += 1
                 log.warning("embedding failed for %s (%s); note indexed without vectors, will retry next run", n.path, e)
                 self.db.execute("update notes set hash='' where path=?", (n.path,))  # forces a re-index once the embedder is back
                 return

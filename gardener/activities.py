@@ -1,7 +1,7 @@
 """Activities. The only I/O boundary; DriftDetector is strictly read-only on the vault.
 The report goes to REPORT_DIR (outside the vault) so the control laptop never writes into it here."""
 from __future__ import annotations
-import os, time, logging
+import asyncio, contextvars, functools, os, time, logging
 from dataclasses import asdict
 from pathlib import Path
 from temporalio import activity
@@ -18,21 +18,46 @@ from .snapshot import snapshot_or_zip
 from .planner import parse_never_move, parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
-from .llm import (DEFAULT_MODEL, AnthropicJudge, BatchHandle, apply_verdicts, batch_status, fetch_batch_verdicts,
+from .llm import (DEFAULT_MODEL, AnthropicJudge, BatchHandle, apply_verdicts, batch_status, cancel_batch, fetch_batch_verdicts,
                   refine_link_proposals, submit_link_batch, VerdictCache, merge, partition, remember)
 from .vault import scan_vault
 
 log = logging.getLogger(__name__)
 
 
+_LOOP: contextvars.ContextVar = contextvars.ContextVar("gardener_activity_loop", default=None)
+
+
+def offload(fn):
+    """Run a blocking activity body (vault scans, SQLite, Ollama and Anthropic HTTP, git) in a worker thread, so a slow one
+    never stalls the event loop that serves the other activities and the Temporal pollers. The activity context (logger,
+    info) is copied into the thread by asyncio.to_thread; heartbeat from the body with `heartbeat()` below."""
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        _LOOP.set(asyncio.get_running_loop())
+        return await asyncio.to_thread(fn, *args, **kwargs)
+    return wrapper
+
+
+def heartbeat(*details) -> None:
+    """activity.heartbeat for a body running in an offload thread: an async activity's heartbeat must run on the event loop."""
+    loop = _LOOP.get()
+    if loop is None:
+        activity.heartbeat(*details)
+    else:
+        loop.call_soon_threadsafe(activity.heartbeat, *details, context=contextvars.copy_context())
+
+
 @activity.defn
-async def run_drift_scan(vault_path: str, cfg: DriftConfig) -> DriftReport:
+@offload
+def run_drift_scan(vault_path: str, cfg: DriftConfig) -> DriftReport:
     notes = scan_vault(vault_path, cfg.ignore_dirs)
     return detect_drift(notes, cfg)
 
 
 @activity.defn
-async def write_report(report: DriftReport, report_dir: str, stamp: str) -> str:
+@offload
+def write_report(report: DriftReport, report_dir: str, stamp: str) -> str:
     out = Path(report_dir)
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"drift-{stamp}.md"
@@ -41,7 +66,8 @@ async def write_report(report: DriftReport, report_dir: str, stamp: str) -> str:
 
 
 @activity.defn
-async def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig, sqlite_path: str = "") -> list[Proposal]:
+@offload
+def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig, sqlite_path: str = "") -> list[Proposal]:
     """Read-only: triage loose notes into the folders the rules note allows. Evidence: links, tags and (when the
     local index has vectors) the folders of the most similar notes. Nothing leaves the machine."""
     root = Path(vault_path)
@@ -69,7 +95,8 @@ async def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig
 
 
 @activity.defn
-async def plan_frontmatter_activity(vault_path: str, cfg: DriftConfig) -> list[Proposal]:
+@offload
+def plan_frontmatter_activity(vault_path: str, cfg: DriftConfig) -> list[Proposal]:
     """Read-only: proposes missing required keys (where a default exists) and tag normalization."""
     return plan_frontmatter(scan_vault(vault_path, cfg.ignore_dirs), cfg)
 
@@ -77,20 +104,23 @@ async def plan_frontmatter_activity(vault_path: str, cfg: DriftConfig) -> list[P
 # --- write-side activities: run ONLY on the control laptop's WRITE_QUEUE worker ---
 
 @activity.defn
-async def snapshot_activity(git_dir: str, vault_path: str, label: str) -> str:
+@offload
+def snapshot_activity(git_dir: str, vault_path: str, label: str) -> str:
     return snapshot_or_zip(git_dir, vault_path, label)
 
 
 @activity.defn
-async def conflicts_activity(vault_path: str) -> list[str]:
+@offload
+def conflicts_activity(vault_path: str) -> list[str]:
     return find_conflicts(vault_path)
 
 
 @activity.defn
-async def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
+@offload
+def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
     out: dict[str, str] = {}
     for p in batch:
-        activity.heartbeat(p.id)
+        heartbeat(p.id)
         if p.action == "move":
             out[p.id] = apply_move(vault_path, p)
         elif p.action == "add_link":
@@ -105,13 +135,15 @@ async def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[s
 
 
 @activity.defn
-async def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: float) -> list[str]:
+@offload
+def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: float) -> list[str]:
     state, detail = check_settled(vault_path, baseline, quiet_seconds)
     return [state, *detail]
 
 
 @activity.defn
-async def plan_links_activity(vault_path: str, cfg: DriftConfig,
+@offload
+def plan_links_activity(vault_path: str, cfg: DriftConfig,
                               min_score: float | None, max_per_note: int, search_backend: str = "sqlite",
                               sqlite_path: str = "", ollama_url: str = "", embed_model: str = "") -> list[Proposal]:
     """Read-only. Backend per `search_backend` (sqlite; "local" is a test double)."""
@@ -128,18 +160,22 @@ def _embedder(ollama_url: str, model: str):
 
 
 @activity.defn
-async def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, ollama_url: str, embed_model: str) -> dict[str, int]:
-    """Incrementally sync the SQLite search index to the vault (read-only on the vault; the DB lives elsewhere)."""
-    notes = scan_vault(vault_path, cfg.ignore_dirs)
+@offload
+def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, ollama_url: str, embed_model: str) -> dict[str, int]:
+    """Incrementally sync the SQLite search index to the vault (read-only on the vault; the DB lives elsewhere).
+    Indexes everything except system folders, so archived notes stay searchable; planners still skip them."""
+    notes = scan_vault(vault_path, cfg.index_ignore_dirs)
     index = SqliteIndex(os.path.expanduser(sqlite_path), _embedder(ollama_url, embed_model))
     try:
-        return index.index_notes(notes)
+        stats = index.index_notes(notes, on_progress=heartbeat)
+        return {**stats, "embed_failed": index.embed_failed}
     finally:
         index.db.close()
 
 
 @activity.defn
-async def judge_links_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str,
+@offload
+def judge_links_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str,
                                cache_path: str = "", min_value: int = 4) -> list[Proposal]:
     """LLM filter over heuristic link proposals (needs ANTHROPIC_API_KEY or `ant auth login` on this worker).
     Sends only titles, tags and short excerpts. Falls back to the heuristic proposals per note on any failure."""
@@ -159,7 +195,8 @@ def _anthropic():
 
 
 @activity.defn
-async def submit_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str,
+@offload
+def submit_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal], model: str,
                                       cache_path: str = "") -> BatchHandle | None:
     """Submit one Message Batch (50% price, async) with a request per source note, only for pairs not in the verdict
     cache. None when nothing needs judging (everything cached, or no link proposals)."""
@@ -177,12 +214,20 @@ async def submit_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposa
 
 
 @activity.defn
-async def judge_batch_status_activity(batch_id: str) -> str:
+@offload
+def judge_batch_status_activity(batch_id: str) -> str:
     return batch_status(_anthropic(), batch_id)
 
 
 @activity.defn
-async def collect_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal],
+@offload
+def cancel_judge_batch_activity(batch_id: str) -> None:
+    cancel_batch(_anthropic(), batch_id)
+
+
+@activity.defn
+@offload
+def collect_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: list[Proposal],
                                        handle: BatchHandle | None, min_value: int = 4, cache_path: str = "",
                                        model: str = "") -> list[Proposal]:
     """Read finished batch results, store them in the verdict cache and merge with earlier cached verdicts.
@@ -202,7 +247,8 @@ async def collect_judge_batch_activity(vault_path: str, cfg: DriftConfig, propos
 
 
 @activity.defn
-async def detect_changes_activity(vault_path: str, cfg: DriftConfig, state_path: str, include_existing: bool = False,
+@offload
+def detect_changes_activity(vault_path: str, cfg: DriftConfig, state_path: str, include_existing: bool = False,
                                   quiet_minutes: int = 10, max_notes: int = 20) -> list[str]:
     """Paths of notes new or edited since the last run, oldest edit first. A note edited within the last `quiet_minutes`
     (Obsidian autosave) is left for a later run, and at most `max_notes` are returned per run so a burst of edits cannot
@@ -225,7 +271,8 @@ async def detect_changes_activity(vault_path: str, cfg: DriftConfig, state_path:
 
 
 @activity.defn
-async def plan_propagation_activity(vault_path: str, cfg: DriftConfig, changed: list[str], search_backend: str, sqlite_path: str,
+@offload
+def plan_propagation_activity(vault_path: str, cfg: DriftConfig, changed: list[str], search_backend: str, sqlite_path: str,
                                     ollama_url: str, embed_model: str,
                                     min_score: float | None, model: str, today: str) -> PropagationPlan:
     """Per changed note: find candidate older notes (same search backends as link planning), have Claude extract the
@@ -243,7 +290,8 @@ async def plan_propagation_activity(vault_path: str, cfg: DriftConfig, changed: 
 
 
 @activity.defn
-async def mark_seen_activity(state_path: str, judged: dict[str, str]) -> None:
+@offload
+def mark_seen_activity(state_path: str, judged: dict[str, str]) -> None:
     """Record the hashes that were actually judged (not a fresh scan), so edits made during judging are re-detected."""
     store = ChangeStore(state_path)
     try:
@@ -253,7 +301,8 @@ async def mark_seen_activity(state_path: str, judged: dict[str, str]) -> None:
 
 
 @activity.defn
-async def filter_rejected_activity(state_path: str, proposals: list[Proposal]) -> list[Proposal]:
+@offload
+def filter_rejected_activity(state_path: str, proposals: list[Proposal]) -> list[Proposal]:
     """Drop proposals the user already rejected (they are never proposed again)."""
     store = DecisionStore(state_path)
     try:
@@ -263,7 +312,8 @@ async def filter_rejected_activity(state_path: str, proposals: list[Proposal]) -
 
 
 @activity.defn
-async def record_decisions_activity(state_path: str, proposals: list[Proposal], auto_ids: list[str]) -> None:
+@offload
+def record_decisions_activity(state_path: str, proposals: list[Proposal], auto_ids: list[str]) -> None:
     store = DecisionStore(state_path)
     try:
         store.record(proposals, set(auto_ids))
@@ -272,7 +322,8 @@ async def record_decisions_activity(state_path: str, proposals: list[Proposal], 
 
 
 @activity.defn
-async def notify_proposals_activity(cfg: DriftConfig, channel: str, wf_id: str, proposals: list[Proposal]) -> bool:
+@offload
+def notify_proposals_activity(cfg: DriftConfig, channel: str, wf_id: str, proposals: list[Proposal]) -> bool:
     """Post the proposals waiting for review to Slack (titles and short reasons only; private folders summarised as a count).
     Never fails the workflow: a Slack outage must not block approvals, which stay available in the CLI."""
     try:
@@ -286,7 +337,8 @@ async def notify_proposals_activity(cfg: DriftConfig, channel: str, wf_id: str, 
 
 
 @activity.defn
-async def notify_result_activity(channel: str, wf_id: str, results: dict[str, str], halted: str) -> bool:
+@offload
+def notify_result_activity(channel: str, wf_id: str, results: dict[str, str], halted: str) -> bool:
     try:
         client = slack_notify.make_client()
         text, blocks = slack_notify.build_result_message(wf_id, results, halted)

@@ -299,3 +299,33 @@ async def test_second_batch_run_with_cache_submits_nothing(tmp_path, monkeypatch
             second = await run_once()
     assert len(created_batches) == 1  # the second run found every verdict in the cache
     assert first == second and first and all(r == "Bob owns it." for r in first.values())
+
+
+async def test_batch_past_its_deadline_is_cancelled_and_the_run_still_finishes(tmp_path, monkeypatch):
+    from datetime import timedelta
+    (tmp_path / "v").mkdir()
+    v = vault(tmp_path / "v")
+    fb = FakeBatches({"targets": []}, waits=10 ** 6)  # never ends
+    cancelled = []
+    fb.cancel = lambda bid: cancelled.append(bid)
+    monkeypatch.setattr(a, "_anthropic", lambda: NS(messages=NS(batches=fb)))
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_links_activity]), \
+                   Worker(env.client, task_queue=LLM_QUEUE, activities=[a.submit_judge_batch_activity, a.judge_batch_status_activity,
+                                                                         a.cancel_judge_batch_activity, a.collect_judge_batch_activity]):
+            inp = ReorgInput(str(v), mode="links", search_backend="local", min_score=0.1, llm_model="claude-haiku-5-5",
+                             approval_timeout_days=1, batch_max_wait_hours=1)
+            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            for _ in range(200):
+                if cancelled:
+                    break
+                await asyncio.sleep(0.1)
+                if fb.polls:
+                    await env.sleep(timedelta(minutes=30))
+            assert cancelled == ["msgbatch_1"]
+            await h.terminate()
