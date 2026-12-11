@@ -7,6 +7,8 @@ from gardener.activities import plan_reorg_activity
 from gardener.models import DriftConfig
 from gardener.planner import parse_rules
 from gardener.workflows import SLOW_QUEUE, Decision, ReorgInput, ReorgPlanWorkflow
+from gardener.workflows import ApprovalWorkflow
+from tests.helpers import start_plan
 
 RULES = "# Rules\n\n## Folders\n- projects\n- people\n\n## Other\n- ignored\n"
 
@@ -33,10 +35,9 @@ async def run_wf(tmp, drive):
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow],
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow],
                           activities=[plan_reorg_activity]):
-            h = await env.client.start_workflow(ReorgPlanWorkflow.run, ReorgInput(str(tmp), approval_timeout_days=3, search_backend="local"),
-                                                id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            h = await start_plan(env, ReorgInput(str(tmp), approval_timeout_days=3, search_backend="local"))
             return await drive(env, h)
 
 
@@ -44,7 +45,7 @@ async def wait_pending(h):
     import asyncio
     for _ in range(50):
         try:
-            p = await h.query(ReorgPlanWorkflow.pending)
+            p = await h.query(ApprovalWorkflow.pending)
             if p:
                 return p
         except Exception:
@@ -57,8 +58,8 @@ async def test_partial_approval_then_expiry(tmp_path):
     async def drive(env, h):
         p = await wait_pending(h)
         assert {x.id for x in p} == {"move:inbox/n1.md", "move:inbox/n2.md", "move:inbox/n4.md"}
-        await h.signal(ReorgPlanWorkflow.decide, Decision(["move:inbox/n1.md"], True))
-        await h.signal(ReorgPlanWorkflow.decide, Decision(["move:inbox/n2.md"], False))
+        await h.signal(ApprovalWorkflow.decide, Decision(["move:inbox/n1.md"], True))
+        await h.signal(ApprovalWorkflow.decide, Decision(["move:inbox/n2.md"], False))
         return await h.result()  # n4 never decided -> expires after 3 days (time skipped)
     res = await run_wf(vault(tmp_path), drive)
     assert [(p.id, p.payload["to"]) for p in res] == [("move:inbox/n1.md", "projects/n1.md")]
@@ -68,7 +69,7 @@ async def test_partial_approval_then_expiry(tmp_path):
 async def test_all_approved_finishes_early(tmp_path):
     async def drive(env, h):
         p = await wait_pending(h)
-        await h.signal(ReorgPlanWorkflow.decide, Decision([x.id for x in p], True))
+        await h.signal(ApprovalWorkflow.decide, Decision([x.id for x in p], True))
         return await h.result()
     res = await run_wf(vault(tmp_path), drive)
     assert len(res) == 3
@@ -92,13 +93,13 @@ async def test_failed_reindex_does_not_stop_reorg(tmp_path):
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow],
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow],
                           activities=[plan_reorg_activity, broken_index]):
             inp = ReorgInput(str(v), approval_timeout_days=3, search_backend="sqlite", sqlite_path=str(tmp_path / "idx.db"))
-            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            h = await start_plan(env, inp)
             p = await wait_pending(h)
             assert {x.id for x in p} == {"move:inbox/n1.md", "move:inbox/n2.md", "move:inbox/n4.md"}
-            await h.signal(ReorgPlanWorkflow.decide, Decision([x.id for x in p], True))
+            await h.signal(ApprovalWorkflow.decide, Decision([x.id for x in p], True))
             assert len(await h.result()) == 3
     assert ran  # the index activity really ran and failed
 
@@ -121,7 +122,7 @@ async def test_failed_reindex_does_not_stop_links_either(tmp_path):
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow],
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow],
                           activities=[plan_links_activity, broken_index]):
             inp = ReorgInput(str(v), mode="links", approval_timeout_days=1, search_backend="sqlite", sqlite_path=str(tmp_path / "idx.db"))
             await env.client.execute_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)

@@ -9,6 +9,8 @@ from gardener.frontmatter import apply_set_frontmatter, normalize_tag, plan_fron
 from gardener.models import DriftConfig, Proposal
 from gardener.vault import parse_note, scan_vault
 from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, Decision, ReorgInput, ReorgPlanWorkflow)
+from gardener.workflows import ApprovalWorkflow
+from tests.helpers import start_plan
 
 
 def prop(path, setv, expect):
@@ -91,21 +93,19 @@ async def test_frontmatter_workflow_end_to_end(tmp_path):
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_frontmatter_activity]), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity,
                                                                          a.apply_batch_activity, a.settle_activity]):
-            h = await env.client.start_workflow(
-                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="frontmatter", config=DriftConfig(frontmatter_defaults={"status": "current"}), git_dir=str(tmp_path / "s.git"), batch_size=10),
-                id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            h = await start_plan(env, ReorgInput(str(v), mode="frontmatter", config=DriftConfig(frontmatter_defaults={"status": "current"}), git_dir=str(tmp_path / "s.git"), batch_size=10))
             for _ in range(50):
-                pend = await h.query(ReorgPlanWorkflow.pending)
+                pend = await h.query(ApprovalWorkflow.pending)
                 if pend:
                     break
                 await asyncio.sleep(0.1)
             assert {p.id for p in pend} == {"fm:a.md", "fm:b.md"}
-            await h.signal(ReorgPlanWorkflow.decide, Decision(["fm:b.md"], True))
-            await h.signal(ReorgPlanWorkflow.decide, Decision(["fm:a.md"], False))
+            await h.signal(ApprovalWorkflow.decide, Decision(["fm:b.md"], True))
+            await h.signal(ApprovalWorkflow.decide, Decision(["fm:a.md"], False))
             res = await h.result()
     assert [p.id for p in res] == ["fm:b.md"]
     assert (v / "b.md").read_text() == "---\nstatus: current\ntags: [big-idea]\n---\nbody\n"

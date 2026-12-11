@@ -7,7 +7,7 @@ from .models import DriftConfig, PropagationPlan, Proposal, ReorgInput
 from .settings import apply_settings, load_settings
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
-from .decisions import DecisionStore, drop_rejected
+from .decisions import DecisionStore, drop_pending, drop_rejected
 from . import slack_notify
 from .privacy import is_private, sendable_links
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
@@ -280,6 +280,37 @@ def filter_rejected_activity(state_path: str, proposals: list[Proposal]) -> list
     store = DecisionStore(state_path)
     try:
         return drop_rejected(proposals, store.rejected())
+    finally:
+        store.close()
+
+
+@activity.defn
+@offload
+def filter_pending_activity(state_path: str, proposals: list[Proposal], max_age_days: float) -> list[Proposal]:
+    """Drop proposals that an earlier run still has waiting for approval (the schedule is no longer blocked by it)."""
+    store = DecisionStore(state_path)
+    try:
+        return drop_pending(proposals, store.pending_keys(max_age_days))
+    finally:
+        store.close()
+
+
+@activity.defn
+@offload
+def register_pending_activity(state_path: str, proposals: list[Proposal], wf_id: str) -> None:
+    store = DecisionStore(state_path)
+    try:
+        store.add_pending(proposals, wf_id)
+    finally:
+        store.close()
+
+
+@activity.defn
+@offload
+def clear_pending_activity(state_path: str, wf_id: str) -> None:
+    store = DecisionStore(state_path)
+    try:
+        store.clear_pending(wf_id)
     finally:
         store.close()
 

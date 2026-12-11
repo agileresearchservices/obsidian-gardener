@@ -7,6 +7,8 @@ from gardener.approve import pick_ids, render_groups
 from gardener.decisions import AUTO_SAFE, DecisionStore, drop_rejected, group_label, reject_key
 from gardener.models import DriftConfig, Proposal
 from gardener.workflows import (LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, Decision, ReorgInput, ReorgPlanWorkflow)
+from gardener.workflows import ApprovalWorkflow
+from tests.helpers import start_plan
 
 
 def fm(path, **setv): return Proposal(f"fm:{path}", "set_frontmatter", path, "r", {"set": setv or {"status": "current"}, "expect": {}})
@@ -59,17 +61,17 @@ async def test_workflow_auto_approves_frontmatter_only_remembers_rejections_and_
         pytest.skip(str(e))
     mk = lambda auto: ReorgInput(str(v), mode="frontmatter", config=cfg, state_path=state, auto_approve=auto, git_dir=str(tmp_path / "s.git"), batch_size=5, approval_timeout_days=1)
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.record_decisions_activity]), \
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity]), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
             # run 1: manual; reject a.md, approve b.md
-            h = await env.client.start_workflow(ReorgPlanWorkflow.run, mk([]), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            h = await start_plan(env, mk([]))
             for _ in range(100):
-                pend = await h.query(ReorgPlanWorkflow.pending)
+                pend = await h.query(ApprovalWorkflow.pending)
                 if pend: break
                 await asyncio.sleep(0.1)
-            await h.signal(ReorgPlanWorkflow.decide, Decision(["fm:a.md"], False))
-            await h.signal(ReorgPlanWorkflow.decide, Decision(["fm:b.md"], True))
+            await h.signal(ApprovalWorkflow.decide, Decision(["fm:a.md"], False))
+            await h.signal(ApprovalWorkflow.decide, Decision(["fm:b.md"], True))
             await h.result()
             # run 2: a.md was rejected so it is not proposed; ask for auto-approve of frontmatter AND addenda (only the first is honoured)
             res = await env.client.execute_workflow(ReorgPlanWorkflow.run, mk(["set_frontmatter", "add_addendum"]), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)

@@ -42,7 +42,8 @@ def change_hash(n: Note) -> str:
 
 class ChangeStore:
     def __init__(self, path: str) -> None:
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, timeout=30)  # planners and approval workflows share this file: wait, don't fail
+        self.db.execute("pragma journal_mode=wal")
         self.db.execute("create table if not exists seen(path text primary key, hash text)")
 
     def is_empty(self) -> bool:

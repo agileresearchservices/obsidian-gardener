@@ -12,6 +12,8 @@ from gardener.propagate import (ChangeStore, Impact, PropagationJudge, apply_add
 from gardener.search import Candidate
 from gardener.vault import parse_note, scan_vault
 from gardener.workflows import (LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, Decision, ReorgInput, ReorgPlanWorkflow)
+from gardener.workflows import ApprovalWorkflow
+from tests.helpers import start_plan
 
 SRC = "---\ntitle: Ops Review\n---\nDecision: approvals now go through Bob's team instead of Alice.\n"
 OLD = "---\ntitle: Ops Process\nstatus: current\n---\nApprovals are handled by Alice.\n\n## Related\n- [[Other]]\n"
@@ -147,21 +149,21 @@ async def test_propagate_workflow_baseline_then_edit_then_apply(tmp_path, monkey
     state = str(tmp_path / "state.db")
     inp = lambda: ReorgInput(str(v), mode="propagate", search_backend="local", state_path=state, min_score=0.0, propagate_quiet_minutes=0, git_dir=str(tmp_path / "s.git"), batch_size=5, approval_timeout_days=1)
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.detect_changes_activity, a.mark_seen_activity, a.filter_rejected_activity, a.record_decisions_activity]), \
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.detect_changes_activity, a.mark_seen_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity]), \
                    Worker(env.client, task_queue=LLM_QUEUE, activities=[a.plan_propagation_activity]), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
             first = await env.client.execute_workflow(ReorgPlanWorkflow.run, inp(), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             assert first == []  # baseline run proposes nothing
             (v / "Meetings/Ops Review.md").write_text("---\ntitle: Ops Review\n---\nDecision: approvals now go through Bob's team instead of Alice.\n")
-            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp(), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            h = await start_plan(env, inp())
             for _ in range(100):
-                pend = await h.query(ReorgPlanWorkflow.pending)
+                pend = await h.query(ApprovalWorkflow.pending)
                 if pend:
                     break
                 await asyncio.sleep(0.1)
             assert [p.target for p in pend] == ["Processes/Ops Process.md"]
-            await h.signal(ReorgPlanWorkflow.decide, Decision([pend[0].id], True))
+            await h.signal(ApprovalWorkflow.decide, Decision([pend[0].id], True))
             res = await h.result()
             third = await env.client.execute_workflow(ReorgPlanWorkflow.run, inp(), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
     assert [p.id for p in res] == [pend[0].id]

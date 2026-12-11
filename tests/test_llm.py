@@ -9,6 +9,8 @@ from gardener.llm import (SYSTEM, BatchHandle, Verdict, VerdictCache, apply_verd
 from gardener.models import Proposal
 from gardener.vault import parse_note
 from gardener.workflows import LLM_QUEUE, SLOW_QUEUE, ApplyBatchesWorkflow, ReorgInput, ReorgPlanWorkflow
+from gardener.workflows import ApprovalWorkflow
+from tests.helpers import approval, start_plan
 from tests.test_links import vault
 
 
@@ -143,19 +145,25 @@ async def test_workflow_batch_mode_polls_durably_and_filters(tmp_path, monkeypat
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_links_activity]), \
                    Worker(env.client, task_queue=LLM_QUEUE, activities=[a.submit_judge_batch_activity, a.judge_batch_status_activity,
                                                                          a.collect_judge_batch_activity]):
-            h = await env.client.start_workflow(
+            plan = await env.client.start_workflow(
                 ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", search_backend="local", min_score=0.1, llm_model="claude-haiku-5-5",
-                                                  approval_timeout_days=1),
-                id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+                                                  approval_timeout_days=1), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             from datetime import timedelta
+            h, pend = None, []
             for _ in range(200):
-                pend = await h.query(ReorgPlanWorkflow.pending)
-                if pend:
-                    break
+                if h is None:
+                    try:
+                        h = await approval(env, plan.id, timeout=0.1)  # appears once the batch is collected
+                    except AssertionError:
+                        pass
+                if h is not None:
+                    pend = await h.query(ApprovalWorkflow.pending)
+                    if pend:
+                        break
                 await asyncio.sleep(0.1)
                 if fb.polls:  # batch submitted and polling: jump the test clock past the 5-minute poll timers
                     await env.sleep(timedelta(minutes=6))
@@ -234,17 +242,15 @@ async def test_second_batch_run_with_cache_submits_nothing(tmp_path, monkeypatch
         pytest.skip(str(e))
     cache = str(tmp_path / "verdicts.db")
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_links_activity]), \
                    Worker(env.client, task_queue=LLM_QUEUE, activities=[a.submit_judge_batch_activity, a.judge_batch_status_activity,
                                                                          a.collect_judge_batch_activity]):
             async def run_once():
-                h = await env.client.start_workflow(
-                    ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", search_backend="local", min_score=0.1, llm_model="claude-haiku-5-5",
-                                                      llm_cache_path=cache, approval_timeout_days=1),
-                    id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+                h = await start_plan(env, ReorgInput(str(v), mode="links", search_backend="local", min_score=0.1, llm_model="claude-haiku-5-5",
+                                                      llm_cache_path=cache, approval_timeout_days=1))
                 for _ in range(100):
-                    pend = await h.query(ReorgPlanWorkflow.pending)
+                    pend = await h.query(ApprovalWorkflow.pending)
                     if pend:
                         break
                     await asyncio.sleep(0.1)
@@ -269,7 +275,7 @@ async def test_batch_past_its_deadline_is_cancelled_and_the_run_still_finishes(t
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_links_activity]), \
                    Worker(env.client, task_queue=LLM_QUEUE, activities=[a.submit_judge_batch_activity, a.judge_batch_status_activity,
                                                                          a.cancel_judge_batch_activity, a.collect_judge_batch_activity]):
@@ -283,4 +289,5 @@ async def test_batch_past_its_deadline_is_cancelled_and_the_run_still_finishes(t
                 if fb.polls:
                     await env.sleep(timedelta(minutes=30))
             assert cancelled == ["msgbatch_1"]
-            await h.terminate()
+            planned = await h.result()  # planning still finishes: the proposals go to approval as unjudged heuristics
+            assert planned and all(p.reason.endswith("(unjudged)") for p in planned)

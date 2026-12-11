@@ -3,7 +3,8 @@
   python -m gardener.run propagate --vault ~/Temporal --llm claude-haiku-5-5 --apply
   python -m gardener.run links|frontmatter|reorg ...        --home ~/.gardener holds index, state, cache and snapshots
 
-Then review with `python -m gardener.approve list <id>` and approve with `... yes <id> <proposal-id>...`.
+Then review with `python -m gardener.approve list <id>-approve` and approve with `... yes <id>-approve <proposal-id>...`
+(planning finishes on its own; the proposals wait in the `<id>-approve` workflow).
 Nothing is written to the vault unless --apply is given AND proposals are approved."""
 from __future__ import annotations
 import argparse, asyncio, json, os, sys, uuid
@@ -74,7 +75,7 @@ async def main(argv: list[str]) -> int:
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     wid = f"gardener-{a.mode}-{uuid.uuid4().hex[:8]}"
     await client.start_workflow(ReorgPlanWorkflow.run, inp, id=wid, task_queue=SLOW_QUEUE)
-    print(f"\nstarted {wid}\n  review: python -m gardener.approve list {wid}")
+    print(f"\nstarted {wid}. Proposals, if any, wait in the approval workflow {wid}-approve:\n  review: python -m gardener.approve list {wid}-approve")
     return 0
 
 

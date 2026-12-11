@@ -2,13 +2,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import timedelta
 from temporalio import workflow
+from temporalio.workflow import ParentClosePolicy
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from .decisions import AUTO_SAFE
     from .slack_notify import is_hidden
-    from .activities import (apply_batch_activity, cancel_judge_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
+    from .activities import (apply_batch_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
                              plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, 
                              settle_activity, snapshot_activity, submit_judge_batch_activity,)
     from .models import DriftConfig, Proposal, ReorgInput
@@ -27,10 +28,18 @@ class Decision:
     approve: bool
 
 
+@dataclass
+class ApprovalInput:
+    inp: ReorgInput  # already resolved (config.json merged in)
+    proposals: list[Proposal]
+    auto_ids: list[str] = field(default_factory=list)
+
+
 @workflow.defn
-class ReorgPlanWorkflow:
-    """Plans moves, then waits (durably, days if needed) for `decide` signals.
-    Approvals can arrive in chunks. Returns approved proposals; applying is step 5."""
+class ApprovalWorkflow:
+    """Owns one batch of proposals: posts them to Slack, waits (durably, days if needed) for `decide` signals (they can
+    arrive in chunks), records the decisions, applies the approved ones in snapshotted batches, posts the result.
+    Slack buttons, the CLI and the pending dedupe all use this workflow's id (`<plan id>-approve`)."""
 
     def __init__(self) -> None:
         self._props: dict[str, "Proposal"] = {}
@@ -45,6 +54,57 @@ class ReorgPlanWorkflow:
     @workflow.query
     def pending(self) -> list["Proposal"]:
         return [p for p in self._props.values() if p.status == "pending"]
+
+    @workflow.run
+    async def run(self, a: ApprovalInput) -> list["Proposal"]:
+        inp, props, auto = a.inp, a.proposals, a.auto_ids
+        self._props = {p.id: p for p in props}
+        waiting = [p for p in props if p.status == "pending"]
+        notified = False
+        if inp.slack_channel and waiting:
+            notified = await workflow.execute_activity(
+                notify_proposals_activity, args=[inp.config or DriftConfig(), inp.slack_channel, workflow.info().workflow_id, waiting],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+        if notified:
+            # Proposals touching never-send folders can't be shown in Slack, so once the post is out they are rejected
+            # (remembered, never re-proposed) instead of leaving the visible ones waiting for a CLI decision. If the post
+            # failed they stay pending: nothing is rejected unseen.
+            for p in self._props.values():
+                if p.status == "pending" and is_hidden(p, inp.config or DriftConfig()):
+                    p.status = "rejected"
+        try:
+            await workflow.wait_condition(
+                lambda: not any(p.status == "pending" for p in self._props.values()),
+                timeout=timedelta(days=inp.approval_timeout_days))
+        except TimeoutError:
+            for p in self._props.values():
+                if p.status == "pending":
+                    p.status = "expired"
+        approved = [p for p in self._props.values() if p.status == "approved"]
+        if inp.state_path:
+            await workflow.execute_activity(
+                record_decisions_activity, args=[inp.state_path, list(self._props.values()), auto],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+        try:
+            if inp.git_dir and approved:
+                applied = await workflow.execute_child_workflow(
+                    ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size, sync_check=inp.sync_check),
+                    id=f"{workflow.info().workflow_id}-apply")
+                if inp.slack_channel:
+                    await workflow.execute_activity(
+                        notify_result_activity, args=[inp.slack_channel, workflow.info().workflow_id, applied.results, applied.halted],
+                        task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+        finally:  # decided and applied (or expired): the planner may propose these again if they still make sense
+            if inp.state_path:
+                await workflow.execute_activity(
+                    clear_pending_activity, args=[inp.state_path, workflow.info().workflow_id],
+                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+        return approved
+
+@workflow.defn
+class ReorgPlanWorkflow:
+    """Plans (reorg, links, frontmatter or propagate), then hands the proposals to an `ApprovalWorkflow` and finishes. The
+    wait for decisions lives there, so an undecided proposal never blocks the next scheduled planning run."""
 
     async def _judge(self, inp: "ReorgInput", props: list["Proposal"]) -> list["Proposal"]:
         cfg = inp.config or DriftConfig()
@@ -108,6 +168,7 @@ class ReorgPlanWorkflow:
 
     @workflow.run
     async def run(self, inp: ReorgInput) -> list["Proposal"]:
+        """Returns the proposals handed to the approval workflow (`<this id>-approve`)."""
         if inp.home:  # config.json is read now, not baked into the schedule
             inp = await workflow.execute_activity(
                 resolve_input_activity, inp, task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=1), retry_policy=PLAN_RETRY)
@@ -138,48 +199,25 @@ class ReorgPlanWorkflow:
             props = await workflow.execute_activity(
                 filter_rejected_activity, args=[inp.state_path, props],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+            if props:  # still waiting in an earlier run's approval: don't propose it twice (and don't be blocked by it)
+                props = await workflow.execute_activity(
+                    filter_pending_activity, args=[inp.state_path, props, float(inp.approval_timeout_days)],
+                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+        if not props:
+            return []
         auto = [p.id for p in props if p.action in inp.auto_approve and p.action in AUTO_SAFE]
         for p in props:
             if p.id in auto:
                 p.status = "approved"
-        self._props = {p.id: p for p in props}
-        waiting = [p for p in props if p.status == "pending"]
-        notified = False
-        if inp.slack_channel and waiting:
-            notified = await workflow.execute_activity(
-                notify_proposals_activity, args=[inp.config or DriftConfig(), inp.slack_channel, workflow.info().workflow_id, waiting],
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
-        if notified:
-            # Proposals touching never-send folders can't be shown in Slack, so once the post is out they are rejected
-            # (remembered, never re-proposed) instead of leaving the visible ones waiting for a CLI decision. If the post
-            # failed they stay pending: nothing is rejected unseen.
-            for p in self._props.values():
-                if p.status == "pending" and is_hidden(p, inp.config or DriftConfig()):
-                    p.status = "rejected"
-        try:
-            await workflow.wait_condition(
-                lambda: not any(p.status == "pending" for p in self._props.values()),
-                timeout=timedelta(days=inp.approval_timeout_days))
-        except TimeoutError:
-            for p in self._props.values():
-                if p.status == "pending":
-                    p.status = "expired"
-        approved = [p for p in self._props.values() if p.status == "approved"]
-        if inp.state_path:
+        approval_id = f"{workflow.info().workflow_id}-approve"
+        if inp.state_path:  # registered before the child starts, so the next planning run can't re-propose these in the gap
             await workflow.execute_activity(
-                record_decisions_activity, args=[inp.state_path, list(self._props.values()), auto],
+                register_pending_activity, args=[inp.state_path, props, approval_id],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
-        if inp.git_dir and approved:
-            applied = await workflow.execute_child_workflow(
-                ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size, sync_check=inp.sync_check),
-                id=f"{workflow.info().workflow_id}-apply")
-            if inp.slack_channel:
-                await workflow.execute_activity(
-                    notify_result_activity, args=[inp.slack_channel, workflow.info().workflow_id, applied.results, applied.halted],
-                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
-        return approved
-
-
+        await workflow.start_child_workflow(  # started, not awaited: this run ends now, the approval lives on its own
+            ApprovalWorkflow.run, ApprovalInput(inp, props, auto), id=approval_id, task_queue=SLOW_QUEUE,
+            parent_close_policy=ParentClosePolicy.ABANDON)
+        return props
 @dataclass
 class ApplyInput:
     vault_path: str

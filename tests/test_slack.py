@@ -10,6 +10,8 @@ from gardener import slack_bot as bot
 from gardener import slack_notify as sn
 from gardener.models import DriftConfig, Proposal
 from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ReorgInput, ReorgPlanWorkflow)
+from gardener.workflows import ApprovalWorkflow
+from tests.helpers import start_plan
 
 CFG = DriftConfig(no_llm_folders=["Payroll and Tax"])
 SECRET = "Laptop ships Fri Dec 11, salary $250,000"
@@ -158,14 +160,14 @@ async def test_workflow_notifies_when_proposals_wait_and_after_apply(tmp_path):
                      git_dir=str(tmp_path / "s.git"), batch_size=5, approval_timeout_days=1)
     from gardener.workflows import Decision
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.record_decisions_activity, fake_prop, fake_result]), \
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity, fake_prop, fake_result]), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, fake_settle]):
-            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            h = await start_plan(env, inp)
             async def wait_pending():
-                while not await h.query(ReorgPlanWorkflow.pending): await asyncio.sleep(0.05)
+                while not await h.query(ApprovalWorkflow.pending): await asyncio.sleep(0.05)
             await asyncio.wait_for(wait_pending(), timeout=30)
-            await h.signal(ReorgPlanWorkflow.decide, Decision(["fm:a.md"], True))
+            await h.signal(ApprovalWorkflow.decide, Decision(["fm:a.md"], True))
             await asyncio.wait_for(h.result(), timeout=30)
     assert seen == [("proposals", "C1", ["fm:a.md"]), ("result", "C1", ["applied"], "")]
 
@@ -192,16 +194,16 @@ async def test_hidden_proposals_are_auto_rejected_and_sync_check_off_skips_the_w
     inp = ReorgInput(str(v), mode="frontmatter", slack_channel="C1", sync_check=False, git_dir=str(tmp_path / "s.git"), batch_size=1,
                      approval_timeout_days=1, config=DriftConfig(frontmatter_defaults={"status": "current"}, no_llm_folders=["Payroll and Tax"]))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.record_decisions_activity, fake_prop, fake_result]), \
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity, fake_prop, fake_result]), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
-            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            h = await start_plan(env, inp)
             async def wait_pending():
-                while not await h.query(ReorgPlanWorkflow.pending): await asyncio.sleep(0.1)
+                while not await h.query(ApprovalWorkflow.pending): await asyncio.sleep(0.1)
             await asyncio.wait_for(wait_pending(), 30)
-            pend = [p.id for p in await h.query(ReorgPlanWorkflow.pending)]
+            pend = [p.id for p in await h.query(ApprovalWorkflow.pending)]
             assert pend == ["fm:a.md"]  # the never-send one was rejected as soon as the post went out
-            await h.signal(ReorgPlanWorkflow.decide, Decision(["fm:a.md"], True))
+            await h.signal(ApprovalWorkflow.decide, Decision(["fm:a.md"], True))
             approved = await asyncio.wait_for(h.result(), 30)
     assert [p.id for p in approved] == ["fm:a.md"] and notified[-1] == ("result", "")
     assert "status: current" in (v / "a.md").read_text() and "status" not in (v / "Payroll and Tax" / "w4.md").read_text()
@@ -222,11 +224,11 @@ async def test_failed_slack_post_leaves_hidden_proposals_pending(tmp_path):
     inp = ReorgInput(str(v), mode="frontmatter", slack_channel="C1", approval_timeout_days=1,
                      config=DriftConfig(frontmatter_defaults={"status": "current"}, no_llm_folders=["Payroll and Tax"]))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.record_decisions_activity, down]):
-            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity, down]):
+            h = await start_plan(env, inp)
             async def wait_pending():
-                while not await h.query(ReorgPlanWorkflow.pending): await asyncio.sleep(0.1)
+                while not await h.query(ApprovalWorkflow.pending): await asyncio.sleep(0.1)
             await asyncio.wait_for(wait_pending(), 30)
             await asyncio.sleep(0.5)
-            assert sorted(p.id for p in await h.query(ReorgPlanWorkflow.pending)) == ["fm:Payroll and Tax/w4.md", "fm:a.md"]
+            assert sorted(p.id for p in await h.query(ApprovalWorkflow.pending)) == ["fm:Payroll and Tax/w4.md", "fm:a.md"]

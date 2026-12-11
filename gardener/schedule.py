@@ -6,7 +6,8 @@
   python -m gardener.schedule disable gardener-propagate
 
 Every scheduled run only PLANS: proposals go to Slack/the CLI and nothing is written without an approval. Overlap is
-SKIP, so a run still waiting for approval is never stacked with the next one. Each run re-indexes the vault first."""
+SKIP for planning only: proposals wait in a separate `<run id>-approve` workflow, so an undecided one never blocks the next run.
+Each run re-indexes the vault first and reads config.json as it is when the run starts."""
 from __future__ import annotations
 import argparse, asyncio, os, sys
 from datetime import timedelta

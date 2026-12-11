@@ -33,9 +33,26 @@ def group_label(p: Proposal) -> str:
 class DecisionStore:
     def __init__(self, path: str) -> None:
         import os
-        self.db = sqlite3.connect(os.path.expanduser(path))
+        self.db = sqlite3.connect(os.path.expanduser(path), timeout=30)
         self.db.execute("pragma journal_mode=wal")
         self.db.execute("create table if not exists decisions(key text, action text, decision text, ts real)")
+        self.db.execute("create table if not exists pending(key text, wf text, ts real)")  # proposals waiting in an approval workflow
+
+    def pending_keys(self, max_age_days: float) -> set[str]:
+        """Keys of proposals still waiting for a decision in some approval workflow. Entries older than `max_age_days` (the
+        approval timeout) are ignored, so an approval that was terminated or lost can't hide its proposals forever."""
+        cutoff = time.time() - max_age_days * 86400
+        return {k for (k,) in self.db.execute("select key from pending where ts > ?", (cutoff,))}
+
+    def add_pending(self, proposals: list[Proposal], wf: str) -> None:
+        now = time.time()
+        self.db.execute("delete from pending where wf=?", (wf,))  # idempotent under activity retries
+        self.db.executemany("insert into pending values (?,?,?)", [(reject_key(p), wf, now) for p in proposals])
+        self.db.commit()
+
+    def clear_pending(self, wf: str) -> None:
+        self.db.execute("delete from pending where wf=?", (wf,))
+        self.db.commit()
 
     def rejected(self) -> set[str]:
         return {k for (k,) in self.db.execute("select key from decisions where decision='rejected'")}
@@ -57,3 +74,8 @@ class DecisionStore:
 
 def drop_rejected(proposals: list[Proposal], rejected: set[str]) -> list[Proposal]:
     return [p for p in proposals if reject_key(p) not in rejected]
+
+
+def drop_pending(proposals: list[Proposal], pending: set[str]) -> list[Proposal]:
+    """Proposals already waiting in an approval workflow are not proposed a second time."""
+    return [p for p in proposals if reject_key(p) not in pending]

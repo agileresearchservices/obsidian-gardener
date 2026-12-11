@@ -10,6 +10,7 @@ from gardener.settle import check_settled, find_conflicts
 from gardener.snapshot import snapshot
 from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ApplyInput,
                                 ReorgPlanWorkflow)
+from gardener.workflows import ApprovalWorkflow
 
 
 def mv(src, dst):
@@ -75,7 +76,7 @@ async def env_or_skip():
 
 
 def workers(env):
-    return (Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ApplyBatchesWorkflow, ReorgPlanWorkflow],
+    return (Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ApplyBatchesWorkflow, ReorgPlanWorkflow, ApprovalWorkflow],
                    activities=[a.plan_reorg_activity]),
             Worker(env.client, task_queue=WRITE_QUEUE, workflows=[ApplyBatchesWorkflow],
                    activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]))

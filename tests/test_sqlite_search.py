@@ -8,6 +8,8 @@ from gardener.search import SqliteSearcher, make_searcher
 from gardener.sqlite_index import SqliteIndex, chunk_text
 from gardener.vault import parse_note, scan_vault
 from gardener.workflows import SLOW_QUEUE, ApplyBatchesWorkflow, ReorgInput, ReorgPlanWorkflow
+from gardener.workflows import ApprovalWorkflow
+from tests.helpers import start_plan
 from tests.test_links import NOTES, vault
 
 sqlite_vec = pytest.importorskip("sqlite_vec")
@@ -95,15 +97,12 @@ async def test_workflow_with_sqlite_backend(tmp_path):
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_links_activity, a.index_vault_activity]):
-            h = await env.client.start_workflow(
-                ReorgPlanWorkflow.run,
-                ReorgInput(str(v), mode="links", min_score=0.1, search_backend="sqlite", sqlite_path=str(tmp_path / "i.db"),
-                           approval_timeout_days=1),
-                id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            h = await start_plan(env, ReorgInput(str(v), mode="links", min_score=0.1, search_backend="sqlite", sqlite_path=str(tmp_path / "i.db"),
+                           approval_timeout_days=1))
             for _ in range(100):
-                pend = await h.query(ReorgPlanWorkflow.pending)
+                pend = await h.query(ApprovalWorkflow.pending)
                 if pend:
                     break
                 await asyncio.sleep(0.1)

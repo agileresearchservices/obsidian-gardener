@@ -62,7 +62,7 @@ temporal server start-dev                      # or any Temporal server; TEMPORA
 GARDENER_ROLE=control python -m gardener.worker
 python -m gardener.preflight --vault ~/Temporal --sqlite-path ~/.gardener/index.db --llm --write ...
 python -m gardener.run propagate --vault ~/Temporal --apply      # runs pre-flight first, then starts
-python -m gardener.approve list <workflow-id>   |   python -m gardener.approve yes <workflow-id> 'addendum:*'
+python -m gardener.approve list <workflow-id>-approve   |   python -m gardener.approve yes <workflow-id>-approve 'addendum:*'
 ```
 `--home` (default `~/.gardener`) holds the SQLite index, verdict cache, propagation state and git snapshots; none of it
 lives in the vault. Propagation addenda go at the end of the section Claude names (falling back to before `## Related`).
@@ -82,9 +82,15 @@ decision log), `snapshots.git`, and `config.json` (read by `gardener.run`; keys 
 `frontmatter_no_default_folders`, `auto_approve`, `slack_channel`, `sync_check`; flags add to it). Run the Temporal dev server with its database here too,
 so pending approvals survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
 Changing workflow code while a run is in flight: approvals can wait 14 days, so deploy by pausing the schedules, checking that no workflow is
-running (`temporal workflow count --query 'ExecutionStatus="Running"'`, including `-apply` children), restarting the worker, then unpausing.
+running (`temporal workflow count --query 'ExecutionStatus="Running"'`, including `-approve` and `-approve-apply` workflows), restarting the worker,
+then unpausing.
 The old `workflow.patched(...)` guards were retired on that basis; use them again only if a deploy cannot be quiesced.
-`python -m gardener.approve list <id>` groups identical changes (one decision for "26 notes get X"; `--group` approves a group);
+**Planning and approval are separate workflows.** A planning run (`<id>`) plans, drops anything already rejected or still waiting in an earlier
+approval, then starts `<id>-approve` and finishes. That approval workflow posts to Slack, waits for decisions (14 days by default), records them,
+applies the approved ones (`<id>-approve-apply`) and posts the result. So an undecided proposal never blocks the next scheduled run, and is never
+proposed twice while it waits (pending keys live in `state.db`). If an approval workflow is terminated by hand, its proposals stay hidden until
+the approval timeout passes, then come back.
+`python -m gardener.approve list <id>-approve` groups identical changes (one decision for "26 notes get X"; `--group` approves a group);
 rejected proposals are never proposed again; `approve stats` shows approved/rejected/auto counts per action;
 `--auto-approve set_frontmatter` (or `auto_approve` in the config) skips asking for that mechanical action only.
 `sync_check` (default true) waits for a quiet period between apply batches, which is only needed for a vault synced by
@@ -112,12 +118,13 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
   2 minutes it triggers the `gardener-reorg` schedule once, so triage happens when a note arrives instead of at the next daily run. Reorg
   re-indexes first, so the new note has embeddings (if the index is locked or broken, reorg plans with the index as it is). The watcher needs an
   explicit vault: `python -m gardener.service install --only watcher --vault ~/Temporal`; without `--vault` it is left out. If an earlier reorg run
-  is still waiting for approval the trigger is queued (BUFFER_ONE) rather than dropped. A note counts as handled only once Temporal accepted the
+  is still planning the trigger is queued (BUFFER_ONE) rather than dropped. A note counts as handled only once Temporal accepted the
   trigger; failures retry with backoff (30 s doubling to 10 min). An unmounted vault is never baselined. Use `--rules-note` if yours is not named `Folder Rules.md`.
 - **Keep awake:** the `keepawake` service runs `caffeinate -s`, which stops the Mac sleeping on AC power. Schedules only fire while the Mac
   is awake (they catch up after waking). On battery it still sleeps. Remove with `python -m gardener.service uninstall --only keepawake`.
 - **Schedules:** `python -m gardener.schedule install --vault ~/Temporal` creates `gardener-propagate` (30 min), `gardener-frontmatter`
   (daily), `gardener-reorg` (daily, no LLM) and `gardener-links` (weekly), all **paused**. `enable <name>` starts one; propagate and links call the
   Anthropic API on vault content, so enable them deliberately. A scheduled run only plans: proposals go to Slack/CLI and nothing is
-  written without approval. Overlap is SKIP, so a run waiting for approval is never stacked. Each run re-indexes first.
+  written without approval. Overlap is SKIP for planning only (a run takes seconds to minutes); the wait for approval happens in a separate
+  `<id>-approve` workflow, so it never holds the schedule up. Each run re-indexes first and reads `config.json` as it is at that moment.
 - **Snapshots:** if git fails, the snapshot step writes a zip of the vault to `~/.gardener/snapshot-zips/` instead, so an apply never runs unprotected.

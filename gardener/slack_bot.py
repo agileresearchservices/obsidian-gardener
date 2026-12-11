@@ -11,7 +11,7 @@ from .decisions import group_label
 from .models import DriftConfig
 from .settings import drift_config, load_settings
 from .slack_notify import build_details_messages, is_hidden, slack_env
-from .workflows import Decision, ReorgPlanWorkflow
+from .workflows import ApprovalWorkflow, Decision
 from pathlib import Path
 
 log = logging.getLogger("gardener.slack_bot")
@@ -29,10 +29,10 @@ def parse_value(raw: str) -> tuple[str, str]:
 
 async def decide(handle, group: str, approve: bool, cfg: DriftConfig) -> int:
     """Signal approve/reject for every pending, Slack-visible proposal in `group`. Returns how many were decided."""
-    pending = await handle.query(ReorgPlanWorkflow.pending)
+    pending = await handle.query(ApprovalWorkflow.pending)
     ids = [p.id for p in pending if group_label(p) == group and not is_hidden(p, cfg)]
     if ids:
-        await handle.signal(ReorgPlanWorkflow.decide, Decision(ids, approve))
+        await handle.signal(ApprovalWorkflow.decide, Decision(ids, approve))
     return len(ids)
 
 
@@ -89,7 +89,7 @@ def build_app(env: dict[str, str], temporal, cfg):
         wf, group = parse_value(body["actions"][0]["value"])
         msg, channel = body.get("message", {}), body["channel"]["id"]
         try:
-            pending = await temporal.get_workflow_handle(wf).query(ReorgPlanWorkflow.pending)
+            pending = await temporal.get_workflow_handle(wf).query(ApprovalWorkflow.pending)
             ps = [p for p in pending if group_label(p) == group and not is_hidden(p, get_cfg())]
             posts = build_details_messages(group, ps) if ps else [("Nothing pending in this group any more", [])]
         except Exception as e:

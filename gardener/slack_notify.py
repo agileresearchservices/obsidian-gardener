@@ -71,7 +71,7 @@ def _group_body(ps: list[Proposal], budget: int = TEXT_BUDGET) -> str:
     out, used = [], len(head)
     for i, part in enumerate(parts):
         if used + len(part) + len(sep) > budget - 40:
-            return head + sep.join(out) + f"{sep}…and {len(parts) - i} more (`python -m gardener.approve list --full`)"
+            return head + sep.join(out) + f"{sep}…and {len(parts) - i} more (`python -m gardener.approve list <workflow-id> --full`)"
         out.append(fmt(part)); used += len(part) + len(sep)
     return head + sep.join(out)
 

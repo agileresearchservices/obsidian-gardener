@@ -4,6 +4,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from gardener import preflight as pf
 from gardener.workflows import SLOW_QUEUE, WRITE_QUEUE, ReorgPlanWorkflow
+from gardener.workflows import ApprovalWorkflow
 
 
 def test_vault_and_paths(tmp_path):
@@ -46,7 +47,7 @@ async def test_temporal_reports_queues_with_and_without_workers():
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow]):
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow]):
             await asyncio.sleep(0.5)
             got = {c.name: c for c in await pf.check_temporal("x", [SLOW_QUEUE, WRITE_QUEUE], client=env.client)}
     assert got["temporal"].level == pf.OK

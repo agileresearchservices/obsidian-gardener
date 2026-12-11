@@ -1,5 +1,5 @@
 """CLI approval channel.
-  python -m gardener.approve list <workflow_id> [--full]       grouped view (one decision per group); --full lists every proposal
+  python -m gardener.approve list <approval_workflow_id> [--full]       grouped view (one decision per group); --full lists every proposal
   python -m gardener.approve yes|no <workflow_id> <proposal_id>...   (ids may be prefixes ending in '*', e.g. 'move:inbox/*')
   python -m gardener.approve yes|no <workflow_id> --group <text>     every proposal whose group label contains <text>
   python -m gardener.approve stats [--state ~/.gardener/state.db]    approved/rejected/auto counts per action"""
@@ -7,7 +7,7 @@ import asyncio, os, sys
 from collections import defaultdict
 from temporalio.client import Client
 from .decisions import DecisionStore, group_label
-from .workflows import Decision, ReorgPlanWorkflow
+from .workflows import ApprovalWorkflow, Decision
 
 
 def describe(p) -> str:
@@ -56,7 +56,7 @@ async def main(argv: list[str]) -> None:
         return
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     h = client.get_workflow_handle(argv[1])
-    pending = await h.query(ReorgPlanWorkflow.pending)
+    pending = await h.query(ApprovalWorkflow.pending)
     if argv[0] == "list":
         print(render_groups(pending, "--full" in argv) or "nothing pending")
         return
@@ -67,7 +67,7 @@ async def main(argv: list[str]) -> None:
         group = rest[i + 1]
         rest = rest[:i] + rest[i + 2:]
     ids = pick_ids(pending, rest, group)
-    await h.signal(ReorgPlanWorkflow.decide, Decision(ids, argv[0] == "yes"))
+    await h.signal(ApprovalWorkflow.decide, Decision(ids, argv[0] == "yes"))
     print(f"sent {argv[0]} for {len(ids)} proposals")
 
 

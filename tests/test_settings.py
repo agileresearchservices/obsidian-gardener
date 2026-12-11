@@ -7,6 +7,7 @@ from gardener import activities as a, schedule
 from gardener.models import DriftConfig, Proposal, ReorgInput
 from gardener.settings import apply_settings, drift_config, load_settings
 from gardener.workflows import SLOW_QUEUE, ReorgPlanWorkflow
+from gardener.workflows import ApprovalWorkflow
 
 
 def test_apply_settings_merges_lists_and_is_idempotent():
@@ -53,7 +54,7 @@ async def test_a_scheduled_run_uses_config_json_as_it_is_when_the_run_starts(tmp
     inp = schedule.build_schedules(str(v), str(home))["gardener-frontmatter"].action.args[0]
     inp.state_path = inp.git_dir = ""   # nothing durable needed for this check
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow], activities=[a.resolve_input_activity, spy]):
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow], activities=[a.resolve_input_activity, spy]):
             for folders in (["Payroll and Tax"], ["Payroll and Tax", "Medical"], []):
                 (home / "config.json").write_text(json.dumps({"no_llm_folders": folders}))   # edited between runs, no reinstall
                 await env.client.execute_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)

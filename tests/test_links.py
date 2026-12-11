@@ -11,6 +11,8 @@ from gardener.search import LocalSearcher
 from gardener.vault import parse_note, scan_vault
 from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, Decision, ApplyBatchesWorkflow,
                                 ReorgInput, ReorgPlanWorkflow)
+from gardener.workflows import ApprovalWorkflow
+from tests.helpers import start_plan
 
 NOTES = {
     "projects/Opensearch Tuning.md": "Tuning opensearch relevance with BM25 boosts and analyzers for hybrid vector search.",
@@ -67,23 +69,20 @@ async def test_links_workflow_end_to_end(tmp_path):
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_links_activity]), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity,
                                                                          a.apply_batch_activity, a.settle_activity]):
-            h = await env.client.start_workflow(
-                ReorgPlanWorkflow.run,
-                ReorgInput(str(v), mode="links", search_backend="local", min_score=0.2, git_dir=str(tmp_path / "s.git"), batch_size=10),
-                id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            h = await start_plan(env, ReorgInput(str(v), mode="links", search_backend="local", min_score=0.2, git_dir=str(tmp_path / "s.git"), batch_size=10))
             import asyncio
             for _ in range(50):
-                pend = await h.query(ReorgPlanWorkflow.pending)
+                pend = await h.query(ApprovalWorkflow.pending)
                 if pend:
                     break
                 await asyncio.sleep(0.1)
             keep = "link:projects/EKS Autoscaling.md->Bob"
-            await h.signal(ReorgPlanWorkflow.decide, Decision([keep], True))
-            await h.signal(ReorgPlanWorkflow.decide, Decision([p.id for p in pend if p.id != keep], False))
+            await h.signal(ApprovalWorkflow.decide, Decision([keep], True))
+            await h.signal(ApprovalWorkflow.decide, Decision([p.id for p in pend if p.id != keep], False))
             res = await h.result()
     assert [p.id for p in res] == [keep]
     assert "[[Bob]]" in (v / "projects/EKS Autoscaling.md").read_text()
