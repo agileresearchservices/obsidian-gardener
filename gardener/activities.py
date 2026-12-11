@@ -44,7 +44,11 @@ async def write_report(report: DriftReport, report_dir: str, stamp: str) -> str:
 async def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig) -> list[Proposal]:
     """Read-only: builds proposals, drops any that violate the rules note."""
     root = Path(vault_path)
-    allowed = parse_rules((root / rules_note).read_text(encoding="utf-8"))
+    rules = root / rules_note
+    if not rules.is_file():   # no rules note means no allowed destinations: propose nothing, don't retry forever
+        activity.logger.warning("reorg skipped: rules note %s not found", rules_note)
+        return []
+    allowed = parse_rules(rules.read_text(encoding="utf-8"))
     notes = scan_vault(vault_path, cfg.ignore_dirs)
     return [p for p in plan_reorg(notes, cfg, allowed) if validate(p, allowed)]
 
