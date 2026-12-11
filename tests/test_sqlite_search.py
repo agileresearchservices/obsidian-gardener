@@ -9,7 +9,7 @@ from gardener.sqlite_index import SqliteIndex, chunk_text
 from gardener.vault import parse_note, scan_vault
 from gardener.workflows import SLOW_QUEUE, ApplyBatchesWorkflow, ReorgInput, ReorgPlanWorkflow
 from gardener.workflows import ApprovalWorkflow
-from tests.helpers import start_plan
+from tests.helpers import requires_vec, start_plan
 from tests.test_links import NOTES, vault
 
 sqlite_vec = pytest.importorskip("sqlite_vec")
@@ -36,6 +36,7 @@ def test_chunking_prefixes_title_and_splits():
     assert len(ch) == 2 and all(c.startswith("T\n\n") for c in ch)
 
 
+@requires_vec
 def test_incremental_index_and_delete(tmp_path):
     v = vault(tmp_path)
     idx = SqliteIndex(str(tmp_path / "i.db"), fake_embed)
@@ -48,6 +49,7 @@ def test_incremental_index_and_delete(tmp_path):
     assert idx.db.execute("select count(*) from chunk_vec").fetchone()[0] == idx.db.execute("select count(*) from chunks").fetchone()[0]
 
 
+@requires_vec
 def test_semantic_and_topical_find_related(tmp_path):
     v = vault(tmp_path)
     notes = notes_of(v)
@@ -145,6 +147,7 @@ def test_min_score_default_comes_from_backend(tmp_path):
     assert SqliteSearcher(idx, notes).default_min_score == 0.45 and LocalSearcher(notes).default_min_score == 0.25
 
 
+@requires_vec
 def test_failed_embedding_is_retried_on_the_next_index_run(tmp_path):
     notes = notes_of(vault(tmp_path))
     calls = {"fail": True}
@@ -163,6 +166,7 @@ class Crash(BaseException):  # not an Exception: the indexer's own embedding han
     pass
 
 
+@requires_vec
 def test_index_uses_wal_commits_per_note_reports_progress_and_counts_failed_embeddings(tmp_path):
     notes = notes_of(vault(tmp_path))
     db = str(tmp_path / "i.db")
@@ -211,6 +215,7 @@ def test_archived_notes_are_indexed_and_searchable_but_never_proposed(tmp_path):
     assert all("archive" not in p.target and "Old Plan" not in str(p.payload) for p in props)
 
 
+@requires_vec
 def test_calibration_is_cached_until_the_index_changes(tmp_path, monkeypatch):
     v = vault(tmp_path)
     notes = notes_of(v)
@@ -247,6 +252,7 @@ def _qindex(tmp_path, embed=fake_embed):
     return ix, DriftConfig(no_llm_folders=["Payroll and Tax"])
 
 
+@requires_vec
 def test_query_hybrid_finds_notes_and_redact_hides_private(tmp_path):
     from gardener.query import search
     ix, cfg = _qindex(tmp_path)

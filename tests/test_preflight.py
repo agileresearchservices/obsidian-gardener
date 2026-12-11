@@ -38,7 +38,7 @@ def test_anthropic_states():
 
 
 def test_sqlite_vec_check_runs():
-    assert pf.check_sqlite_vec().level in (pf.OK, pf.FAIL)
+    assert pf.check_sqlite_vec().level in (pf.OK, pf.WARN)         # WARN: keyword-only search, never a blocker
 
 
 async def test_temporal_reports_queues_with_and_without_workers():
