@@ -71,3 +71,28 @@ async def test_all_approved_finishes_early(tmp_path):
         return await h.result()
     res = await run_wf(vault(tmp_path), drive)
     assert len(res) == 3
+
+
+async def test_failed_reindex_does_not_stop_reorg(tmp_path):
+    from temporalio import activity
+    from temporalio.exceptions import ApplicationError
+
+    @activity.defn(name="index_vault_activity")
+    async def broken_index(vault_path: str, cfg: object, sqlite_path: str, ollama_url: str, embed_model: str) -> int:
+        raise ApplicationError("database is locked", non_retryable=True)
+
+    (tmp_path / "v").mkdir()
+    v = vault(tmp_path / "v")
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[DriftDetectorWorkflow, ReorgPlanWorkflow],
+                          activities=[run_drift_scan, write_report, plan_reorg_activity, broken_index]):
+            inp = ReorgInput(str(v), approval_timeout_days=3, search_backend="sqlite", sqlite_path=str(tmp_path / "idx.db"))
+            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            p = await wait_pending(h)
+            assert {x.id for x in p} == {"move:inbox/n1.md", "move:inbox/n2.md", "move:inbox/n4.md"}
+            await h.signal(ReorgPlanWorkflow.decide, Decision([x.id for x in p], True))
+            assert len(await h.result()) == 3

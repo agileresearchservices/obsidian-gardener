@@ -109,8 +109,10 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
   crash, logs in `~/.gardener/logs/`. Stop copies started by hand first. `status` / `uninstall` manage them. Ollama is not included.
 - **Watcher:** the `watcher` service polls the vault every 30 s. When a new loose note (vault root or an inbox folder) has been unchanged for
   2 minutes it triggers the `gardener-reorg` schedule once, so triage happens when a note arrives instead of at the next daily run. Reorg
-  re-indexes first, so the new note has embeddings. Install with `python -m gardener.service install --only watcher --vault ~/Temporal`.
-  If an earlier reorg run is still waiting for approval the trigger is skipped (overlap SKIP) and the daily run picks the note up.
+  re-indexes first, so the new note has embeddings (if the index is locked or broken, reorg plans with the index as it is). The watcher needs an
+  explicit vault: `python -m gardener.service install --only watcher --vault ~/Temporal`; without `--vault` it is left out. If an earlier reorg run
+  is still waiting for approval the trigger is queued (BUFFER_ONE) rather than dropped. A note counts as handled only once Temporal accepted the
+  trigger; failures retry with backoff (30 s doubling to 10 min). An unmounted vault is never baselined. Use `--rules-note` if yours is not named `Folder Rules.md`.
 - **Keep awake:** the `keepawake` service runs `caffeinate -s`, which stops the Mac sleeping on AC power. Schedules only fire while the Mac
   is awake (they catch up after waking). On battery it still sleeps. Remove with `python -m gardener.service uninstall --only keepawake`.
 - **Schedules:** `python -m gardener.schedule install --vault ~/Temporal` creates `gardener-propagate` (30 min), `gardener-frontmatter`

@@ -18,7 +18,8 @@ def test_schedules_are_paused_skip_overlap_and_only_llm_ones_use_the_api():
 
 
 def test_launchd_plists_round_trip_and_use_absolute_paths(tmp_path):
-    sp = service.specs(tmp_path, Path("/repo"), python="/repo/.venv/bin/python", temporal="/bin/temporal")
+    sp = service.specs(tmp_path, Path("/repo"), python="/repo/.venv/bin/python", temporal="/bin/temporal", vault="/v")
+    assert "watcher" not in service.specs(tmp_path, Path("/repo"))          # no vault given: no watcher guessed
     assert set(sp) == {"temporal", "worker", "slack-bot", "watcher", "keepawake"}
     for name, spec in sp.items():
         back = plistlib.loads(plistlib.dumps(spec))

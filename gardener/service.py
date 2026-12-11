@@ -24,10 +24,11 @@ def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: st
         "temporal": ([tb, "server", "start-dev", "--db-filename", str(home / "temporal.db")], {}),
         "worker": ([py, "-m", "gardener.worker"], {"GARDENER_ROLE": "control"}),
         "slack-bot": ([py, "-m", "gardener.slack_bot"], {}),
-        "watcher": ([py, "-m", "gardener.watch", "--vault", vault or str(Path.home() / "Temporal")], {}),
         # -s: stay awake while on AC power (schedules only fire while the Mac is awake)
         "keepawake": (["/usr/bin/caffeinate", "-s"], {}),
     }
+    if vault:                           # the watcher needs an explicit vault: never guess one
+        cmds["watcher"] = ([py, "-m", "gardener.watch", "--vault", str(Path(vault).expanduser())], {})
     return {name: {
         "Label": f"{PREFIX}.{name}", "ProgramArguments": args, "WorkingDirectory": str(repo),
         "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 10,
@@ -88,10 +89,14 @@ def main(argv: list[str]) -> int:
     ap.add_argument("cmd", choices=["plist", "install", "uninstall", "status"])
     ap.add_argument("--only", action="append", choices=["temporal", "worker", "slack-bot", "watcher", "keepawake"])
     ap.add_argument("--home", default="~/.gardener")
-    ap.add_argument("--vault", default="", help="vault the watcher service watches (default ~/Temporal)")
+    ap.add_argument("--vault", default="", help="vault the watcher service watches (required for the watcher)")
     a = ap.parse_args(argv)
     home = Path(a.home).expanduser()
-    names = a.only or ["temporal", "worker", "slack-bot", "watcher", "keepawake"]
+    every = ["temporal", "worker", "slack-bot", "watcher", "keepawake"]
+    names = a.only or [n for n in every if n != "watcher" or a.vault or a.cmd in ("uninstall", "status")]
+    if "watcher" in names and not a.vault and a.cmd in ("plist", "install"):
+        print("the watcher needs --vault <path to your vault>", file=sys.stderr)
+        return 2
     if a.cmd == "plist":
         for n in names:
             print(f"# {plist_path(n)}\n{plistlib.dumps(specs(home, vault=a.vault)[n]).decode()}")

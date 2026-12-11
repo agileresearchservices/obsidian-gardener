@@ -3,7 +3,7 @@ from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from .decisions import AUTO_SAFE
@@ -176,10 +176,13 @@ class ReorgPlanWorkflow:
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
         else:
             if inp.search_backend == "sqlite" and inp.sqlite_path and workflow.patched("reorg-index-v1"):
-                await workflow.execute_activity(  # a brand-new note has no vectors until it is indexed
-                    index_vault_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path,
-                                                inp.ollama_url, inp.embed_model],
-                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=RetryPolicy(maximum_attempts=3))
+                try:
+                    await workflow.execute_activity(  # a brand-new note has no vectors until it is indexed
+                        index_vault_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path,
+                                                    inp.ollama_url, inp.embed_model],
+                        task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=RetryPolicy(maximum_attempts=3))
+                except ActivityError as e:  # a locked or broken index must not stop reorg: plan with the index as it is
+                    workflow.logger.warning("reorg: re-index failed, planning with the existing index: %s", e)
             reorg_args = [inp.vault_path, inp.rules_note, inp.config or DriftConfig()]
             if inp.sqlite_path and workflow.patched("reorg-neighbors-v1"):  # patched(): in-flight runs replay without the index argument
                 reorg_args.append(inp.sqlite_path)
