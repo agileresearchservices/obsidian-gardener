@@ -92,10 +92,12 @@ decision log, proposals waiting for approval), `snapshots.git`, and `config.json
 when each run starts (and by the Slack bot and watcher on each use), so edits apply without reinstalling anything; flags add to it.
 The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. Run the Temporal dev server with its database here too,
 so pending approvals survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
-Changing workflow code while a run is in flight: approvals can wait 14 days, so deploy by pausing the schedules, checking that no workflow is
-running (`temporal workflow count --query 'ExecutionStatus="Running"'`, including `-approve` and `-approve-apply` workflows), restarting the worker,
-then unpausing.
-The old `workflow.patched(...)` guards were retired on that basis; use them again only if a deploy cannot be quiesced.
+Deploying workflow code changes (approval workflows can stay open for up to 14 days, so "wait until nothing runs" is not a plan):
+- `ReorgPlanWorkflow` (planning): pause the schedules, wait for running planners to finish (seconds to minutes), restart the worker, unpause.
+  Open `-approve` workflows don't matter for this.
+- `ApprovalWorkflow` or `ApplyBatchesWorkflow`: while any `-approve` run is open, guard every new or reordered step with
+  `workflow.patched("<id>")` (the retired guards are in git history), or terminate the open approvals (their proposals stay hidden until the
+  approval timeout, then come back). Query and signal handlers can change freely.
 **Planning and approval are separate workflows.** A planning run (`<id>`) plans, drops anything already rejected or still waiting in an earlier
 approval, then starts `<id>-approve` and finishes. That approval workflow posts to Slack, waits for decisions (14 days by default), records them,
 applies the approved ones (`<id>-approve-apply`) and posts the result. So an undecided proposal never blocks the next scheduled run, and is never
