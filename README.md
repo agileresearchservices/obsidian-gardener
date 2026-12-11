@@ -20,13 +20,20 @@ The demo builds a sample vault in a temp folder, proposes changes, approves some
 ## Use it on your vault
 
     gardener init --vault ~/Vault --private "Taxes" --private "Medical"      # writes ~/.gardener/config.json; your notes are not touched
-    gardener up                       # terminal 1: Temporal and the worker
-    gardener run tags                 # terminal 2: plan (also: frontmatter, reorg, links, propagate)
-    gardener approve list <id>-approve        # review what it proposes (the id is printed by `run`)
-    gardener approve yes <id>-approve 'tag:*'     # approve what you like
-    gardener undo --list              # and undo a batch if you change your mind
+    gardener up                 # terminal 1: Temporal and the worker
+    gardener run tags           # terminal 2: plan (also: frontmatter, reorg, links)
+    gardener approve list       # review what it proposes
+    gardener approve yes --all  # approve it all, or pick: 'prefix*' ids, or --group <text>; `no` rejects
+    gardener status             # is it running? what is waiting?
+    gardener undo --list        # changed your mind? reverse a batch
 
-`gardener doctor` checks what is installed and running, in plain words. Nothing here needs Slack, Ollama or an API key.
+`gardener doctor` checks what is installed, in plain words. Nothing here needs Slack, Ollama or an API key.
+
+## Your first week
+Run `tags` and `frontmatter` first; they need nothing else. Expect a handful of proposals, not hundreds: it only proposes what the vault itself already
+suggests (tags you already use, folders your links point to). Approve what looks right, reject what does not; a rejected proposal is never made again.
+`gardener status` shows what is running and waiting; `gardener approve log` and `gardener approve why <note>` show what happened and why;
+`gardener undo --list` reverses a batch. Leave `auto_approve` off until you trust it.
 
 ## What it does
 

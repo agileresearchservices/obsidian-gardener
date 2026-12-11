@@ -16,6 +16,15 @@ from pathlib import Path
 from . import paths
 
 
+QUICKSTART = """next:
+  gardener up                 # terminal 1: Temporal and the worker
+  gardener run tags           # terminal 2: plan (also: frontmatter, reorg, links)
+  gardener approve list       # review what it proposes
+  gardener approve yes --all  # approve it all, or pick: 'prefix*' ids, or --group <text>; `no` rejects
+  gardener status             # is it running? what is waiting?
+  gardener undo --list        # changed your mind? reverse a batch"""
+
+
 def _call(fn, argv: list[str]) -> int:
     r = fn(argv)
     if inspect.iscoroutine(r):
@@ -39,6 +48,7 @@ def init(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="gardener init", description="Write the config for a vault. Your notes are not touched.")
     paths.vault_arg(ap)
     ap.add_argument("--private", action="append", default=[], metavar="FOLDER", help="a top-level folder that must never be sent to an API, shown in Slack or changed (repeatable)")
+    ap.add_argument("--schedules", action="store_true", help="also install the (paused) schedules; Temporal must be running")
     ap.add_argument("--create-rules", action="store_true", help="create Folder Rules.md in the vault from its folders (the only thing init can write there)")
     a = ap.parse_args(argv)
     vault = Path(a.vault).expanduser().resolve()
@@ -63,8 +73,14 @@ def init(argv: list[str]) -> int:
         print("  created Folder Rules.md: edit it to the folders loose notes may be moved into")
     else:
         print("  reorg (moving loose notes) needs a Folder Rules.md; to create one from your folders: `gardener init --create-rules`")
-    print("\nnext: `gardener up` in one terminal, then `gardener run tags` in another, then `gardener approve list`.\n"
-          "Not ready to commit to a service? `gardener demo` shows the whole flow on a sample vault first.")
+    if a.schedules:
+        try:
+            from . import schedule
+            asyncio.run(schedule.install(str(vault), paths.HOME))
+            print("  schedules installed, all paused. When you are ready: `gardener schedule enable gardener-frontmatter gardener-tags gardener-reorg` (these need no API key)")
+        except Exception as e:  # noqa: BLE001 - Temporal not running yet
+            print(f"  could not install schedules ({type(e).__name__}): start Temporal with `gardener up`, then run `gardener schedule install`")
+    print("\n" + QUICKSTART + "\nNot ready to commit to a service? `gardener demo` shows the whole flow on a sample vault first.")
     return 0
 
 

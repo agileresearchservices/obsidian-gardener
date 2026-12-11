@@ -81,3 +81,21 @@ def test_status_lines_are_counts_only_and_readable():
     wf = NS(id="gardener-tags-ab12-approve", start_time=datetime.fromtimestamp(1000, timezone.utc), status=NS(name="COMPLETED"))
     assert cli.last_run_line(wf, 1000 + 7200) == "gardener-tags-ab12 2h ago (completed)"
     assert cli._ago(30) == "30s ago" and cli._ago(600) == "10m ago" and cli._ago(86400 * 3) == "3d ago"
+
+
+def test_the_quickstart_in_the_readme_matches_the_one_the_commands_print():
+    from pathlib import Path
+    readme = (Path(__file__).parent.parent / "README.md").read_text()
+    for line in cli.QUICKSTART.splitlines()[1:]:
+        assert line.strip() in readme, f"README is missing the quickstart line: {line.strip()}"
+
+
+def test_init_can_install_the_paused_schedules(tmp_path, home, monkeypatch, capsys):
+    v = _vault(tmp_path)
+    calls = []
+    from gardener import schedule
+    async def fake_install(vault, home_dir, rules_note="Folder Rules.md"): calls.append(vault)
+    monkeypatch.setattr(schedule, "install", fake_install)
+    cli.main(["init", "--vault", str(v), "--schedules"])
+    out = capsys.readouterr().out
+    assert calls == [str(v.resolve())] and "all paused" in out and "gardener approve list" in out

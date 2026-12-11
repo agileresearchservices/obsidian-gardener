@@ -247,4 +247,6 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
 - A move's confidence is the share of evidence pointing at the destination, not a probability. One wikilink to one folder is 1.00, so moves
   also need 3+ evidence units from 2+ kinds before they can ever auto-approve.
 - Notes under `no_llm_folders` are never proposed for change, never shown in Slack and never sent to an API.
+- `gardener approve list|yes|no` work with no id: they act on every open approval (`--all`, `--group <text>` or `prefix*` pick what; a bare `yes` asks you to say what).
+- Gardener's own notes (`Folder Rules.md`, `Tag Taxonomy.md`, and `system_notes` in config.json) are never proposed for frontmatter changes.
 - `gardener run` applies approved proposals by default (with a snapshot before and after); `--preview` plans without applying.

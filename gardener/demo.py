@@ -112,7 +112,8 @@ async def main(argv: list[str]) -> int:
         proposed = [p.id for h in handles.values() for p in await h.query(ApprovalWorkflow.pending)]
         print(f"\nprivate folder untouched: {'yes' if (vault / 'Private/Salary.md').read_bytes() == secret else 'NO (this is a bug, please report it)'}; "
               f"nothing under Private/ was proposed: {'yes' if not any('Private/' in i for i in proposed) else 'NO (this is a bug, please report it)'}")
-        print("\nTry it on your own vault:\n  gardener init --vault ~/YourVault --private <a sensitive folder>\n  gardener up            # in one terminal\n  gardener run tags      # in another, then: gardener approve list")
+        from .cli import QUICKSTART
+        print("\nTry it on your own vault:\n  gardener init --vault ~/YourVault --private <a sensitive folder>\n" + QUICKSTART.replace("next:\n", ""))
         return 0
     finally:
         for w in workers:
