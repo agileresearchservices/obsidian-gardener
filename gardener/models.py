@@ -43,6 +43,12 @@ class DriftConfig:
     frontmatter_defaults: dict[str, str] = field(default_factory=dict)  # opt-in: e.g. {"status": "current"}; a required key with no default is only reported
     no_llm_folders: list[str] = field(default_factory=list)  # folders whose notes are never sent to the Anthropic API (still searched and indexed locally)
     frontmatter_no_default_folders: list[str] = field(default_factory=list)  # top-level folders where defaults are never added (e.g. a folder whose `status` means something else)
+    reorg_min_confidence: float = 0.6  # reorg: the winning folder must hold at least this share of the evidence
+    reorg_min_evidence: float = 1.0  # reorg: total evidence (links + tags + similar-note weight) needed before proposing a move
+    reorg_max_moves: int = 10  # reorg: at most this many moves per run, most confident first
+    reorg_hub_backlinks: int = 3  # reorg: a loose root note linked from this many notes is a hub and stays put
+    reorg_quiet_minutes: int = 0  # reorg: skip notes edited more recently than this (set ~10 in config.json to dodge autosave)
+    reorg_neighbors: int = 8  # reorg: how many nearest notes (embedding index) vote for a folder
 
 
 @dataclass

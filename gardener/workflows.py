@@ -175,8 +175,11 @@ class ReorgPlanWorkflow:
                 plan_frontmatter_activity, args=[inp.vault_path, inp.config or DriftConfig()],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
         else:
+            reorg_args = [inp.vault_path, inp.rules_note, inp.config or DriftConfig()]
+            if inp.sqlite_path and workflow.patched("reorg-neighbors-v1"):  # patched(): in-flight runs replay without the index argument
+                reorg_args.append(inp.sqlite_path)
             props = await workflow.execute_activity(
-                plan_reorg_activity, args=[inp.vault_path, inp.rules_note, inp.config or DriftConfig()],
+                plan_reorg_activity, args=reorg_args,
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
         if inp.state_path and props and workflow.patched("filter-rejected-v1"):  # patched(): workflows already in flight replay without this step
             props = await workflow.execute_activity(

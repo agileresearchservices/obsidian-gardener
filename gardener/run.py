@@ -34,7 +34,9 @@ def build_input(a: argparse.Namespace) -> ReorgInput:
         propagate_include_existing=a.include_existing, propagate_quiet_minutes=a.quiet_minutes, propagate_max_notes=a.max_notes,
         config=DriftConfig(no_llm_folders=[*conf.get("no_llm_folders", []), *a.no_llm_folder],
                            frontmatter_defaults={**conf.get("frontmatter_defaults", {}), **dict(kv.split("=", 1) for kv in a.fm_default)},
-                           frontmatter_no_default_folders=conf.get("frontmatter_no_default_folders", [])))
+                           frontmatter_no_default_folders=conf.get("frontmatter_no_default_folders", []),
+                           **{k: conf[k] for k in ("inbox_folders", "reorg_min_confidence", "reorg_min_evidence", "reorg_max_moves",
+                                                   "reorg_hub_backlinks", "reorg_quiet_minutes", "reorg_neighbors") if k in conf}))
 
 
 async def main(argv: list[str]) -> int:

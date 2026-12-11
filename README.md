@@ -8,6 +8,22 @@ Plain Temporal (Python). `DriftDetectorWorkflow` scans a vault, writes `drift-<s
     .venv/bin/python -m gardener.worker
     .venv/bin/python -m gardener.schedule <vault_path> <report_dir>   # weekly
 
+**Reorg (triage, no LLM).** Needs a `Folder Rules.md` note at the vault root. Without it reorg proposes nothing. It lists the allowed
+destinations and may describe them; a `## Never move` section lists folders that are never a source or a destination
+(`no_llm_folders` are always excluded too):
+
+    ## Folders
+    - Projects: active work
+    - People
+    ## Never move
+    - Payroll and Tax
+
+Reorg looks at loose notes only: notes in an inbox folder (`inbox`, `unsorted`, `misc`, or `inbox_folders` in `config.json`) and notes
+at the vault root, except hubs (linked from `reorg_hub_backlinks`=3 or more notes). Evidence for a destination is its wikilinks, its tags
+and the folders of its most similar notes in the local index. A move is proposed only when one folder holds at least
+`reorg_min_confidence` (0.6) of at least `reorg_min_evidence` (1.0), at most `reorg_max_moves` (10) per run, most confident first.
+`reorg_quiet_minutes` skips notes edited recently. All of these can be set in `config.json`. Nothing leaves the machine.
+
 Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approve yes <wf> "link:*"`. Search is always the SQLite backend (below).
 
 ## Search: SQLite (FTS5 + sqlite-vec), the only backend
@@ -94,7 +110,7 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
 - **Keep awake:** the `keepawake` service runs `caffeinate -s`, which stops the Mac sleeping on AC power. Schedules only fire while the Mac
   is awake (they catch up after waking). On battery it still sleeps. Remove with `python -m gardener.service uninstall --only keepawake`.
 - **Schedules:** `python -m gardener.schedule install --vault ~/Temporal` creates `gardener-propagate` (30 min), `gardener-frontmatter`
-  (daily), `gardener-links` and `gardener-reorg` (weekly), all **paused**. `enable <name>` starts one; propagate and links call the
+  (daily), `gardener-reorg` (daily, no LLM) and `gardener-links` (weekly), all **paused**. `enable <name>` starts one; propagate and links call the
   Anthropic API on vault content, so enable them deliberately. A scheduled run only plans: proposals go to Slack/CLI and nothing is
   written without approval. Overlap is SKIP, so a run waiting for approval is never stacked. Each run re-indexes first.
 - **Snapshots:** if git fails, the snapshot step writes a zip of the vault to `~/.gardener/snapshot-zips/` instead, so an apply never runs unprotected.

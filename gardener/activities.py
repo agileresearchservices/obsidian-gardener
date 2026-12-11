@@ -15,7 +15,7 @@ from .privacy import is_private, sendable_links
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
 from .snapshot import snapshot_or_zip
-from .planner import parse_rules, plan_links, plan_reorg, validate
+from .planner import parse_never_move, parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
 from .llm import (DEFAULT_MODEL, AnthropicJudge, BatchHandle, apply_verdicts, batch_status, fetch_batch_verdicts,
@@ -41,16 +41,31 @@ async def write_report(report: DriftReport, report_dir: str, stamp: str) -> str:
 
 
 @activity.defn
-async def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig) -> list[Proposal]:
-    """Read-only: builds proposals, drops any that violate the rules note."""
+async def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig, sqlite_path: str = "") -> list[Proposal]:
+    """Read-only: triage loose notes into the folders the rules note allows. Evidence: links, tags and (when the
+    local index has vectors) the folders of the most similar notes. Nothing leaves the machine."""
     root = Path(vault_path)
     rules = root / rules_note
     if not rules.is_file():   # no rules note means no allowed destinations: propose nothing, don't retry forever
         activity.logger.warning("reorg skipped: rules note %s not found", rules_note)
         return []
-    allowed = parse_rules(rules.read_text(encoding="utf-8"))
+    text = rules.read_text(encoding="utf-8")
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    return [p for p in plan_reorg(notes, cfg, allowed) if validate(p, allowed)]
+    index = None
+    sqlite_path = os.path.expanduser(sqlite_path) if sqlite_path else ""
+    if sqlite_path and Path(sqlite_path).exists():
+        try:
+            index = SqliteIndex(sqlite_path)
+        except Exception as e:  # noqa: BLE001 - index is optional evidence
+            activity.logger.warning("reorg: index unavailable (%s), using links and tags only", e)
+    neighbors = (lambda path: index.semantic(path, cfg.reorg_neighbors)) if index is not None and index.vectors_enabled else None
+    skip = {rules_note}
+    if cfg.reorg_quiet_minutes > 0:
+        cutoff = time.time() - cfg.reorg_quiet_minutes * 60
+        skip |= {n.path for n in notes if (root / n.path).stat().st_mtime > cutoff}
+    allowed = parse_rules(text)
+    props = plan_reorg(notes, cfg, allowed, neighbors=neighbors, never_move=parse_never_move(text), skip_paths=tuple(skip))
+    return [p for p in props if validate(p, allowed)]
 
 
 @activity.defn

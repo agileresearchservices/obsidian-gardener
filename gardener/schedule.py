@@ -23,7 +23,7 @@ PLANS = {
     "gardener-propagate": ("propagate", timedelta(minutes=30), True),
     "gardener-frontmatter": ("frontmatter", timedelta(days=1), False),
     "gardener-links": ("links", timedelta(days=7), True),
-    "gardener-reorg": ("reorg", timedelta(days=7), False),
+    "gardener-reorg": ("reorg", timedelta(days=1), False),
 }
 
 
