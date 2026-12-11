@@ -5,13 +5,15 @@ note content, and nothing about notes in `no_llm_folders`; those proposals are s
 decided in the CLI. Tokens come from the environment or ~/.gardener/slack.env (never from chat or the repo)."""
 from __future__ import annotations
 import json, logging, os
+from collections import Counter
 from pathlib import Path
-from .decisions import group_label
+from .decisions import KIND_ORDER, digest_key, digest_label, group_label
 from .models import DriftConfig, Proposal
 from .privacy import is_private
 
 log = logging.getLogger(__name__)
 ENV_FILE = "~/.gardener/slack.env"
+DIGEST_FILE = "~/.gardener/digest.json"  # where the live digest message is (channel id + ts), so a newer one can supersede it
 MAX_GROUPS, MAX_REASON, TEXT_BUDGET = 8, 140, 2800
 
 
@@ -111,34 +113,58 @@ def build_details_messages(label: str, ps: list[Proposal], chunk: int = 600, per
     return [(f"Details: {label}", blocks[i:i + per_message]) for i in range(0, len(blocks), per_message)]
 
 
-def build_proposals_message(wf_id: str, proposals: list[Proposal], cfg: DriftConfig) -> tuple[str, list[dict]]:
-    vis, hidden = split_visible(proposals, cfg)
+def _button(text: str, action_id: str, key: str, style: str = "") -> dict:
+    b = {"type": "button", "text": {"type": "plain_text", "text": text[:75]}, "action_id": action_id, "value": json.dumps({"k": key})[:1900]}
+    return {**b, "style": style} if style else b
+
+
+def build_digest_message(pending: list[Proposal], cfg: DriftConfig, note: str = "") -> tuple[str, list[dict]]:
+    """ONE message for everything waiting, from every open approval workflow. Proposals are grouped by kind (all links
+    together, not one row per note) and split by confidence, so the usual decision is one click per kind, or one click for
+    everything high-confidence. Moves, addenda and the like keep one row per group. Buttons carry only a key
+    (decisions.digest_key); the bot applies it to every open approval workflow."""
+    vis, hidden = split_visible(pending, cfg)
+    high = cfg.digest_high_confidence
     groups: dict[str, list[Proposal]] = {}
     for p in vis:
-        groups.setdefault(group_label(p), []).append(p)
-    ordered = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-    text = f"Gardener: {len(proposals)} proposal{'s' * (len(proposals) != 1)} waiting for review"
-    blocks: list[dict] = [{"type": "header", "text": {"type": "plain_text", "text": text[:150]}},
-                          {"type": "context", "elements": [{"type": "mrkdwn", "text": f"workflow `{wf_id}`"}]}]
-    for label, ps in ordered[:MAX_GROUPS]:
-        body = f"*{label}* ({len(ps)})\n" + _group_body(ps)
-        value = json.dumps({"wf": wf_id, "g": label})[:1900]
-        blocks += [{"type": "section", "text": {"type": "mrkdwn", "text": body[:2900]}},
-                   {"type": "actions", "elements": [
-                       {"type": "button", "text": {"type": "plain_text", "text": f"Approve all {len(ps)}"}, "style": "primary",
-                        "action_id": "gardener_approve", "value": value},
-                       {"type": "button", "text": {"type": "plain_text", "text": "Reject all"}, "style": "danger",
-                        "action_id": "gardener_reject", "value": value},
-                       {"type": "button", "text": {"type": "plain_text", "text": "Details"},
-                        "action_id": "gardener_details", "value": value}]}]
+        groups.setdefault(digest_key(p, high), []).append(p)
+
+    def rank(k: str):
+        if k.startswith("g:"):
+            return (1, 0, 0, -len(groups[k]), k)
+        kind, tier = k.split(":")
+        return (0, KIND_ORDER.index(kind), tier != "high", 0, k)
+
+    ordered = sorted(groups, key=rank)
+    text = f"Gardener: {len(pending)} proposal{'s' * (len(pending) != 1)} waiting for review" if pending else "Gardener: nothing waiting for review"
+    blocks: list[dict] = [{"type": "header", "text": {"type": "plain_text", "text": text[:150]}}]
+    if note:
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": note[:2900]}]})
+    bulk_high = [k for k in ordered if not k.startswith("g:") and k.endswith(":high")]
+    n_high = sum(len(groups[k]) for k in bulk_high)
+    if len(bulk_high) >= 2:
+        blocks.append({"type": "actions", "elements": [_button(f"Approve all high-confidence ({n_high})", "gardener_approve", "all:high", "primary")]})
+    for k in ordered[:MAX_GROUPS]:
+        ps = groups[k]
+        notes_n = len({p.target for p in ps})
+        label = digest_label(k)
+        head = f"*{label}* ({len(ps)}" + (f" across {notes_n} notes)" if k[:2] != "g:" and notes_n < len(ps) else ")")
+        blocks += [{"type": "section", "text": {"type": "mrkdwn", "text": (head + "\n" + _group_body(ps))[:2900]}},
+                   {"type": "actions", "elements": [_button(f"Approve {len(ps)}", "gardener_approve", k, "primary"),
+                                                     _button("Reject", "gardener_reject", k, "danger"),
+                                                     _button("Details", "gardener_details", k)]}]
     notes = []
     if len(ordered) > MAX_GROUPS:
-        notes.append(f"{len(ordered) - MAX_GROUPS} more group(s): `python -m gardener.approve list {wf_id}`")
+        notes.append(f"{len(ordered) - MAX_GROUPS} more group(s): `python -m gardener.approve list <workflow-id>`")
     if hidden:
         notes.append(f"{hidden} proposal(s) touch private folders: not shown here, rejected automatically (never sent to Slack)")
     if notes:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "\n".join(notes)}]})
     return text, blocks
+
+
+KIND_BY_PREFIX = {"fm": "frontmatter", "tag": "tags", "rename": "tag renames", "link": "links", "move": "moves",
+                  "addendum": "addenda", "taxonomy": "taxonomy note"}
 
 
 def build_result_message(wf_id: str, results: dict[str, str], halted: str) -> tuple[str, list[dict]]:
@@ -152,7 +178,9 @@ def build_result_message(wf_id: str, results: dict[str, str], halted: str) -> tu
         body = f":warning: *Apply halted* ({summary}).\n{halted}\nNothing further was applied; the snapshot before the batch is in the snapshots repo."
     else:
         text = f"Gardener applied changes: {summary}"
-        body = f":white_check_mark: *Apply finished*: {summary}."
+        kinds = Counter(KIND_BY_PREFIX[k.split(":", 1)[0]] for k, v in results.items() if v == "applied" and k.split(":", 1)[0] in KIND_BY_PREFIX)
+        what = f" ({', '.join(f'{n} {k}' for k, n in sorted(kinds.items()))})" if kinds else ""
+        body = f":white_check_mark: *Apply finished*: {summary}{what}."
     return text, [{"type": "section", "text": {"type": "mrkdwn", "text": body[:2900]}},
                   {"type": "context", "elements": [{"type": "mrkdwn", "text": f"workflow `{wf_id}`"}]}]
 
@@ -161,6 +189,27 @@ def build_warning_message(wf_id: str, text: str) -> tuple[str, list[dict]]:
     """A short operational warning. Callers pass counts only, never note names or content."""
     return f"Gardener warning: {text}", [{"type": "section", "text": {"type": "mrkdwn", "text": f":warning: {text}"[:2900]}},
                                          {"type": "context", "elements": [{"type": "mrkdwn", "text": f"workflow `{wf_id}`"}]}]
+
+
+def remember_digest(client, channel_id: str, ts: str, path: str = "") -> None:
+    """Record where the live digest is and turn the previous one into a one-line "superseded" note, so only the newest
+    message has buttons. Best effort: a failure here never matters to the caller."""
+    f = Path(path or DIGEST_FILE).expanduser()
+    try:
+        prev = json.loads(f.read_text())
+    except (OSError, ValueError):
+        prev = None
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"channel": channel_id, "ts": ts}))
+    except OSError as e:
+        log.warning("could not record the digest message (%s)", e)
+    if prev and prev.get("ts") and prev["ts"] != ts:
+        try:
+            client.chat_update(channel=prev["channel"], ts=prev["ts"], text="Gardener digest (superseded)",
+                               blocks=[{"type": "context", "elements": [{"type": "mrkdwn", "text": "_Superseded by a newer digest below._"}]}])
+        except Exception as e:  # noqa: BLE001 - e.g. the message was deleted
+            log.info("could not mark the previous digest superseded (%s)", e)
 
 
 def resolve_channel(client, channel: str) -> str:

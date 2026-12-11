@@ -7,7 +7,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
-    from .decisions import AUTO_SAFE
+    from .decisions import auto_ok
     from .slack_notify import is_hidden
     from .activities import (apply_batch_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
                              plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, plan_tags_activity,
@@ -218,7 +218,7 @@ class ReorgPlanWorkflow:
                     task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
         if not props:
             return []
-        auto = [p.id for p in props if p.action in inp.auto_approve and p.action in AUTO_SAFE]
+        auto = [p.id for p in props if auto_ok(p, inp.auto_approve, inp.auto_approve_min_confidence)]
         for p in props:
             if p.id in auto:
                 p.status = "approved"

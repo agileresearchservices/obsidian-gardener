@@ -1,4 +1,4 @@
-"""Slack Socket Mode listener: Approve/Reject buttons on Gardener's messages send the `decide` signal to the workflow.
+"""Slack Socket Mode listener: Approve/Reject buttons on Gardener's digest send the `decide` signal to every open approval workflow.
 
     python -m gardener.slack_bot          (needs SLACK_BOT_TOKEN, SLACK_APP_TOKEN, SLACK_ALLOWED_USER; see README)
 
@@ -7,7 +7,8 @@ show (never the ones touching `no_llm_folders`). The approval itself is the same
 from __future__ import annotations
 import asyncio, json, logging, os, sys
 from temporalio.client import Client
-from .decisions import group_label
+from . import digest, slack_notify
+from .decisions import digest_label, key_matches
 from .models import DriftConfig
 from .settings import drift_config, load_settings
 from .slack_notify import build_details_messages, is_hidden, slack_env
@@ -22,29 +23,27 @@ def authorized(user_id: str, env: dict[str, str]) -> bool:
     return bool(allowed) and user_id == allowed
 
 
-def parse_value(raw: str) -> tuple[str, str]:
-    d = json.loads(raw)
-    return d["wf"], d["g"]
+def parse_key(raw: str) -> str:
+    """The digest key a button carries ({"k": key}); "" for a message from before the digest existed."""
+    return json.loads(raw).get("k", "")
 
 
-async def decide(handle, group: str, approve: bool, cfg: DriftConfig) -> int:
-    """Signal approve/reject for every pending, Slack-visible proposal in `group`. Returns how many were decided."""
-    pending = await handle.query(ApprovalWorkflow.pending)
-    ids = [p.id for p in pending if group_label(p) == group and not is_hidden(p, cfg)]
-    if ids:
-        await handle.signal(ApprovalWorkflow.decide, Decision(ids, approve))
-    return len(ids)
+async def decide(temporal, key: str, approve: bool, cfg: DriftConfig) -> list[str]:
+    """Signal approve/reject for every pending, Slack-visible proposal matching `key` in EVERY open approval workflow.
+    Returns the proposal ids decided."""
+    decided: list[str] = []
+    for wf, pending in (await digest.pending_by_wf(temporal)).items():
+        ids = [p.id for p in pending if not is_hidden(p, cfg) and key_matches(key, p, cfg.digest_high_confidence)]
+        if ids:
+            await temporal.get_workflow_handle(wf).signal(ApprovalWorkflow.decide, Decision(ids, approve))
+            decided += ids
+    return decided
 
 
-def resolved_blocks(blocks: list[dict], value: str, text: str) -> list[dict]:
-    """Replace the button row that carries `value` with a plain confirmation line."""
-    out = []
-    for b in blocks:
-        if b.get("type") == "actions" and any(e.get("value") == value for e in b.get("elements", [])):
-            out.append({"type": "context", "elements": [{"type": "mrkdwn", "text": text}]})
-        else:
-            out.append(b)
-    return out
+async def current_digest(temporal, cfg: DriftConfig, exclude: set[str] = frozenset(), note: str = ""):
+    """The digest as it is now. `exclude`: ids just decided (a workflow applies the signal a moment later)."""
+    pending = [p for ps in (await digest.pending_by_wf(temporal)).values() for p in ps if p.id not in exclude]
+    return slack_notify.build_digest_message(pending, cfg, note)
 
 
 def build_app(env: dict[str, str], temporal, cfg):
@@ -60,16 +59,21 @@ def build_app(env: dict[str, str], temporal, cfg):
             log.warning("ignored button click from unauthorized user %s", user)
             return
         action = body["actions"][0]
-        wf, group = parse_value(action["value"])
+        msg, channel = body.get("message", {}), body["channel"]["id"]
+        key = parse_key(action["value"])
         try:
-            n = await decide(temporal.get_workflow_handle(wf), group, approve, get_cfg())
-            verdict = f"{':white_check_mark: Approved' if approve else ':x: Rejected'} {n} by <@{user}>" if n else "Nothing pending in this group any more"
+            if not key:
+                raise LookupError("a message from an older version")
+            cfg_now = get_cfg()
+            decided = await decide(temporal, key, approve, cfg_now)
+            verdict = (f"{':white_check_mark: Approved' if approve else ':x: Rejected'} {len(decided)} ({digest_label(key)}) by <@{user}>"
+                       if decided else "Nothing pending in that group any more")
+            text, blocks = await current_digest(temporal, cfg_now, set(decided), verdict)
         except Exception as e:
             log.warning("decision failed: %s", e)
-            verdict = f":warning: Could not reach the workflow ({type(e).__name__}); use the CLI"
-        msg = body.get("message", {})
-        await client.chat_update(channel=body["channel"]["id"], ts=msg["ts"], text=msg.get("text", "Gardener"),
-                                 blocks=resolved_blocks(msg.get("blocks", []), action["value"], verdict))
+            await client.chat_postMessage(channel=channel, thread_ts=msg.get("ts"), text=f":warning: Could not decide ({type(e).__name__}); use the CLI or wait for the next digest")
+            return
+        await client.chat_update(channel=channel, ts=msg["ts"], text=text, blocks=blocks)
 
     @app.action("gardener_approve")
     async def _approve(ack, body, client):
@@ -86,12 +90,13 @@ def build_app(env: dict[str, str], temporal, cfg):
         if not authorized(user, env):
             log.warning("ignored details click from unauthorized user %s", user)
             return
-        wf, group = parse_value(body["actions"][0]["value"])
+        key = parse_key(body["actions"][0]["value"])
         msg, channel = body.get("message", {}), body["channel"]["id"]
         try:
-            pending = await temporal.get_workflow_handle(wf).query(ApprovalWorkflow.pending)
-            ps = [p for p in pending if group_label(p) == group and not is_hidden(p, get_cfg())]
-            posts = build_details_messages(group, ps) if ps else [("Nothing pending in this group any more", [])]
+            cfg_now = get_cfg()
+            ps = [p for pending in (await digest.pending_by_wf(temporal)).values() for p in pending
+                  if not is_hidden(p, cfg_now) and key_matches(key, p, cfg_now.digest_high_confidence)] if key else []
+            posts = build_details_messages(digest_label(key), ps) if ps else [("Nothing pending in this group any more", [])]
         except Exception as e:
             log.warning("details failed: %s", e)
             posts = [(f"Could not reach the workflow ({type(e).__name__}); use the CLI", [])]

@@ -41,6 +41,7 @@ class DriftConfig:
     reorg_hub_backlinks: int = 3  # reorg: a loose root note linked from this many notes is a hub and stays put
     reorg_quiet_minutes: int = 0  # reorg: skip notes edited more recently than this (set ~10 in config.json to dodge autosave)
     reorg_neighbors: int = 8  # reorg: how many nearest notes (embedding index) vote for a folder
+    digest_high_confidence: float = 0.8  # Slack digest: bulk kinds at or above this confidence go in the "approve all high-confidence" button
     tag_min_tags: int = 2  # tags mode: only notes with fewer tags than this get proposals
     tag_min_uses: int = 3  # tags mode: a tag is vocabulary once this many notes use it
     tag_min_confidence: float = 0.6  # tags mode: combined score of the agreeing signals (at least two are always required)
@@ -83,6 +84,7 @@ class ReorgInput:
     llm_min_value: int = 4
     state_path: str = ""  # durable state DB outside the vault: propagation baseline, rejected proposals, decision log ("" = none)
     slack_channel: str = ""  # channel id, or a member id (U...) for a DM; "" = no Slack notifications (tokens come from the environment, never from here)
+    auto_approve_min_confidence: dict[str, float] = field(default_factory=dict)  # per-action floors for auto_approve (decisions.AUTO_FLOOR holds the defaults)
     auto_approve: list[str] = field(default_factory=list)  # action names approved without asking; only mechanical ones are honoured (decisions.AUTO_SAFE)
     sync_check: bool = True  # False for a vault that is not on iCloud/Dropbox: skip the quiet-period wait between batches (a conflict-copy check still runs)
     propagate_quiet_minutes: int = 10  # propagate mode: skip notes edited more recently than this (autosave)

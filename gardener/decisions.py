@@ -6,7 +6,51 @@ from __future__ import annotations
 import hashlib, json, sqlite3, time
 from .models import Proposal
 
-AUTO_SAFE = {"set_frontmatter"}  # mechanical, byte-exact, snapshot-covered; prose edits (addenda, moves, links) always need a human
+AUTO_SAFE = {"set_frontmatter", "rename_tag", "add_tag"}  # mechanical, byte-exact, snapshot-covered; prose edits (addenda, moves, links) always need a human
+AUTO_FLOOR = {"rename_tag": 0.9, "add_tag": 0.85}  # an action listed in `auto_approve` is still only auto-approved at or above this confidence
+
+
+def is_new_tag(p: Proposal) -> bool:
+    """A brand-new tag (not in the vault's vocabulary yet). A rename's payload also has a "new" key, holding the new name."""
+    return p.action == "add_tag" and bool(p.payload.get("new"))
+
+
+def auto_ok(p: Proposal, auto_approve: list[str], floors: dict[str, float] | None = None) -> bool:
+    """Approved without asking? Only when the user opted in to the action (config `auto_approve`), the action is mechanical,
+    the confidence reaches the floor, and it is not a brand-new tag (those always need a human)."""
+    if p.action not in auto_approve or p.action not in AUTO_SAFE or is_new_tag(p):
+        return False
+    return p.confidence >= {**AUTO_FLOOR, **(floors or {})}.get(p.action, 0.0)
+
+
+# --- the Slack digest groups by kind (all links together), not by note ---
+BULK_KINDS = {"add_link": "links", "add_tag": "tags", "rename_tag": "renames", "set_frontmatter": "frontmatter"}
+KIND_ORDER = ["links", "tags", "renames", "frontmatter"]
+KIND_NAMES = {"links": "Links", "tags": "Tags", "renames": "Tag renames", "frontmatter": "Frontmatter changes"}
+
+
+def digest_key(p: Proposal, high: float = 0.8) -> str:
+    """`links:high`, `renames:low`... for the bulk kinds (a new tag is never "high"); `g:<group label>` for everything
+    else (moves, addenda, taxonomy), which keeps one row per group because it deserves a look."""
+    kind = BULK_KINDS.get(p.action)
+    if kind is None:
+        return "g:" + group_label(p)
+    return f"{kind}:{'high' if p.confidence >= high and not is_new_tag(p) else 'low'}"
+
+
+def key_matches(key: str, p: Proposal, high: float = 0.8) -> bool:
+    """`all:high` is every bulk-kind proposal at high confidence (never moves or addenda)."""
+    k = digest_key(p, high)
+    return (not k.startswith("g:") and k.endswith(":high")) if key == "all:high" else k == key
+
+
+def digest_label(key: str) -> str:
+    if key == "all:high":
+        return "All high-confidence"
+    if key.startswith("g:"):
+        return key[2:]
+    kind, tier = key.split(":")
+    return KIND_NAMES.get(kind, kind) + ("" if tier == "high" else " (needs a look)")
 
 
 def reject_key(p: Proposal) -> str:

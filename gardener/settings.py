@@ -13,6 +13,7 @@ from .models import DriftConfig
 
 REORG_KEYS = ("inbox_folders", "reorg_min_confidence", "reorg_min_evidence", "reorg_max_moves", "reorg_hub_backlinks",
               "reorg_quiet_minutes", "reorg_neighbors")
+DIGEST_KEYS = ("digest_high_confidence",)
 TAG_KEYS = ("tag_min_tags", "tag_min_uses", "tag_min_confidence", "tag_max_per_note", "tag_max_notes", "tag_neighbors",
             "tag_new_min_notes", "tag_max_new_tags", "tag_max_renames", "tag_taxonomy_note")
 
@@ -35,7 +36,7 @@ def drift_config(conf: dict, base: DriftConfig | None = None) -> DriftConfig:
         frontmatter_defaults={**conf.get("frontmatter_defaults", {}), **base.frontmatter_defaults},
         frontmatter_no_default_folders=_union(conf.get("frontmatter_no_default_folders", []), base.frontmatter_no_default_folders),
         tag_blocklist=_union(conf.get("tag_blocklist", []), base.tag_blocklist),
-        **{k: conf[k] for k in (*REORG_KEYS, *TAG_KEYS) if k in conf})
+        **{k: conf[k] for k in (*REORG_KEYS, *TAG_KEYS, *DIGEST_KEYS) if k in conf})
 
 
 def apply_settings(inp, conf: dict):
@@ -44,5 +45,6 @@ def apply_settings(inp, conf: dict):
         inp,
         config=drift_config(conf, inp.config),
         auto_approve=_union(conf.get("auto_approve", []), inp.auto_approve),
+        auto_approve_min_confidence={**conf.get("auto_approve_min_confidence", {}), **inp.auto_approve_min_confidence},
         slack_channel=inp.slack_channel or conf.get("slack_channel", ""),
         sync_check=conf.get("sync_check", inp.sync_check))

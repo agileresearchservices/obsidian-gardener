@@ -145,14 +145,24 @@ proposed twice while it waits (pending keys live in `state.db`). If an approval 
 the approval timeout passes, then come back.
 `python -m gardener.approve list <id>-approve` groups identical changes (one decision for "26 notes get X"; `--group` approves a group);
 rejected proposals are never proposed again; `approve stats` shows approved/rejected/auto counts per action;
-`--auto-approve set_frontmatter` (or `auto_approve` in the config) skips asking for that mechanical action only.
+`--auto-approve set_frontmatter` (or `auto_approve` in the config) skips asking for that mechanical action only. Honoured actions:
+`set_frontmatter`, `rename_tag` and `add_tag`, and only at or above a confidence floor (`rename_tag` 0.9, `add_tag` 0.85, overridable
+with `auto_approve_min_confidence` in config.json, for example `{"add_tag": 0.9}`). A brand-new tag is never auto-approved. Links, moves,
+addenda and the taxonomy note always need a click. Nothing is auto-approved unless listed, for example
+`"auto_approve": ["rename_tag", "add_tag"]`; the apply result in Slack says how many of each kind were applied, and the snapshot
+before every batch makes it reversible.
 `sync_check` (default true) waits for a quiet period between apply batches, which is only needed for a vault synced by
 iCloud/Dropbox. Set it to `false` for a local-only vault: the wait is skipped, but a new conflict copy still halts the apply.
 
 ## Slack approvals
-Proposals are posted to one Slack channel with **Approve all / Reject all / Details** buttons per group of identical changes.
-Only titles, short reasons and the metadata change (for example `set status=current`) are shown, never addendum text or note
-content. Proposals touching `no_llm_folders` are not shown at all and are rejected automatically once the post is out.
+Everything waiting, from every job, is one **digest** message in one Slack channel; a newer digest supersedes the previous one (which
+becomes a one-line note), so only the latest has buttons. Proposals are grouped by kind, not by note: one row for all 18 links, one for
+tag renames, one for tags, one for frontmatter changes, each with **Approve N / Reject / Details**, and split into "high confidence"
+(`digest_high_confidence`, default 0.8) and "needs a look". Two or more high-confidence rows add a top button, **Approve all
+high-confidence**. Moves, addenda and the taxonomy note keep one row per group, and are never part of that button. A click decides the
+kind in every open approval workflow and refreshes the digest in place. Only titles, short reasons and the metadata change
+(for example `set status=current`) are shown, never addendum text or note content. Proposals touching `no_llm_folders` are not shown
+at all and are rejected automatically once the post is out.
 1. Create a Slack app from a manifest: bot user, bot scopes `chat:write` and `im:write`, `settings.socket_mode_enabled: true`,
    `settings.interactivity.is_enabled: true`. Install it to the workspace, and create an app-level token with `connections:write`.
 2. Create a private channel, invite the app (`/invite @<app>`), and put its channel id in `config.json` as `slack_channel`

@@ -9,7 +9,7 @@ from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
 from .tagging import apply_add_tag, apply_rename_tag, apply_write_taxonomy, parse_taxonomy, plan_tags
 from .decisions import DecisionStore, drop_pending, drop_rejected
-from . import slack_notify
+from . import digest, slack_notify
 from .privacy import is_private, sendable_links
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
@@ -352,15 +352,29 @@ def record_decisions_activity(state_path: str, proposals: list[Proposal], auto_i
         store.close()
 
 
+def _post_digest(cfg: DriftConfig, channel: str, pending: list[Proposal]) -> None:
+    client = slack_notify.make_client()
+    text, blocks = slack_notify.build_digest_message(pending, cfg)
+    ch = slack_notify.resolve_channel(client, channel)
+    resp = client.chat_postMessage(channel=ch, text=text, blocks=blocks)
+    if resp and resp.get("ts"):
+        slack_notify.remember_digest(client, resp.get("channel") or ch, resp["ts"])
+
+
 @activity.defn
-@offload
-def notify_proposals_activity(cfg: DriftConfig, channel: str, wf_id: str, proposals: list[Proposal]) -> bool:
-    """Post the proposals waiting for review to Slack (titles and short reasons only; private folders summarised as a count).
-    Never fails the workflow: a Slack outage must not block approvals, which stay available in the CLI."""
+async def notify_proposals_activity(cfg: DriftConfig, channel: str, wf_id: str, proposals: list[Proposal]) -> bool:
+    """Post ONE Slack digest of everything waiting for review: this workflow's proposals plus those of every other open
+    approval workflow (titles and short reasons only; private folders summarised as a count), and mark the previous digest
+    superseded. Never fails the workflow: a Slack or Temporal outage must not block approvals, which stay available in the CLI."""
     try:
-        client = slack_notify.make_client()
-        text, blocks = slack_notify.build_proposals_message(wf_id, proposals, cfg)
-        client.chat_postMessage(channel=slack_notify.resolve_channel(client, channel), text=text, blocks=blocks)
+        pending = list(proposals)
+        try:
+            for others in (await digest.pending_by_wf(activity.client(), skip=wf_id)).values():
+                pending += others
+        except Exception as e:  # noqa: BLE001 - at worst the digest lists only this workflow's proposals
+            log.warning("could not read the other open approvals (%s); digest shows this run only", e)
+        pending = list({p.id: p for p in pending}.values())
+        await asyncio.to_thread(_post_digest, cfg, channel, pending)
         return True
     except Exception as e:
         log.warning("slack notification failed (%s); approve in the CLI instead", e)

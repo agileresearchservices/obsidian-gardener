@@ -46,7 +46,36 @@ def test_grouped_list_collapses_identical_changes_and_group_approval():
 
 
 def test_only_mechanical_actions_can_be_auto_approved():
-    assert AUTO_SAFE == {"set_frontmatter"}
+    assert AUTO_SAFE == {"set_frontmatter", "rename_tag", "add_tag"}
+
+
+def _p(action, conf, **payload):
+    return Proposal(f"{action}:x", action, "a.md", "r", payload, conf)
+
+
+def test_auto_ok_needs_opt_in_a_mechanical_action_the_confidence_floor_and_no_new_tag():
+    from gardener.decisions import auto_ok, digest_key
+    rn, tag = _p("rename_tag", 0.9, old="a", new="b"), _p("add_tag", 0.9, tag="x", new=False)
+    assert not auto_ok(rn, [])                                            # nothing is auto-approved unless opted in
+    assert auto_ok(rn, ["rename_tag"]) and not auto_ok(tag, ["rename_tag"])
+    assert not auto_ok(_p("rename_tag", 0.89, old="a", new="b"), ["rename_tag"])               # below the 0.9 floor
+    assert auto_ok(_p("add_tag", 0.85, tag="x"), ["add_tag"]) and not auto_ok(_p("add_tag", 0.84, tag="x"), ["add_tag"])
+    assert not auto_ok(_p("add_tag", 0.99, tag="x", new=True), ["add_tag"])                     # a brand-new tag always needs a human
+    assert not auto_ok(_p("add_link", 1.0, link="b"), ["add_link"]) and not auto_ok(_p("move", 1.0, to="X/a.md"), ["move"])
+    assert auto_ok(_p("add_tag", 0.7, tag="x"), ["add_tag"], {"add_tag": 0.6})                  # config can lower a floor
+    assert auto_ok(_p("set_frontmatter", 0.8, set={}), ["set_frontmatter"])
+    assert digest_key(rn) == "renames:high"                                                      # a rename's payload "new" is the new name, not a new tag
+
+
+def test_digest_keys_group_by_kind_and_tier_not_by_note():
+    from gardener.decisions import digest_key, digest_label, key_matches
+    l1, l2 = _p("add_link", 0.9, link="b"), _p("add_link", 0.5, link="c")
+    l1.target, l2.target = "a.md", "z.md"
+    assert digest_key(l1) == digest_key(_p("add_link", 0.95, link="q")) == "links:high" and digest_key(l2) == "links:low"
+    assert digest_key(_p("add_tag", 0.99, tag="x", new=True)) == "tags:low"                    # a new tag is never "high"
+    assert digest_key(_p("move", 1.0, to="Projects/a.md")) == "g:moves to Projects"
+    assert key_matches("all:high", l1) and not key_matches("all:high", l2) and not key_matches("all:high", _p("move", 1.0, to="P/a.md"))
+    assert digest_label("renames:low") == "Tag renames (needs a look)" and digest_label("all:high") == "All high-confidence"
 
 
 async def test_workflow_auto_approves_frontmatter_only_remembers_rejections_and_logs(tmp_path):
@@ -79,3 +108,30 @@ async def test_workflow_auto_approves_frontmatter_only_remembers_rejections_and_
     assert res == []  # b.md already done, a.md rejected -> nothing left to propose
     stats = DecisionStore(state).stats()
     assert stats == [("set_frontmatter", 1, 1, 0)]
+
+
+async def test_workflow_auto_approves_opted_in_renames_but_leaves_other_proposals_waiting(tmp_path):
+    v = tmp_path / "v"; (v / "Cust").mkdir(parents=True); (v / "Other").mkdir()
+    for i in range(8):
+        (v / f"Cust/n{i}.md").write_text("---\ntags: [customer, acme]\n---\ncall\n")
+    (v / "Cust/new.md").write_text("Acme renewal. Acme contract.\n")                       # -> add_tag acme (not opted in: waits)
+    for i in range(3):
+        (v / f"Other/m{i}.md").write_text("---\ntags: [meeting, team]\n---\nx\n")
+    (v / "Other/v.md").write_text("---\ntags: [meetings, team]\n---\nx\n")                  # -> rename_tag meetings->meeting (0.9, opted in)
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    inp = ReorgInput(str(v), mode="tags", approval_timeout_days=1, search_backend="local", sync_check=False,
+                     git_dir=str(tmp_path / "s.git"), auto_approve=["rename_tag"])
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_tags_activity]), \
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
+            h = await start_plan(env, inp)
+            pend = await h.query(ApprovalWorkflow.pending)
+            assert [(p.action, p.payload["tag"]) for p in pend] == [("add_tag", "acme")]    # the rename was approved without asking
+            await h.signal(ApprovalWorkflow.decide, Decision([pend[0].id], True))
+            approved = await asyncio.wait_for(h.result(), 30)
+    assert sorted(p.action for p in approved) == ["add_tag", "rename_tag"]
+    assert "tags: [meeting, team]" in (v / "Other/v.md").read_text() and "acme" in (v / "Cust/new.md").read_text()
