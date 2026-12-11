@@ -34,7 +34,7 @@ async def run_wf(tmp, drive):
     async with env:
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[DriftDetectorWorkflow, ReorgPlanWorkflow],
                           activities=[run_drift_scan, write_report, plan_reorg_activity]):
-            h = await env.client.start_workflow(ReorgPlanWorkflow.run, ReorgInput(str(tmp), approval_timeout_days=3),
+            h = await env.client.start_workflow(ReorgPlanWorkflow.run, ReorgInput(str(tmp), approval_timeout_days=3, search_backend="local"),
                                                 id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             return await drive(env, h)
 

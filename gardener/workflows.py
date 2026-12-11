@@ -175,6 +175,11 @@ class ReorgPlanWorkflow:
                 plan_frontmatter_activity, args=[inp.vault_path, inp.config or DriftConfig()],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
         else:
+            if inp.search_backend == "sqlite" and inp.sqlite_path and workflow.patched("reorg-index-v1"):
+                await workflow.execute_activity(  # a brand-new note has no vectors until it is indexed
+                    index_vault_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path,
+                                                inp.ollama_url, inp.embed_model],
+                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=RetryPolicy(maximum_attempts=3))
             reorg_args = [inp.vault_path, inp.rules_note, inp.config or DriftConfig()]
             if inp.sqlite_path and workflow.patched("reorg-neighbors-v1"):  # patched(): in-flight runs replay without the index argument
                 reorg_args.append(inp.sqlite_path)

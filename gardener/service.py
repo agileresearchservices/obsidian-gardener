@@ -14,7 +14,8 @@ PREFIX = "com.gardener"
 REPO = Path(__file__).resolve().parent.parent
 
 
-def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: str | None = None) -> dict[str, dict]:
+def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: str | None = None,
+          vault: str = "") -> dict[str, dict]:
     py = python or str(repo / ".venv" / "bin" / "python")
     tb = temporal or shutil.which("temporal") or str(Path.home() / ".local/bin/temporal")
     logs = home / "logs"
@@ -23,6 +24,7 @@ def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: st
         "temporal": ([tb, "server", "start-dev", "--db-filename", str(home / "temporal.db")], {}),
         "worker": ([py, "-m", "gardener.worker"], {"GARDENER_ROLE": "control"}),
         "slack-bot": ([py, "-m", "gardener.slack_bot"], {}),
+        "watcher": ([py, "-m", "gardener.watch", "--vault", vault or str(Path.home() / "Temporal")], {}),
         # -s: stay awake while on AC power (schedules only fire while the Mac is awake)
         "keepawake": (["/usr/bin/caffeinate", "-s"], {}),
     }
@@ -48,8 +50,8 @@ def _port_open(port: int = 7233) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def install(names: list[str], home: Path) -> int:
-    uid, all_specs = os.getuid(), specs(home)
+def install(names: list[str], home: Path, vault: str = "") -> int:
+    uid, all_specs = os.getuid(), specs(home, vault=vault)
     (home / "logs").mkdir(parents=True, exist_ok=True)
     for n in names:                     # reload cleanly if we already manage it
         _launchctl("bootout", f"gui/{uid}/{PREFIX}.{n}")
@@ -84,16 +86,17 @@ def status(names: list[str]) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["plist", "install", "uninstall", "status"])
-    ap.add_argument("--only", action="append", choices=["temporal", "worker", "slack-bot", "keepawake"])
+    ap.add_argument("--only", action="append", choices=["temporal", "worker", "slack-bot", "watcher", "keepawake"])
     ap.add_argument("--home", default="~/.gardener")
+    ap.add_argument("--vault", default="", help="vault the watcher service watches (default ~/Temporal)")
     a = ap.parse_args(argv)
     home = Path(a.home).expanduser()
-    names = a.only or ["temporal", "worker", "slack-bot", "keepawake"]
+    names = a.only or ["temporal", "worker", "slack-bot", "watcher", "keepawake"]
     if a.cmd == "plist":
         for n in names:
-            print(f"# {plist_path(n)}\n{plistlib.dumps(specs(home)[n]).decode()}")
+            print(f"# {plist_path(n)}\n{plistlib.dumps(specs(home, vault=a.vault)[n]).decode()}")
         return 0
-    return {"install": lambda: install(names, home), "uninstall": lambda: uninstall(names), "status": lambda: status(names)}[a.cmd]()
+    return {"install": lambda: install(names, home, a.vault), "uninstall": lambda: uninstall(names), "status": lambda: status(names)}[a.cmd]()
 
 
 if __name__ == "__main__":

@@ -107,6 +107,10 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
 - **Services (macOS launchd):** `python -m gardener.service plist` previews, `install` writes `~/Library/LaunchAgents/com.gardener.*.plist`
   for the Temporal dev server (database `~/.gardener/temporal.db`), the worker and the Slack bot; they start at login and restart on
   crash, logs in `~/.gardener/logs/`. Stop copies started by hand first. `status` / `uninstall` manage them. Ollama is not included.
+- **Watcher:** the `watcher` service polls the vault every 30 s. When a new loose note (vault root or an inbox folder) has been unchanged for
+  2 minutes it triggers the `gardener-reorg` schedule once, so triage happens when a note arrives instead of at the next daily run. Reorg
+  re-indexes first, so the new note has embeddings. Install with `python -m gardener.service install --only watcher --vault ~/Temporal`.
+  If an earlier reorg run is still waiting for approval the trigger is skipped (overlap SKIP) and the daily run picks the note up.
 - **Keep awake:** the `keepawake` service runs `caffeinate -s`, which stops the Mac sleeping on AC power. Schedules only fire while the Mac
   is awake (they catch up after waking). On battery it still sleeps. Remove with `python -m gardener.service uninstall --only keepawake`.
 - **Schedules:** `python -m gardener.schedule install --vault ~/Temporal` creates `gardener-propagate` (30 min), `gardener-frontmatter`
