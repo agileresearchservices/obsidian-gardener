@@ -127,3 +127,43 @@ async def test_failed_reindex_does_not_stop_links_either(tmp_path):
             inp = ReorgInput(str(v), mode="links", approval_timeout_days=1, search_backend="sqlite", sqlite_path=str(tmp_path / "idx.db"))
             await env.client.execute_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
     assert calls  # the index step ran, failed, and the run still completed
+
+
+async def test_embedding_failures_post_a_count_only_warning(tmp_path):
+    from temporalio import activity
+    warnings = []
+
+    @activity.defn(name="index_vault_activity")
+    async def ollama_down(vault_path: str, cfg: DriftConfig, sqlite_path: str, ollama_url: str, embed_model: str) -> dict[str, int]:
+        return {"indexed": 4, "unchanged": 0, "deleted": 0, "embed_failed": 4}
+
+    @activity.defn(name="notify_proposals_activity")
+    async def fake_notify(cfg: DriftConfig, channel: str, wf_id: str, proposals: list) -> bool:
+        return True
+
+    @activity.defn(name="notify_warning_activity")
+    async def warn(channel: str, wf_id: str, text: str) -> bool:
+        warnings.append((channel, text)); return True
+
+    (tmp_path / "v").mkdir()
+    v = vault(tmp_path / "v")
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow],
+                          activities=[plan_reorg_activity, ollama_down, warn, fake_notify]):
+            inp = ReorgInput(str(v), approval_timeout_days=1, search_backend="sqlite", sqlite_path=str(tmp_path / "idx.db"), slack_channel="")
+            await env.client.execute_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            assert warnings == []                                  # no channel: nothing posted
+            inp.slack_channel = "C1"
+            ah = await start_plan(env, inp)
+            await ah.terminate()
+    assert len(warnings) == 1 and warnings[0][0] == "C1" and "4 note(s)" in warnings[0][1] and ".md" not in warnings[0][1]
+
+
+def test_warning_message_carries_no_note_names():
+    from gardener.slack_notify import build_warning_message
+    text, blocks = build_warning_message("wf", "4 note(s) were indexed without embeddings.")
+    assert "4 note(s)" in text and "wf" in blocks[1]["elements"][0]["text"]

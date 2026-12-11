@@ -4,8 +4,8 @@
   python -m gardener.service install [--only NAME]   write ~/Library/LaunchAgents/com.gardener.*.plist and load them
   python -m gardener.service uninstall | status
 
-Stop any copies started by hand first (they hold port 7233). Ollama is not managed here: run it as the Ollama app or
-`brew services start ollama`. Services restart on crash (KeepAlive); logs go to ~/.gardener/logs/."""
+Stop any copies started by hand first (Temporal holds port 7233, Ollama 11434). `ollama` runs `ollama serve` for the embeddings, so
+the index keeps its vectors after a reboot. Services restart on crash (KeepAlive); logs go to ~/.gardener/logs/."""
 from __future__ import annotations
 import argparse, os, plistlib, shutil, socket, subprocess, sys
 from pathlib import Path
@@ -24,6 +24,7 @@ def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: st
         "temporal": ([tb, "server", "start-dev", "--db-filename", str(home / "temporal.db")], {}),
         "worker": ([py, "-m", "gardener.worker"], {"GARDENER_ROLE": "control"}),
         "slack-bot": ([py, "-m", "gardener.slack_bot"], {}),
+        "ollama": ([shutil.which("ollama") or "/usr/local/bin/ollama", "serve"], {}),  # embeddings for the search index
         # -s: stay awake while on AC power (schedules only fire while the Mac is awake)
         "keepawake": (["/usr/bin/caffeinate", "-s"], {}),
     }
@@ -59,6 +60,9 @@ def install(names: list[str], home: Path, vault: str = "") -> int:
     if "temporal" in names and _port_open():
         print("port 7233 is in use: stop the Temporal dev server started by hand first", file=sys.stderr)
         return 1
+    if "ollama" in names and _port_open(11434):
+        print("port 11434 is in use: stop the Ollama started by hand (or quit the Ollama app) first", file=sys.stderr)
+        return 1
     for n in names:
         path = plist_path(n)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -87,12 +91,12 @@ def status(names: list[str]) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["plist", "install", "uninstall", "status"])
-    ap.add_argument("--only", action="append", choices=["temporal", "worker", "slack-bot", "watcher", "keepawake"])
+    ap.add_argument("--only", action="append", choices=["temporal", "worker", "slack-bot", "watcher", "keepawake", "ollama"])
     ap.add_argument("--home", default="~/.gardener")
     ap.add_argument("--vault", default="", help="vault the watcher service watches (required for the watcher)")
     a = ap.parse_args(argv)
     home = Path(a.home).expanduser()
-    every = ["temporal", "worker", "slack-bot", "watcher", "keepawake"]
+    every = ["temporal", "worker", "slack-bot", "watcher", "keepawake", "ollama"]
     names = a.only or [n for n in every if n != "watcher" or a.vault or a.cmd in ("uninstall", "status")]
     if "watcher" in names and not a.vault and a.cmd in ("plist", "install"):
         print("the watcher needs --vault <path to your vault>", file=sys.stderr)

@@ -113,7 +113,10 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
 ## Running unattended
 - **Services (macOS launchd):** `python -m gardener.service plist` previews, `install` writes `~/Library/LaunchAgents/com.gardener.*.plist`
   for the Temporal dev server (database `~/.gardener/temporal.db`), the worker and the Slack bot; they start at login and restart on
-  crash, logs in `~/.gardener/logs/`. Stop copies started by hand first. `status` / `uninstall` manage them. Ollama is not included.
+  crash, logs in `~/.gardener/logs/`. Stop copies started by hand first. `status` / `uninstall` manage them.
+- **Ollama:** the `ollama` service runs `ollama serve`, so embeddings survive a reboot (stop a hand-started `ollama serve`, or quit the Ollama
+  app, first: both use port 11434). If embedding fails during a run, notes are indexed without vectors, retried next run, and the run posts
+  a count-only warning to Slack.
 - **Watcher:** the `watcher` service polls the vault every 30 s. When a new loose note (vault root or an inbox folder) has been unchanged for
   2 minutes it triggers the `gardener-reorg` schedule once, so triage happens when a note arrives instead of at the next daily run. Reorg
   re-indexes first, so the new note has embeddings (if the index is locked or broken, reorg plans with the index as it is). The watcher needs an

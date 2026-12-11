@@ -9,7 +9,7 @@ from temporalio.exceptions import ActivityError, ApplicationError
 with workflow.unsafe.imports_passed_through():
     from .decisions import AUTO_SAFE
     from .slack_notify import is_hidden
-    from .activities import (apply_batch_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
+    from .activities import (apply_batch_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
                              plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, 
                              settle_activity, snapshot_activity, submit_judge_batch_activity,)
     from .models import DriftConfig, Proposal, ReorgInput
@@ -139,12 +139,20 @@ class ReorgPlanWorkflow:
         if inp.search_backend != "sqlite" or not inp.sqlite_path:
             return
         try:
-            await workflow.execute_activity(
+            stats = await workflow.execute_activity(
                 index_vault_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path, inp.ollama_url, inp.embed_model],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), heartbeat_timeout=timedelta(minutes=5),
                 retry_policy=PLAN_RETRY)
         except ActivityError as e:
             workflow.logger.warning("re-index failed, planning with the existing index: %s", e)
+            return
+        failed = (stats or {}).get("embed_failed", 0)
+        if failed and inp.slack_channel:  # silent degradation otherwise: new notes get no vectors, reorg and links lose evidence
+            await workflow.execute_activity(
+                notify_warning_activity, args=[inp.slack_channel, workflow.info().workflow_id,
+                                               f"{failed} note(s) were indexed without embeddings. Is Ollama running? Similar-note "
+                                               "evidence and semantic search are degraded until it is (they retry on the next run)."],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
 
     async def _propagate(self, inp: "ReorgInput") -> list["Proposal"]:
         if not inp.state_path:

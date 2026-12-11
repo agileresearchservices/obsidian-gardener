@@ -151,6 +151,12 @@ def build_result_message(wf_id: str, results: dict[str, str], halted: str) -> tu
                   {"type": "context", "elements": [{"type": "mrkdwn", "text": f"workflow `{wf_id}`"}]}]
 
 
+def build_warning_message(wf_id: str, text: str) -> tuple[str, list[dict]]:
+    """A short operational warning. Callers pass counts only, never note names or content."""
+    return f"Gardener warning: {text}", [{"type": "section", "text": {"type": "mrkdwn", "text": f":warning: {text}"[:2900]}},
+                                         {"type": "context", "elements": [{"type": "mrkdwn", "text": f"workflow `{wf_id}`"}]}]
+
+
 def resolve_channel(client, channel: str) -> str:
     """A member id (U...) means a DM: open it. Anything else is used as a channel id."""
     if channel.startswith("U"):
