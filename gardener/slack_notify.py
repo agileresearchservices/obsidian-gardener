@@ -85,6 +85,10 @@ def detail_line(p: Proposal) -> str:
         bits.append("set " + ", ".join(f"{k}={v}" for k, v in (pl.get("set") or {}).items()))
     elif p.action == "add_tag":
         bits.append(f"tag #{pl.get('tag', '?')}" + (" (new)" if pl.get("new") else ""))
+    elif p.action == "rename_tag":
+        bits.append(f"rename tag #{pl.get('old', '?')} -> #{pl.get('new', '?')}")
+    elif p.action == "write_taxonomy":
+        bits.append("create the tag taxonomy note")
     elif p.action == "add_link":
         bits.append(f"link to [[{pl.get('link', '')}]]")
     elif p.action == "add_addendum":

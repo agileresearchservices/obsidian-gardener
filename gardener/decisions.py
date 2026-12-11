@@ -25,6 +25,10 @@ def group_label(p: Proposal) -> str:
         return f"addenda from {d.get('source', '?')}"
     if p.action == "add_tag":
         return f"add {'new ' if d.get('new') else ''}tag #{d.get('tag', '?')}"
+    if p.action == "rename_tag":
+        return f"rename #{d.get('old', '?')} -> #{d.get('new', '?')}"
+    if p.action == "write_taxonomy":
+        return f"create {p.target}"
     if p.action == "add_link":
         return f"links added to {p.target}"
     if p.action == "move":

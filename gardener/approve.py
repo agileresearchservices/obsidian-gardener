@@ -18,6 +18,10 @@ def describe(p) -> str:
         return f"set {d['set']}"
     if p.action == "add_tag":
         return f"#{d['tag']}"
+    if p.action == "rename_tag":
+        return f"#{d['old']} -> #{d['new']}"
+    if p.action == "write_taxonomy":
+        return f"new note with {d['tags']} tags"
     return str(d.get("to") or d.get("link") or d.get("text") or "")
 
 

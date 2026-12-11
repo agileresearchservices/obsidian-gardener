@@ -18,7 +18,7 @@ class Note:
 @dataclass
 class Proposal:
     id: str
-    action: str  # move | add_link | add_addendum | set_frontmatter | add_tag
+    action: str  # move | add_link | add_addendum | set_frontmatter | add_tag | rename_tag | write_taxonomy
     target: str
     reason: str  # one line, required
     payload: dict = field(default_factory=dict)
@@ -49,6 +49,8 @@ class DriftConfig:
     tag_neighbors: int = 8  # tags mode: how many nearest notes (embedding index) vote for a tag
     tag_new_min_notes: int = 3  # tags mode: a word in this many note titles may become a new tag
     tag_max_new_tags: int = 5  # tags mode: at most this many new tags per run
+    tag_max_renames: int = 100  # tags mode: at most this many rename_tag proposals per run
+    tag_taxonomy_note: str = "Tag Taxonomy.md"  # tags mode: optional note at the vault root: canonical tags, aliases, never-use tags
     tag_blocklist: list[str] = field(default_factory=list)  # tags mode: never proposed
 
 

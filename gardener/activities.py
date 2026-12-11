@@ -7,7 +7,7 @@ from .models import DriftConfig, PropagationPlan, Proposal, ReorgInput
 from .settings import apply_settings, load_settings
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
-from .tagging import apply_add_tag, plan_tags
+from .tagging import apply_add_tag, apply_rename_tag, apply_write_taxonomy, parse_taxonomy, plan_tags
 from .decisions import DecisionStore, drop_pending, drop_rejected
 from . import slack_notify
 from .privacy import is_private, sendable_links
@@ -106,7 +106,9 @@ def plan_tags_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str = "")
         except Exception as e:  # noqa: BLE001 - index is optional evidence
             activity.logger.warning("tags: index unavailable (%s), using folders, text and co-occurrence only", e)
     neighbors = (lambda path: index.semantic(path, cfg.tag_neighbors)) if index is not None and index.vectors_enabled else None
-    return plan_tags(notes, cfg, neighbors=neighbors)
+    note = Path(vault_path) / cfg.tag_taxonomy_note
+    taxonomy = parse_taxonomy(note.read_text(encoding="utf-8-sig", errors="replace")) if note.is_file() else None
+    return plan_tags(notes, cfg, neighbors=neighbors, taxonomy=taxonomy)
 
 
 # --- write-side activities: run ONLY on the control laptop's WRITE_QUEUE worker ---
@@ -137,6 +139,10 @@ def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[str, st
             out[p.id] = apply_set_frontmatter(vault_path, p)
         elif p.action == "add_tag":
             out[p.id] = apply_add_tag(vault_path, p)
+        elif p.action == "rename_tag":
+            out[p.id] = apply_rename_tag(vault_path, p)
+        elif p.action == "write_taxonomy":
+            out[p.id] = apply_write_taxonomy(vault_path, p)
         elif p.action == "add_addendum":
             out[p.id] = apply_add_addendum(vault_path, p)
         else:

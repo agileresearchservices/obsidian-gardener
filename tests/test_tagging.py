@@ -1,10 +1,12 @@
 import pytest
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
+from collections import Counter
 from gardener.activities import plan_tags_activity
 from gardener.decisions import DecisionStore, drop_rejected, group_label
 from gardener.models import DriftConfig, Note, Proposal
-from gardener.tagging import apply_add_tag, plan_tags
+from gardener.tagging import (apply_add_tag, apply_rename_tag, apply_write_taxonomy, learn_aliases, parse_taxonomy, plan_tags,
+                              Taxonomy)
 from gardener.vault import parse_note
 from gardener.workflows import SLOW_QUEUE, ApprovalWorkflow, ReorgInput, ReorgPlanWorkflow
 from tests.helpers import start_plan
@@ -122,3 +124,84 @@ async def test_tags_mode_end_to_end(tmp_path):
             pending = await h.query(ApprovalWorkflow.pending)
             assert {(p.target, p.payload["tag"]) for p in pending} == {("Cust/new.md", "acme")}
             await h.terminate()
+
+
+TAXONOMY = """# Tag Taxonomy
+
+## Tags
+- kubernetes (k8s, kube): container orchestration
+- #postgres
+- meeting-notes (meetings)
+
+## Never use
+- misc
+- todo: too vague
+"""
+
+
+def test_parse_taxonomy():
+    t = parse_taxonomy(TAXONOMY)
+    assert t.canonical == {"kubernetes", "postgres", "meeting-notes"}
+    assert t.aliases == {"k8s": "kubernetes", "kube": "kubernetes", "meetings": "meeting-notes"}
+    assert t.never == {"misc", "todo"}
+    assert parse_taxonomy("nothing here") == Taxonomy()
+
+
+def test_learned_aliases_merge_variants_into_the_most_used():
+    uses = Counter({"meeting": 5, "meetings": 2, "machine-learning": 3, "machinelearning": 1, "solo": 9, "ab": 1, "abs": 1})
+    al = learn_aliases(uses, Taxonomy(), 3)
+    assert al == {"meetings": "meeting", "machinelearning": "machine-learning"}   # ab/abs: too little use to merge
+    tax = Taxonomy(canonical={"meetings"})
+    assert learn_aliases(uses, tax, 3)["meeting"] == "meetings"                    # the taxonomy picks the canonical
+    two = Taxonomy(canonical={"meeting", "meetings"})
+    assert "meetings" not in learn_aliases(uses, two, 3)                           # both listed: kept apart on purpose
+
+
+def alias_vault():
+    ns = [note(f"A/m{i}.md", ["meeting", "team"], "x") for i in range(4)]
+    ns += [note("A/v1.md", ["meetings", "team"], "x"), note("A/v2.md", ["Meetings"], "x"), note("A/inline.md", body="#meetings here")]
+    return ns
+
+
+def test_rename_proposals_for_variants_in_frontmatter_only():
+    props = [p for p in plan_tags(alias_vault(), DriftConfig()) if p.action == "rename_tag"]
+    assert {(p.target, p.payload["old"], p.payload["new"]) for p in props} == {
+        ("A/v1.md", "meetings", "meeting"), ("A/v2.md", "meetings", "meeting")}     # the inline #meetings is left alone
+    assert group_label(props[0]) == "rename #meetings -> #meeting"
+    assert all(p.action != "add_tag" or p.payload["tag"] != "meetings" for p in plan_tags(alias_vault(), DriftConfig()))
+
+
+def test_taxonomy_aliases_never_use_and_vocabulary():
+    ns = [note("A/k.md", ["k8s", "x1"], "x"), note("A/p.md", body="we run postgres in postgres")]
+    props = plan_tags(ns, DriftConfig(), taxonomy=parse_taxonomy(TAXONOMY))
+    assert [(p.action, p.payload) for p in props if p.target == "A/k.md"] == [("rename_tag", {"old": "k8s", "new": "kubernetes"})]
+    # listed tags are vocabulary even when unused; with only one signal (text) nothing is added
+    assert not [p for p in props if p.action == "add_tag"]
+    ns2 = [note("A/misc.md", body="misc misc misc")]
+    assert plan_tags(ns2, DriftConfig(), taxonomy=Taxonomy(canonical={"misc"}, never={"misc"})) == []
+
+
+def test_taxonomy_note_is_offered_once_and_not_when_it_exists(tmp_path):
+    ns = [note(f"A/n{i}.md", [f"tag{i % 6}", "common"], "x") for i in range(18)]
+    offer = [p for p in plan_tags(ns, DriftConfig()) if p.action == "write_taxonomy"]
+    assert len(offer) == 1 and offer[0].target == "Tag Taxonomy.md" and offer[0].payload["tags"] == 7
+    assert not [p for p in plan_tags(ns, DriftConfig(), taxonomy=Taxonomy()) if p.action == "write_taxonomy"]
+    assert apply_write_taxonomy(str(tmp_path), offer[0]) == "applied"
+    again = parse_taxonomy((tmp_path / "Tag Taxonomy.md").read_text())
+    assert {"common", "tag0"} <= again.canonical
+    assert apply_write_taxonomy(str(tmp_path), offer[0]) == "skipped:destination_exists"
+    assert (tmp_path / "Tag Taxonomy.md").read_text() == offer[0].payload["text"]
+
+
+def test_apply_rename_tag(tmp_path):
+    (tmp_path / "a.md").write_text("---\ntitle: T\ntags: [x, Meetings, y]\n---\nBody #meetings\n")
+    (tmp_path / "b.md").write_text("---\ntags: [meeting, meetings]\n---\nBody\n")
+    (tmp_path / "c.md").write_text("---\ntags: [x]\n---\nBody\n")
+    r = lambda f: Proposal(f"r:{f}", "rename_tag", f, "why", {"old": "meetings", "new": "meeting"})
+    assert apply_rename_tag(str(tmp_path), r("a.md")) == "applied"
+    assert (tmp_path / "a.md").read_text() == "---\ntitle: T\ntags: [x, meeting, y]\n---\nBody #meetings\n"
+    assert apply_rename_tag(str(tmp_path), r("b.md")) == "applied"
+    assert (tmp_path / "b.md").read_text() == "---\ntags: [meeting]\n---\nBody\n"      # no duplicate
+    assert apply_rename_tag(str(tmp_path), r("a.md")) == "already_applied"
+    assert apply_rename_tag(str(tmp_path), r("c.md")) == "already_applied"
+    assert apply_rename_tag(str(tmp_path), r("gone.md")) == "skipped:source_missing"

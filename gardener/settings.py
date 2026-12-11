@@ -14,7 +14,7 @@ from .models import DriftConfig
 REORG_KEYS = ("inbox_folders", "reorg_min_confidence", "reorg_min_evidence", "reorg_max_moves", "reorg_hub_backlinks",
               "reorg_quiet_minutes", "reorg_neighbors")
 TAG_KEYS = ("tag_min_tags", "tag_min_uses", "tag_min_confidence", "tag_max_per_note", "tag_max_notes", "tag_neighbors",
-            "tag_new_min_notes", "tag_max_new_tags")
+            "tag_new_min_notes", "tag_max_new_tags", "tag_max_renames", "tag_taxonomy_note")
 
 
 def load_settings(home: str | Path) -> dict:

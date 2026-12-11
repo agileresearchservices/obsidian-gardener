@@ -43,6 +43,21 @@ a rejected one is never proposed again. At most `tag_max_notes` (25) notes and `
 first, so a backlog drains over several approved runs. Tags are added to frontmatter `tags` only (byte-exact, existing tags kept) and are
 never auto-approved. Notes under `no_llm_folders` are neither sources nor targets. `tag_blocklist` (config.json) lists tags never proposed.
 
+**Tag clean-up and the taxonomy note.** The same job merges duplicate tags: ones that differ only by plural or hyphenation
+(`meeting`/`meetings`, `machine-learning`/`machinelearning`) become `rename_tag` proposals toward the most used one, one per note,
+grouped as "rename #old -> #new" (at most `tag_max_renames`=100 a run). Only frontmatter `tags` are rewritten; an inline `#tag` in the
+body is left alone. An optional `Tag Taxonomy.md` at the vault root (`tag_taxonomy_note` in config.json) overrides what is learned:
+
+    ## Tags
+    - kubernetes (k8s, kube): container orchestration
+    - postgres
+    ## Never use
+    - misc
+
+Listed tags count as vocabulary however rarely used, listed aliases are renamed to their tag, and tags under Never use are never
+proposed (existing uses are not removed). If the note does not exist and the vault has at least 5 tags in use, one proposal offers to
+create it from what the vault uses (rejecting it is remembered; an existing note is never overwritten). It is read on every run.
+
 Modes: `ReorgInput(mode="reorg"|"links"|"frontmatter"|"propagate"|"tags")`. Approve with `python -m gardener.approve yes <wf>-approve "link:*"`. Search is always the SQLite backend (below).
 
 ## Search: SQLite (FTS5 + sqlite-vec), the only backend
@@ -105,7 +120,7 @@ Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is 
 decision log, proposals waiting for approval), `snapshots.git`, and `config.json`. Keys: `no_llm_folders`, `frontmatter_defaults`,
 `frontmatter_no_default_folders`, `auto_approve`, `slack_channel`, `sync_check`, `inbox_folders` and the reorg tuning keys
 `reorg_min_confidence`, `reorg_min_evidence`, `reorg_max_moves`, `reorg_hub_backlinks`, `reorg_quiet_minutes`, `reorg_neighbors`, and the tag keys
-`tag_min_tags`, `tag_min_uses`, `tag_min_confidence`, `tag_max_per_note`, `tag_max_notes`, `tag_neighbors`, `tag_new_min_notes`, `tag_max_new_tags`, `tag_blocklist`. It is read
+`tag_min_tags`, `tag_min_uses`, `tag_min_confidence`, `tag_max_per_note`, `tag_max_notes`, `tag_neighbors`, `tag_new_min_notes`, `tag_max_new_tags`, `tag_max_renames`, `tag_taxonomy_note`, `tag_blocklist`. It is read
 when each run starts (and by the Slack bot and watcher on each use), so edits apply without reinstalling anything; flags add to it.
 The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. Run the Temporal dev server with its database here too,
 so pending approvals survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
