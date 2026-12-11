@@ -1,0 +1,21 @@
+name: Bug report
+description: Something did not work, or changed a note it should not have
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Please do not paste note contents, tokens or private folder names.** Titles and counts are enough.
+  - type: textarea
+    id: what
+    attributes: {label: What happened, description: "And what you expected instead."}
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes: {label: Steps to reproduce, description: "Commands you ran, ideally on `gardener demo`'s sample vault."}
+  - type: textarea
+    id: doctor
+    attributes: {label: "Output of `gardener doctor` and `gardener status`", render: text}
+  - type: input
+    id: version
+    attributes: {label: "Gardener version, Python, OS", placeholder: "0.1.0, Python 3.12, macOS 15"}

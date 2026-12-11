@@ -5,3 +5,9 @@ __pycache__/
 *.db
 *.env
 .DS_Store
+build/
+dist/
+*.whl
+.coverage
+htmlcov/
+.ruff_cache/

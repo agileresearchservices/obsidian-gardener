@@ -1,0 +1,7 @@
+# Everything is reviewed by the maintainers. Privacy-sensitive code gets a mandatory look.
+*                          @agileresearchservices
+gardener/privacy.py        @agileresearchservices
+gardener/slack_notify.py   @agileresearchservices
+gardener/llm.py            @agileresearchservices
+gardener/review.py         @agileresearchservices
+SECURITY.md                @agileresearchservices
