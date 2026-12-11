@@ -6,7 +6,10 @@ import math, os, re
 from collections import Counter
 from dataclasses import dataclass
 from typing import Protocol
+from .frontmatter import normalize_tag
 from .models import Note
+
+W_TAGS = 0.15  # shared tags add at most this to a pair's score (a boost, so untagged notes score exactly as before)
 
 _WORD = re.compile(r"[a-z0-9][a-z0-9'-]{2,}")
 _STOP = set("the and for with that this from have are was were not but you your our out can will all any has had its into more than then them they their there about which when what who how why".split())
@@ -35,12 +38,23 @@ class ExactSignals:
         for n in notes:
             for t in n.links:
                 self.inbound.setdefault(t, set()).add(n.title.lower())
+        self.tagset = {n.path: {t for t in map(normalize_tag, n.tags) if t} for n in notes}
+        df = Counter(t for ts in self.tagset.values() for t in ts)
+        self.tag_idf = {t: math.log(len(notes) / c) for t, c in df.items()}  # a tag on every note says nothing; a rare one a lot
 
     def exact_signals(self, note: Note, other: Note) -> tuple[float, float]:
         """(lexical, backlink) for one pair: does `other`'s title appear verbatim in `note`, and does `other` already link to `note`."""
         lex = 1.0 if len(other.title) >= 4 and re.search(rf"(?<!\w){re.escape(other.title.lower())}(?!\w)", note.body.lower()) else 0.0
         back = 1.0 if other.title.lower() in self.inbound.get(note.title.lower(), set()) else 0.0
         return lex, back
+
+
+    def tag_overlap(self, note: Note, other: Note) -> float:
+        """0-1: tag overlap weighted by rarity (IDF-weighted Jaccard), so two notes sharing a rare tag count for much more
+        than two sharing #meeting."""
+        a, b = self.tagset.get(note.path, set()), self.tagset.get(other.path, set())
+        union = sum(self.tag_idf.get(t, 0.0) for t in a | b)
+        return sum(self.tag_idf.get(t, 0.0) for t in a & b) / union if union else 0.0
 
 
 class LocalSearcher(ExactSignals):
@@ -75,9 +89,10 @@ class LocalSearcher(ExactSignals):
             b = self.vec[other.path]
             sem = sum(w * b.get(t, 0.0) for t, w in a.items())
             lex, back = self.exact_signals(note, other)
-            score = min(1.0, self.W_SEM * sem + self.W_LEX * lex + self.W_BACK * back)
+            tg = self.tag_overlap(note, other)
+            score = min(1.0, self.W_SEM * sem + self.W_LEX * lex + self.W_BACK * back + W_TAGS * tg)
             if score > 0:
-                out.append(Candidate(other.title, round(score, 3), {"semantic": round(sem, 3), "lexical": lex, "backlink": back}))
+                out.append(Candidate(other.title, round(score, 3), {"semantic": round(sem, 3), "lexical": lex, "backlink": back, "tags": round(tg, 3)}))
         return sorted(out, key=lambda c: -c.score)[:limit]
 
 
@@ -137,8 +152,10 @@ class SqliteSearcher:
             if other is None or other.path == note.path:
                 continue  # stale index entry or itself
             lex, back = self.local.exact_signals(note, other)
-            sg = {"semantic": round(sem.get(path, 0.0), 3), "topical": round(top.get(path, 0.0), 3), "lexical": lex, "backlink": back}
-            score = w_sem * sg["semantic"] + scale * (self.W_TOP * sg["topical"] + self.W_LEX * lex + self.W_BACK * back)
+            tg = self.local.tag_overlap(note, other)
+            sg = {"semantic": round(sem.get(path, 0.0), 3), "topical": round(top.get(path, 0.0), 3), "lexical": lex, "backlink": back,
+                  "tags": round(tg, 3)}
+            score = w_sem * sg["semantic"] + scale * (self.W_TOP * sg["topical"] + self.W_LEX * lex + self.W_BACK * back) + W_TAGS * tg
             out.append(Candidate(other.title, round(min(1.0, score), 3), sg))
         return sorted(out, key=lambda c: -c.score)[:limit]
 

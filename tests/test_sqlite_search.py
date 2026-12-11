@@ -60,7 +60,7 @@ def test_semantic_and_topical_find_related(tmp_path):
     assert ranked[0] == "Bob"  # kNN returns neighbours regardless of distance; min_score in plan_links drops weak ones
     assert got["Bob"].score > 3 * got.get("Lonely", got["Bob"]).score
     assert got["Bob"].signals["semantic"] > 0 and got["Bob"].signals["topical"] > 0
-    assert set(got["Bob"].signals) == {"semantic", "topical", "lexical", "backlink"}
+    assert set(got["Bob"].signals) == {"semantic", "topical", "lexical", "backlink", "tags"}
 
 
 def test_fts_only_without_embedder(tmp_path):
@@ -279,3 +279,44 @@ def test_query_ignores_stop_words_but_keeps_all_stopword_queries(tmp_path):
     assert _terms("to be or not to be") == ["to", "be", "or", "not", "to", "be"]
     ix, cfg = _qindex(tmp_path, embed=None)
     assert [h.path for h in search(ix, "what about the basil", 5, cfg)[0]] == ["Projects/Garden.md"]
+
+
+def _tagged(path, tags, body):
+    return parse_note(path, f"---\ntags: [{', '.join(tags)}]\n---\n{body}")
+
+
+def test_shared_rare_tags_boost_relatedness_and_common_ones_barely_do():
+    from gardener.search import W_TAGS, LocalSearcher
+    ns = [_tagged("a.md", ["meeting", "zeta-project"], "alpha"), _tagged("b.md", ["meeting", "zeta-project"], "beta"),
+          _tagged("c.md", ["meeting"], "gamma")] + [_tagged(f"m{i}.md", ["meeting"], f"filler{i}") for i in range(10)]
+    s = LocalSearcher(ns)
+    a, b, c = ns[0], ns[1], ns[2]
+    assert s.tag_overlap(a, b) > 0.9 and s.tag_overlap(a, c) == 0.0       # #meeting is on every note: worth nothing
+    assert s.tag_overlap(a, parse_note("z.md", "no tags")) == 0.0
+    cand = {x.target: x for x in s.related(a, 20)}
+    assert cand["b"].signals["tags"] > 0.9 and 0 < cand["b"].score <= W_TAGS + 0.01
+    assert cand["c"].signals["tags"] == 0.0                                  # sharing only the ubiquitous tag adds nothing
+
+
+def test_untagged_notes_score_exactly_as_before(tmp_path):
+    from gardener.search import LocalSearcher
+    ns = [parse_note("a.md", "alpha beta gamma"), parse_note("b.md", "alpha beta delta")]
+    c = LocalSearcher(ns).related(ns[0], 5)[0]
+    assert c.signals["tags"] == 0.0 and c.score == round(min(1.0, LocalSearcher.W_SEM * c.signals["semantic"]), 3)
+
+
+def test_query_tag_filters_keyword_and_semantic_and_nested(tmp_path):
+    from gardener.query import search
+    v = tmp_path
+    (v / "A").mkdir()
+    (v / "A/one.md").write_text("---\ntags: [project/alpha, ops]\n---\nrenewal contract details")
+    (v / "A/two.md").write_text("---\ntags: [personal]\n---\nrenewal contract details too")
+    (v / "A/three.md").write_text("renewal contract details without tags")
+    ix = SqliteIndex(str(tmp_path / "i.db"), fake_embed)
+    ix.index_notes(notes_of(v))
+    for embed in (fake_embed, None):
+        assert {h.path for h in search(ix, "renewal contract", 10, None, embed=embed)[0]} == {"A/one.md", "A/two.md", "A/three.md"}
+        assert [h.path for h in search(ix, "renewal contract", 10, None, embed=embed, tags=["#Personal"])[0]] == ["A/two.md"]
+        assert [h.path for h in search(ix, "renewal contract", 10, None, embed=embed, tags=["project"])[0]] == ["A/one.md"]   # nested
+        assert [h.path for h in search(ix, "renewal contract", 10, None, embed=embed, tags=["ops", "project/alpha"])[0]] == ["A/one.md"]
+        assert search(ix, "renewal contract", 10, None, embed=embed, tags=["ops", "personal"])[0] == []                       # all must match

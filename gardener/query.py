@@ -1,13 +1,15 @@
-"""Ask the local index a free-text question:  python -m gardener.query "tax form 2025" [--limit 10] [--redact] [--json]
+"""Ask the local index a free-text question:  python -m gardener.query "tax form 2025" [--limit 10] [--tag t]... [--redact] [--json]
 
 Hybrid: BM25 (FTS5) and, when Ollama is reachable and the index holds vectors, nearest chunks (sqlite-vec), merged by
 reciprocal-rank fusion. If the query cannot be embedded it falls back to keyword-only and says so on stderr.
 --redact drops every hit under a never-send folder (config.json no_llm_folders), titles included; use it whenever the
-output may reach Claude or any other outside service. Without it everything in the vault is searchable."""
+output may reach Claude or any other outside service. Without it everything in the vault is searchable.
+--tag TAG (repeatable) keeps only notes that carry every given tag (a parent tag matches its nested ones: `project` finds `project/x`)."""
 from __future__ import annotations
 import argparse, json, re, sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from .frontmatter import normalize_tag
 from .models import DriftConfig
 from .privacy import is_private
 from .settings import drift_config, load_settings
@@ -37,37 +39,53 @@ def _terms(query: str) -> list[str]:
     return [w for w in words if w not in STOPWORDS] or words
 
 
-def keyword_hits(index: SqliteIndex, query: str, k: int) -> list[tuple[str, str]]:
+def tagged_paths(index: SqliteIndex, tags: list[str]) -> set[str] | None:
+    """Paths of the notes carrying every tag in `tags` (None when no tag was asked for)."""
+    want = [w for w in map(normalize_tag, tags) if w]
+    if not want:
+        return None
+    out: set[str] = set()
+    for path, raw in index.db.execute("select path, tags from fts"):
+        have = {normalize_tag(t) for t in raw.split()}
+        if all(w in have or any(h.startswith(w + "/") for h in have) for w in want):
+            out.add(path)
+    return out
+
+
+def keyword_hits(index: SqliteIndex, query: str, k: int, allowed: set[str] | None = None) -> list[tuple[str, str]]:
     """(path, snippet) best first. Terms are ORed; BM25 puts notes matching more of them on top."""
     terms = _terms(query)
     if not terms:
         return []
     q = " OR ".join(_fts_quote(t) for t in terms)
     rows = index.db.execute(
-        "select path, snippet(fts, 3, '[', ']', '…', 14) from fts where fts match ? order by bm25(fts, 0, 4.0, 2.0, 1.0) limit ?",
-        (q, k)).fetchall()
+        "select path, snippet(fts, 3, '[', ']', '…', 14) from fts where fts match ?"
+        + (" and path in (select value from json_each(?))" if allowed is not None else "") + " order by bm25(fts, 0, 4.0, 2.0, 1.0) limit ?",
+        (q, *([json.dumps(sorted(allowed))] if allowed is not None else []), k)).fetchall()
     return [(p, s.replace("\n", " ")) for p, s in rows]
 
 
-def semantic_hits(index: SqliteIndex, vec: list[float], k: int) -> list[str]:
-    """Paths of the notes owning the nearest chunks, best first, one entry per note."""
+def semantic_hits(index: SqliteIndex, vec: list[float], k: int, allowed: set[str] | None = None) -> list[str]:
+    """Paths of the notes owning the nearest chunks, best first, one entry per note. With `allowed`, look much further down
+    the nearest chunks first, since the filter removes most of them."""
     import sqlite_vec
     rows = index.db.execute(
         "select c.path from chunk_vec v join chunks c on c.id=v.rowid where v.embedding match ? and k=? order by v.distance",
-        (sqlite_vec.serialize_float32(vec), k * 4)).fetchall()
-    return list(dict.fromkeys(p for (p,) in rows))[:k]
+        (sqlite_vec.serialize_float32(vec), k * (40 if allowed is not None else 4))).fetchall()
+    return [p for p in dict.fromkeys(p for (p,) in rows) if allowed is None or p in allowed][:k]
 
 
 def search(index: SqliteIndex, query: str, limit: int = 10, cfg: DriftConfig | None = None, redact: bool = False,
-           embed=None) -> tuple[list[Hit], str, int]:
-    """(hits, mode, withheld). mode is "hybrid", or "keyword: <why it fell back>"."""
+           embed=None, tags: list[str] = ()) -> tuple[list[Hit], str, int]:
+    """(hits, mode, withheld). mode is "hybrid", or "keyword: <why it fell back>". `tags`: only notes carrying all of them."""
     pool = limit * 5 if redact else limit * 2     # redaction removes hits, so look further down the list first
-    kw = keyword_hits(index, query, pool)
+    allowed = tagged_paths(index, list(tags))
+    kw = keyword_hits(index, query, pool, allowed)
     sem: list[str] = []
     mode = "keyword: index has no vectors" if not index.vectors_enabled else "keyword: no embedder"
     if index.vectors_enabled and embed:
         try:
-            sem = semantic_hits(index, embed([query])[0], pool)
+            sem = semantic_hits(index, embed([query])[0], pool, allowed)
             mode = "hybrid"
         except Exception as e:
             mode = f"keyword: could not embed the query ({type(e).__name__})"
@@ -98,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("query", nargs="+")
     ap.add_argument("--limit", type=int, default=10)
     ap.add_argument("--redact", action="store_true", help="omit hits under never-send folders (use when output may reach Claude)")
+    ap.add_argument("--tag", action="append", default=[], metavar="TAG", help="only notes with this tag (repeatable: all must match)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--home", default="~/.gardener")
     ap.add_argument("--ollama-url", default="http://localhost:11434")
@@ -110,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     cfg = drift_config(load_settings(home))
     index = SqliteIndex(str(db))
-    hits, mode, withheld = search(index, " ".join(a.query), a.limit, cfg, a.redact, ollama_embedder(a.ollama_url, a.embed_model, timeout=15))
+    hits, mode, withheld = search(index, " ".join(a.query), a.limit, cfg, a.redact, ollama_embedder(a.ollama_url, a.embed_model, timeout=15), a.tag)
     if mode != "hybrid":
         print(f"[{mode}]", file=sys.stderr)
     if a.json:

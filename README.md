@@ -66,10 +66,15 @@ vault, incremental by content hash) before planning. Semantic signal: local Olla
 `ollama_url` defaults to `http://localhost:11434`); if Ollama is down the index falls back to FTS5-only and retries on the
 next run. Pre-flight checks all of this. (`search_backend="local"` is an in-memory test double, not a supported mode.)
 
-**Searching it yourself:** `python -m gardener.query "tax form 2025" [--limit 10] [--json]`. Hybrid (BM25 plus nearest
+**Searching it yourself:** `python -m gardener.query "tax form 2025" [--limit 10] [--tag project] [--json]`. `--tag` (repeatable, all
+must match) keeps only notes carrying the tag; a parent tag also matches its nested ones (`project` finds `project/alpha`). Hybrid (BM25 plus nearest
 chunks, merged by reciprocal-rank fusion); if Ollama can't embed the query it falls back to keyword-only and says so on
 stderr. It covers the whole vault, `archive/` and the never-send folders included. **`--redact` drops every hit under
 `no_llm_folders` (titles too) and must be used whenever the output may reach Claude or any other outside service.**
+
+**Tags and relatedness.** Link candidates get a boost of up to 0.15 for shared tags, weighted by rarity (a tag on every note counts for
+nothing, two notes sharing a rare tag score high), shown as `tags` in a link proposal's reason. It is a boost on top of the other signals,
+so notes without tags score exactly as before. Tagging more notes (the `tags` job) therefore also improves link suggestions.
 
 ## Claude link judging (Phase 2)
 Set `llm_model="claude-haiku-5-5"` on a `mode="links"` `ReorgInput`. Judging always uses one Message Batch
