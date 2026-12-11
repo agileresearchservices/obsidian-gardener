@@ -1,4 +1,7 @@
-# Obsidian Gardener
+# Obsidian Gardener: reference
+
+The full reference. New here? Start with the [README](../README.md) and `gardener demo`. Every `gardener <command>` below is also
+available as `python -m gardener.<module>`.
 
 Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Five jobs plan changes; nothing is written to the vault until you
 approve it (in Slack or the CLI), unless you opt in to `auto_approve` for specific mechanical actions (see below); every apply is snapshotted first.
@@ -11,11 +14,9 @@ approve it (in Slack or the CLI), unless you opt in to `auto_approve` for specif
 | `links` | a `## Related` section linking notes that belong together | weekly | Haiku |
 | `tags` | tags for notes that have few, so they are easier to search and retrieve | daily | none |
 
-    python -m venv .venv && .venv/bin/pip install -e . pytest pytest-asyncio
-    .venv/bin/pytest -q
-    temporal server start-dev --db-filename ~/.gardener/temporal.db
-    .venv/bin/python -m gardener.worker
-    .venv/bin/python -m gardener.schedule install --vault ~/Temporal      # all five schedules, created paused
+    pipx install .                       # from a clone of this repo (or: uv tool install . / pip install .)
+    gardener init --vault ~/Vault        # then: gardener up   (terminal 1),   gardener run tags   (terminal 2)
+    gardener schedule install --vault ~/Vault      # optional: all schedules, created paused
 
 **Reorg (triage, no LLM).** Needs a `Folder Rules.md` note at the vault root. Without it reorg proposes nothing. It lists the allowed
 destinations and may describe them; a `## Never move` section lists folders that are never a source or a destination
@@ -25,7 +26,7 @@ destinations and may describe them; a `## Never move` section lists folders that
     - Projects: active work
     - People
     ## Never move
-    - Payroll and Tax
+    - Private
 
 Reorg looks at loose notes only: notes in an inbox folder (`inbox`, `unsorted`, `misc`, or `inbox_folders` in `config.json`) and notes
 at the vault root, except hubs (linked from `reorg_hub_backlinks`=3 or more notes). Evidence for a destination is its wikilinks, its tags
@@ -33,7 +34,7 @@ and the folders of its most similar notes in the local index. A move is proposed
 `reorg_min_confidence` (0.6) of at least `reorg_min_evidence` (1.0), at most `reorg_max_moves` (10) per run, most confident first.
 `reorg_quiet_minutes` skips notes edited recently. All of these can be set in `config.json`. Nothing leaves the machine.
 
-**Tags (no LLM).** `python -m gardener.run tags --vault ~/Temporal`. Notes with fewer than `tag_min_tags` (2) tags get proposals; the
+**Tags (no LLM).** `python -m gardener.run tags --vault ~/Vault`. Notes with fewer than `tag_min_tags` (2) tags get proposals; the
 vocabulary is whatever the vault already uses (a tag on `tag_min_uses`=3 or more notes), nothing is ported or invented from outside.
 A tag is proposed only when two signals agree and together reach `tag_min_confidence` (0.6): the share of tagged notes in the same
 folder that carry it, its name in the title or (twice or more) the text, co-occurrence with the note's own tags, and the tags of its
@@ -44,7 +45,7 @@ months, weekdays...), bare numbers, and any word that appears in the text of mor
 `Tag Taxonomy.md` overrides all of this for that tag. One proposal per note and tag, grouped as "add #tag", so one decision covers every note that gets it;
 a rejected one is never proposed again. At most `tag_max_notes` (25) notes and `tag_max_per_note` (3) tags per run, most confident
 first, so a backlog drains over several approved runs. Tags are added to frontmatter `tags` only (byte-exact, existing tags kept; a note whose tags YAML would coerce, like `yes` or `null`, is skipped).
-Brand-new tags are never auto-approved; existing ones can be, if you opt in to `add_tag` (see below). In Slack the Tags row does not name the tag; the CLI groups as "add #tag". Notes under `no_llm_folders` are neither sources nor targets. `tag_blocklist` (config.json) lists tags never proposed.
+Brand-new tags are never auto-approved; existing ones can be, if you opt in to `add_tag` (see below). Slack rows and the CLI both name the tag ("add #tag"). Notes under `no_llm_folders` are neither sources nor targets. `tag_blocklist` (config.json) lists tags never proposed.
 
 **Tag clean-up and the taxonomy note.** The same job merges duplicate tags: ones that differ only by plural or hyphenation
 (`meeting`/`meetings`, `machine-learning`/`machinelearning`) become `rename_tag` proposals toward the most used one, one per note,
@@ -107,8 +108,8 @@ addenda never count as changes. A failed note is retried next run; approved adde
 ```
 temporal server start-dev                      # or any Temporal server; TEMPORAL_ADDRESS overrides localhost:7233
 GARDENER_ROLE=control python -m gardener.worker
-python -m gardener.preflight --vault ~/Temporal --sqlite-path ~/.gardener/index.db --llm --write ...
-python -m gardener.run propagate --vault ~/Temporal --apply      # runs pre-flight first, then starts
+python -m gardener.preflight --vault ~/Vault --sqlite-path ~/.gardener/index.db --llm --write ...
+python -m gardener.run propagate --vault ~/Vault --apply      # runs pre-flight first, then starts
 python -m gardener.approve list <workflow-id>-approve   |   python -m gardener.approve yes <workflow-id>-approve 'addendum:*'
 ```
 `--home` (default `~/.gardener`) holds the SQLite index, verdict cache, propagation state and git snapshots; none of it
@@ -226,14 +227,24 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
 - **Watcher:** the `watcher` service polls the vault every 30 s. When a new loose note (vault root or an inbox folder) has been unchanged for
   2 minutes it triggers the `gardener-reorg` schedule once, so triage happens when a note arrives instead of at the next daily run. Reorg
   re-indexes first, so the new note has embeddings (if the index is locked or broken, reorg plans with the index as it is). The watcher needs an
-  explicit vault: `python -m gardener.service install --only watcher --vault ~/Temporal`; without `--vault` it is left out. If an earlier reorg run
+  explicit vault: `python -m gardener.service install --only watcher --vault ~/Vault`; without `--vault` it is left out. If an earlier reorg run
   is still planning the trigger is queued (BUFFER_ONE) rather than dropped. A note counts as handled only once Temporal accepted the
   trigger; failures retry with backoff (30 s doubling to 10 min). An unmounted vault is never baselined. If your rules note is not `Folder Rules.md`, pass `--rules-note` to `gardener.run`, `gardener.schedule install` and `gardener.service install` alike.
 - **Keep awake:** the `keepawake` service runs `caffeinate -s`, which stops the Mac sleeping on AC power. Schedules only fire while the Mac
   is awake (they catch up after waking). On battery it still sleeps. Remove with `python -m gardener.service uninstall --only keepawake`.
-- **Schedules:** `python -m gardener.schedule install --vault ~/Temporal` creates `gardener-propagate` (30 min), `gardener-frontmatter`
+- **Schedules:** `python -m gardener.schedule install --vault ~/Vault` creates `gardener-propagate` (30 min), `gardener-frontmatter`
   (daily), `gardener-reorg` (daily, no LLM), `gardener-tags` (daily, no LLM) and `gardener-links` (weekly), all **paused**. `enable <name>` starts one; propagate and links call the
   Anthropic API on vault content, so enable them deliberately. A scheduled run only plans: proposals go to Slack/CLI and nothing is
   written without approval. Overlap is SKIP for planning only (a run takes seconds to minutes); the wait for approval happens in a separate
   `<id>-approve` workflow, so it never holds the schedule up. Each run re-indexes first and reads `config.json` as it is at that moment.
 - **Snapshots:** if git fails, the snapshot step writes a zip of the vault to `~/.gardener/snapshot-zips/` instead, so an apply never runs unprotected.
+
+
+## Known behaviours
+- A decision (approve/reject) is written to the decision log when its approval workflow finishes, not when you click, so `summary`, `stats`,
+  learning and the reviewer can lag behind a click for as long as proposals in that approval stay undecided (up to `approval_timeout_days`).
+- A plural/singular tag merge (`rails` to `rail`) is a guess: it scores 0.7 and always asks, even with `rename_tag` auto-approved.
+- A move's confidence is the share of evidence pointing at the destination, not a probability. One wikilink to one folder is 1.00, so moves
+  also need 3+ evidence units from 2+ kinds before they can ever auto-approve.
+- Notes under `no_llm_folders` are never proposed for change, never shown in Slack and never sent to an API.
+- `gardener run` applies approved proposals by default (with a snapshot before and after); `--preview` plans without applying.

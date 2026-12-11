@@ -1,0 +1,54 @@
+# Obsidian Gardener
+
+Keeps an [Obsidian](https://obsidian.md) vault tidy without ever changing it behind your back. Small, durable [Temporal](https://temporal.io)
+workflows look through your notes and **propose** changes: missing frontmatter, duplicate or missing tags, loose notes that belong in a folder,
+related-note links. You review each proposal and approve it; every apply is snapshotted first and can be undone. [Claude](https://www.anthropic.com)
+and Slack are optional extras, not requirements.
+
+- **You decide.** Nothing is written until you approve (or explicitly opt in to auto-approve a specific mechanical action).
+- **Private stays private.** Folders you list never reach an API, Slack, or a proposal. By default nothing leaves your machine at all.
+- **Reversible.** A git snapshot (outside your vault) before and after every batch; `gardener undo` reverses one.
+- **Boring to run.** Plain Temporal workflows and a SQLite index; a worker you can leave running, or schedule.
+
+## Try it in two minutes (touches nothing of yours)
+
+    git clone <this repo> && cd obsidian-gardener && pipx install .      # Python 3.11+, plus the Temporal CLI: brew install temporal
+    gardener demo
+
+The demo builds a sample vault in a temp folder, proposes changes, approves some, shows the before and after, and shows how to undo.
+
+## Use it on your vault
+
+    gardener init --vault ~/Vault --private "Taxes" --private "Medical"      # writes ~/.gardener/config.json; your notes are not touched
+    gardener up                       # terminal 1: Temporal and the worker
+    gardener run tags                 # terminal 2: plan (also: frontmatter, reorg, links, propagate)
+    gardener approve list <id>-approve        # review what it proposes (the id is printed by `run`)
+    gardener approve yes <id>-approve 'tag:*'     # approve what you like
+    gardener undo --list              # and undo a batch if you change your mind
+
+`gardener doctor` checks what is installed and running, in plain words. Nothing here needs Slack, Ollama or an API key.
+
+## What it does
+
+| Job | Proposes | Needs |
+|---|---|---|
+| `frontmatter` | missing required keys (you set the defaults), tag clean-up | nothing |
+| `tags` | tags for notes that have few, merges of near-duplicate tags | nothing |
+| `reorg` | moving loose notes (vault root, `inbox/`) into the right folder | a `Folder Rules.md` note |
+| `links` | a `## Related` section linking notes that belong together | optional Claude judging |
+| `propagate` | dated addenda to older notes when a newer note changes their facts | an Anthropic API key |
+
+Every proposal carries its evidence (`gardener approve why <id>`), so you can see why it was made.
+
+## Optional extras
+- **Slack approvals:** one digest message with bulk Approve/Reject buttons, only you can click. See [docs/reference.md](docs/reference.md#slack-approvals).
+- **Claude:** judges link candidates and writes propagation addenda. Titles, tags and short excerpts of non-private notes go to the Anthropic API;
+  see [SECURITY.md](SECURITY.md).
+- **Semantic search:** run [Ollama](https://ollama.com) (`ollama pull nomic-embed-text`) and similar-note evidence turns on. Without it, search is keyword-only.
+- **Automation:** `auto_approve` for mechanical actions (renames, tags, frontmatter), with confidence floors, per-run caps, a dry-run mode,
+  an audit log (`gardener approve log`) and `gardener undo`. Off by default.
+- **Unattended:** `gardener schedule install` creates paused schedules; `gardener service install` keeps it running across reboots (macOS launchd).
+
+## More
+[docs/reference.md](docs/reference.md) (every setting and command) · [docs/architecture.md](docs/architecture.md) (how it works) ·
+[SECURITY.md](SECURITY.md) (what leaves your machine) · [CONTRIBUTING.md](CONTRIBUTING.md) · MIT licensed.

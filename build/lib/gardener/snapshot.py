@@ -1,0 +1,48 @@
+"""Local-only git snapshots. Repo lives outside the vault (separate git-dir), no remote."""
+from __future__ import annotations
+import subprocess, time, zipfile
+from pathlib import Path
+
+
+def _git(git_dir: str, vault: str, *args: str) -> str:
+    cmd = ["git", "--git-dir", git_dir, "--work-tree", vault, "-c", "user.name=gardener",
+           "-c", "user.email=gardener@localhost", "-c", "core.quotepath=off",
+           "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.eol=lf", *args]  # byte-exact snapshots
+    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def snapshot(git_dir: str, vault: str, label: str) -> str:
+    """Commit the whole vault state (idempotent; allows empty). Returns the commit sha."""
+    gd = Path(git_dir)
+    if not (gd / "HEAD").exists():
+        gd.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(gd)], check=True)
+        (gd / "info").mkdir(exist_ok=True)
+        (gd / "info" / "exclude").write_text(".obsidian/workspace*.json\n.trash/\n*.icloud\n")
+    # info/attributes outranks any .gitattributes inside the vault: never convert line endings or filter content
+    (gd / "info").mkdir(exist_ok=True)
+    (gd / "info" / "attributes").write_text("* -text -eol -filter -diff\n")
+    _git(git_dir, vault, "add", "-A")
+    _git(git_dir, vault, "commit", "-q", "--allow-empty", "-m", label)
+    return _git(git_dir, vault, "rev-parse", "HEAD")
+
+
+def zip_fallback(vault: str, out_zip: str) -> str:
+    base = Path(vault)
+    Path(out_zip).parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in base.rglob("*"):
+            if p.is_file() and ".trash" not in p.parts:
+                z.write(p, p.relative_to(base).as_posix())
+    return out_zip
+
+
+def snapshot_or_zip(git_dir: str, vault: str, label: str) -> str:
+    """Normal git snapshot; if git is missing or fails, a zip of the vault next to the snapshot repo instead (never apply unprotected).
+    Returns the commit sha, or "zip:<path>"."""
+    try:
+        return snapshot(git_dir, vault, label)
+    except (subprocess.CalledProcessError, OSError):
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in label)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        return "zip:" + zip_fallback(vault, str(Path(git_dir).parent / "snapshot-zips" / f"{stamp}-{safe}.zip"))
