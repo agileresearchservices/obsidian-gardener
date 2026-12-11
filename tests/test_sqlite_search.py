@@ -230,3 +230,52 @@ def test_calibration_is_cached_until_the_index_changes(tmp_path, monkeypatch):
     SqliteSearcher(idx, notes_of(v))
     SqliteSearcher(idx, notes_of(v))
     assert len(runs) == 2
+
+
+# --- free-text query (gardener.query) ---
+
+def _qindex(tmp_path, embed=fake_embed):
+    from gardener.models import DriftConfig
+    v = tmp_path / "v"
+    (v / "Payroll and Tax").mkdir(parents=True)
+    (v / "Projects").mkdir()
+    (v / "Payroll and Tax" / "W2.md").write_text("# W2\nTax form for 2025 wages\n")
+    (v / "Projects" / "Taxes.md").write_text("# Taxes\nPlanning notes about the 2025 tax return\n")
+    (v / "Projects" / "Garden.md").write_text("# Garden\nTomatoes and basil\n")
+    ix = SqliteIndex(str(tmp_path / "i.db"), embed)
+    ix.index_notes(notes_of(v))
+    return ix, DriftConfig(no_llm_folders=["Payroll and Tax"])
+
+
+def test_query_hybrid_finds_notes_and_redact_hides_private(tmp_path):
+    from gardener.query import search
+    ix, cfg = _qindex(tmp_path)
+    hits, mode, withheld = search(ix, "tax 2025", 5, cfg, embed=fake_embed)
+    assert mode == "hybrid" and {h.path for h in hits} >= {"Payroll and Tax/W2.md", "Projects/Taxes.md"}
+    hits, _, withheld = search(ix, "tax 2025", 5, cfg, redact=True, embed=fake_embed)
+    assert all("Payroll" not in h.path and "W2" not in h.title for h in hits) and withheld >= 1
+
+
+def test_query_falls_back_to_keyword_when_embedding_fails(tmp_path):
+    from gardener.query import search
+    ix, cfg = _qindex(tmp_path)
+    def down(_):
+        raise ConnectionError("ollama down")
+    hits, mode, _ = search(ix, "tomatoes", 5, cfg, embed=down)
+    assert mode.startswith("keyword") and hits[0].path == "Projects/Garden.md" and "[" in hits[0].snippet
+
+
+def test_query_without_vectors_is_keyword_only(tmp_path):
+    from gardener.query import search
+    ix, cfg = _qindex(tmp_path, embed=None)
+    hits, mode, _ = search(ix, "basil", 5, cfg)
+    assert mode.startswith("keyword") and [h.path for h in hits] == ["Projects/Garden.md"]
+    assert search(ix, "!!!", 5, cfg)[0] == []   # punctuation-only query must not crash FTS
+
+
+def test_query_ignores_stop_words_but_keeps_all_stopword_queries(tmp_path):
+    from gardener.query import _terms, search
+    assert _terms("How do I onboard a new hire") == ["onboard", "new", "hire"]
+    assert _terms("to be or not to be") == ["to", "be", "or", "not", "to", "be"]
+    ix, cfg = _qindex(tmp_path, embed=None)
+    assert [h.path for h in search(ix, "what about the basil", 5, cfg)[0]] == ["Projects/Garden.md"]

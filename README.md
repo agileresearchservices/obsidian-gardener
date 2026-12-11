@@ -40,6 +40,11 @@ vault, incremental by content hash) before planning. Semantic signal: local Olla
 `ollama_url` defaults to `http://localhost:11434`); if Ollama is down the index falls back to FTS5-only and retries on the
 next run. Pre-flight checks all of this. (`search_backend="local"` is an in-memory test double, not a supported mode.)
 
+**Searching it yourself:** `python -m gardener.query "tax form 2025" [--limit 10] [--json]`. Hybrid (BM25 plus nearest
+chunks, merged by reciprocal-rank fusion); if Ollama can't embed the query it falls back to keyword-only and says so on
+stderr. It covers the whole vault, `archive/` and the never-send folders included. **`--redact` drops every hit under
+`no_llm_folders` (titles too) and must be used whenever the output may reach Claude or any other outside service.**
+
 ## Claude link judging (Phase 2)
 Set `llm_model="claude-haiku-5-5"` on a `mode="links"` `ReorgInput`. Judging always uses one Message Batch
 (50% price, usually done within an hour, 24h max) with a request per source note; the workflow polls on durable timers
