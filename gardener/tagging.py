@@ -33,6 +33,7 @@ import yaml
 from .frontmatter import _FM, _fm_tags, apply_set_frontmatter, normalize_tag
 from .models import DriftConfig, Note, Proposal
 from .planner import _bullets
+from .query import STOPWORDS
 from .privacy import is_private
 from .rawio import SkipFile, load
 from .search import _STOP
@@ -45,6 +46,29 @@ COOC_MIN_RATIO = 0.3
 NEIGHBOR_MIN_VOTES = 2
 NEIGHBOR_MIN_SHARE = 0.3
 NEW_TAG_MAX_SHARE = 0.2     # a word in the title of more than this share of notes is not a topic
+NEW_TAG_MAX_TEXT_SHARE = 0.4  # nor is a word that appears in the text of more than this share of notes
+
+# Tags that say nothing about a note. USELESS_TAGS are never proposed (not even when the vault already uses them) unless the
+# taxonomy note lists them; GENERIC_WORDS are additionally never turned into a *new* tag, together with ordinary stop words.
+USELESS_TAGS = frozenset("""notes note misc general todo todos untitled draft drafts temp tmp stuff other various random new old
+miscellaneous unsorted inbox""".split())
+GENERIC_WORDS = USELESS_TAGS | frozenset("""meeting meetings call calls email emails discussion agenda minutes summary overview update updates
+review reviews report reports plan plans list lists task tasks item items thing things idea ideas thought thoughts topic topics info
+information document documents doc docs file files page pages section sections part parts version versions template templates copy
+final today tomorrow yesterday daily weekly monthly yearly week weeks month months year years date dates time log logs
+monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october
+november december""".split())
+
+
+def is_useless(tag: str, taxonomy: "Taxonomy", new: bool = False) -> bool:
+    """A tag that would not help find anything: generic, a stop word, a bare number. The taxonomy note can allow any of them."""
+    if tag in taxonomy.canonical:
+        return False
+    if tag.isdigit() or tag in USELESS_TAGS:
+        return True
+    if new:
+        return tag in GENERIC_WORDS or tag in STOPWORDS or tag in _STOP or all(p in GENERIC_WORDS or p in STOPWORDS for p in tag.split("-"))
+    return False
 MAX_NGRAM = 4
 _WORD = re.compile(r"[a-z0-9]+")
 _TITLE_WORD = re.compile(r"[a-z][a-z0-9]{3,}")
@@ -161,7 +185,8 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
     alias = learn_aliases(Counter(t for ts in raw_of.values() for t in ts), tax, cfg.tag_min_uses)
     tags_of = {p: {alias.get(t, t) for t in ts} for p, ts in raw_of.items()}   # a note with #meetings already has #meeting
     uses = Counter(t for ts in tags_of.values() for t in ts)
-    vocab = {t for t in set(t for t, c in uses.items() if c >= cfg.tag_min_uses) | tax.canonical if t not in block and len(t) >= 3}
+    vocab = {t for t in set(t for t, c in uses.items() if c >= cfg.tag_min_uses) | tax.canonical
+             if t not in block and len(t) >= 3 and not is_useless(t, tax)}
 
     renames: list[Proposal] = []
     for n in pool:
@@ -253,11 +278,16 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
     title_words: dict[str, list[str]] = defaultdict(list)
     for n in pool:
         for w in set(_TITLE_WORD.findall(n.title.lower())):
-            if w not in _STOP and w not in uses and w not in block:
+            if w not in uses and w not in block and not is_useless(w, tax, new=True):
                 title_words[w].append(n.path)
     limit = max(cfg.tag_new_min_notes, int(NEW_TAG_MAX_SHARE * len(pool)))
-    new_terms = sorted((w for w, ps in title_words.items() if cfg.tag_new_min_notes <= len(ps) <= limit),
-                       key=lambda w: (-len(title_words[w]), w))[:cfg.tag_max_new_tags]
+    cands = {w for w, ps in title_words.items() if cfg.tag_new_min_notes <= len(ps) <= limit}
+    if cands:                                            # a word that is all over the text is a common word, not a topic
+        in_text: Counter = Counter()
+        for n in pool:
+            in_text.update(cands & set(_WORD.findall((n.title + " " + n.body).lower())))
+        cands = {w for w in cands if in_text[w] <= NEW_TAG_MAX_TEXT_SHARE * len(pool)}
+    new_terms = sorted(cands, key=lambda w: (-len(title_words[w]), w))[:cfg.tag_max_new_tags]
     target_paths = {n.path for n in targets}
     got_new: set[str] = set()
     for w in new_terms:

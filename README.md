@@ -38,7 +38,10 @@ vocabulary is whatever the vault already uses (a tag on `tag_min_uses`=3 or more
 A tag is proposed only when two signals agree and together reach `tag_min_confidence` (0.6): the share of tagged notes in the same
 folder that carry it, its name in the title or (twice or more) the text, co-occurrence with the note's own tags, and the tags of its
 nearest notes in the local index. A word that recurs in `tag_new_min_notes` (3) or more titles (but not most) may become a new tag, at
-most `tag_max_new_tags` (5) a run. One proposal per note and tag, grouped as "add #tag", so one decision covers every note that gets it;
+most `tag_max_new_tags` (5) a run. Useless tags are filtered out: stop words, generic words (`meeting`, `draft`, `update`, `overview`,
+months, weekdays...), bare numbers, and any word that appears in the text of more than 40% of notes. A small set of throwaway tags
+(`notes`, `misc`, `general`, `todo`, `draft`, `untitled`, `temp`...) is never proposed even if the vault uses it. Listing a tag in
+`Tag Taxonomy.md` overrides all of this for that tag. One proposal per note and tag, grouped as "add #tag", so one decision covers every note that gets it;
 a rejected one is never proposed again. At most `tag_max_notes` (25) notes and `tag_max_per_note` (3) tags per run, most confident
 first, so a backlog drains over several approved runs. Tags are added to frontmatter `tags` only (byte-exact, existing tags kept) and are
 never auto-approved. Notes under `no_llm_folders` are neither sources nor targets. `tag_blocklist` (config.json) lists tags never proposed.

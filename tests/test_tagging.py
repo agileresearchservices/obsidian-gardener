@@ -205,3 +205,26 @@ def test_apply_rename_tag(tmp_path):
     assert apply_rename_tag(str(tmp_path), r("a.md")) == "already_applied"
     assert apply_rename_tag(str(tmp_path), r("c.md")) == "already_applied"
     assert apply_rename_tag(str(tmp_path), r("gone.md")) == "skipped:source_missing"
+
+
+def test_generic_words_never_become_new_tags_but_real_topics_do():
+    titles = ["Meeting", "Draft", "Weekly Update", "Kubernetes", "January", "Overview", "Notes From", "Template"]
+    ns = [note(f"N/{t} {i}.md", body="x") for t in titles for i in range(4)] + [note(f"N/Other {i}.md", body="x") for i in range(60)]
+    assert {p.payload["tag"] for p in plan_tags(ns, DriftConfig()) if p.payload.get("new")} == {"kubernetes"}
+    allowed = parse_taxonomy("## Tags\n- meeting\n")                      # the user can list one to allow it
+    assert {p.payload["tag"] for p in plan_tags(ns, DriftConfig(), taxonomy=allowed) if p.action == "add_tag"} == {"kubernetes", "meeting"}
+
+
+def test_a_word_all_over_the_text_is_not_a_new_tag():
+    ns = [note(f"N/Kubernetes {i}.md", body="x") for i in range(4)] + [note(f"N/Other {i}.md", body="we use kubernetes everywhere") for i in range(30)]
+    assert not [p for p in plan_tags(ns, DriftConfig()) if p.payload.get("new")]
+    few = [note(f"N/Kubernetes {i}.md", body="x") for i in range(4)] + [note(f"N/Other {i}.md", body="x") for i in range(30)]
+    assert {p.payload["tag"] for p in plan_tags(few, DriftConfig()) if p.payload.get("new")} == {"kubernetes"}
+
+
+def test_useless_vocabulary_tags_are_not_proposed_unless_the_taxonomy_lists_them():
+    ns = [note(f"A/n{i}.md", ["misc", "alpha"], "x") for i in range(6)] + [note("A/new.md", body="alpha misc alpha misc")]
+    assert "misc" not in {p.payload["tag"] for p in plan_tags(ns, DriftConfig()) if p.action == "add_tag"}
+    assert "alpha" in {p.payload["tag"] for p in plan_tags(ns, DriftConfig()) if p.action == "add_tag"}
+    tax = parse_taxonomy("## Tags\n- misc\n")
+    assert "misc" in {p.payload["tag"] for p in plan_tags(ns, DriftConfig(), taxonomy=tax) if p.action == "add_tag"}
