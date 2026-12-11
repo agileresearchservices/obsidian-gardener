@@ -91,6 +91,8 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
 - **Services (macOS launchd):** `python -m gardener.service plist` previews, `install` writes `~/Library/LaunchAgents/com.gardener.*.plist`
   for the Temporal dev server (database `~/.gardener/temporal.db`), the worker and the Slack bot; they start at login and restart on
   crash, logs in `~/.gardener/logs/`. Stop copies started by hand first. `status` / `uninstall` manage them. Ollama is not included.
+- **Keep awake:** the `keepawake` service runs `caffeinate -s`, which stops the Mac sleeping on AC power. Schedules only fire while the Mac
+  is awake (they catch up after waking). On battery it still sleeps. Remove with `python -m gardener.service uninstall --only keepawake`.
 - **Schedules:** `python -m gardener.schedule install --vault ~/Temporal` creates `gardener-propagate` (30 min), `gardener-frontmatter`
   (daily), `gardener-links` and `gardener-reorg` (weekly), all **paused**. `enable <name>` starts one; propagate and links call the
   Anthropic API on vault content, so enable them deliberately. A scheduled run only plans: proposals go to Slack/CLI and nothing is

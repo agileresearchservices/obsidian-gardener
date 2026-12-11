@@ -23,6 +23,8 @@ def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: st
         "temporal": ([tb, "server", "start-dev", "--db-filename", str(home / "temporal.db")], {}),
         "worker": ([py, "-m", "gardener.worker"], {"GARDENER_ROLE": "control"}),
         "slack-bot": ([py, "-m", "gardener.slack_bot"], {}),
+        # -s: stay awake while on AC power (schedules only fire while the Mac is awake)
+        "keepawake": (["/usr/bin/caffeinate", "-s"], {}),
     }
     return {name: {
         "Label": f"{PREFIX}.{name}", "ProgramArguments": args, "WorkingDirectory": str(repo),
@@ -82,11 +84,11 @@ def status(names: list[str]) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["plist", "install", "uninstall", "status"])
-    ap.add_argument("--only", action="append", choices=["temporal", "worker", "slack-bot"])
+    ap.add_argument("--only", action="append", choices=["temporal", "worker", "slack-bot", "keepawake"])
     ap.add_argument("--home", default="~/.gardener")
     a = ap.parse_args(argv)
     home = Path(a.home).expanduser()
-    names = a.only or ["temporal", "worker", "slack-bot"]
+    names = a.only or ["temporal", "worker", "slack-bot", "keepawake"]
     if a.cmd == "plist":
         for n in names:
             print(f"# {plist_path(n)}\n{plistlib.dumps(specs(home)[n]).decode()}")
