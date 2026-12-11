@@ -1,4 +1,4 @@
-import importlib, json, os
+import importlib, json
 import pytest
 from gardener import cli, paths
 

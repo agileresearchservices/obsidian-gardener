@@ -21,7 +21,7 @@ def build_sample(v: Path) -> None:
         (v / rel).write_text(text)
     w("Folder Rules.md", "# Folder Rules\n\n## Folders\n- Projects: active work\n- People\n- Articles\n\n## Never move\n- Private\n")
     for i in range(6):
-        w(f"Projects/Apollo Plan {i}.md", f"---\ntags: [project, apollo]\n" + ("status: active\n" if i % 2 else "") + f"---\nApollo launch plan {i}: schedule, budget and risks.\n")
+        w(f"Projects/Apollo Plan {i}.md", "---\ntags: [project, apollo]\n" + ("status: active\n" if i % 2 else "") + f"---\nApollo launch plan {i}: schedule, budget and risks.\n")
     for n in ("Ann Lee", "Bob Roy", "Cara Diaz"):
         w(f"People/{n}.md", f"---\ntags: [person]\nstatus: active\n---\n{n} works on Apollo.\n")
     for i in range(4):
@@ -104,7 +104,7 @@ async def main(argv: list[str]) -> int:
             await asyncio.wait_for(fm.result(), 120)
             if changed:
                 print(f"\n{changed.relative_to(vault)} before:\n  " + before.replace("\n", "\n  ").rstrip() +
-                      f"\nafter:\n  " + changed.read_text().replace("\n", "\n  ").rstrip())
+                      "\nafter:\n  " + changed.read_text().replace("\n", "\n  ").rstrip())
             git = str(home / "snapshots.git")
             batches = undo.batches(git, 5)
             if batches:

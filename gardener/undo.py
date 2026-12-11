@@ -8,7 +8,7 @@
 that precedes it: a file is restored only if it is still exactly as the batch left it, so anything you edited since is left alone
 and reported. A snapshot is taken first, so the undo itself can be undone."""
 from __future__ import annotations
-import argparse, os, subprocess, sys
+import argparse, subprocess, sys
 from pathlib import Path
 from .snapshot import snapshot_or_zip
 from .paths import HOME, vault_arg
@@ -62,7 +62,7 @@ def undo(vault: str, git_dir: str, sha: str, apply: bool = False) -> list[str]:
         lines.append(f"{'delete' if status == 'A' else 'restore'} {path}")
     if apply and plan:
         snapshot_or_zip(git_dir, vault, f"before undo of {sha[:10]}")
-        for status, path, what in plan:
+        for _status, path, what in plan:
             dest = root / path
             if what == "delete":
                 dest.unlink(missing_ok=True)

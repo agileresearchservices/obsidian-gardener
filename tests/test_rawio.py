@@ -1,8 +1,6 @@
 """Byte-exactness guarantees for everything that writes to the vault."""
 import os, subprocess
-from pathlib import Path
 import pytest
-from gardener import rawio
 from gardener.applier import apply_add_link, apply_move
 from gardener.frontmatter import apply_set_frontmatter
 from gardener.models import Proposal

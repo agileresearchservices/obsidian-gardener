@@ -2,8 +2,6 @@
 from gardener.models import Proposal
 from gardener.propagate import ChangeStore, Impact, apply_add_addendum, detect_changes, plan_propagation, change_hash
 from gardener.vault import parse_note
-from gardener.frontmatter import apply_set_frontmatter
-from gardener.applier import apply_add_link
 
 BASE = "---\ntitle: A\ntags: [x]\n---\nWe decided on plan B.\n\n## Related\n- [[Old]]\n"
 

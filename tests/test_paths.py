@@ -1,4 +1,4 @@
-import importlib, json, sys
+import importlib, json
 import pytest
 
 

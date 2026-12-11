@@ -1,4 +1,4 @@
-import asyncio, json, uuid
+import asyncio, json
 from types import SimpleNamespace as NS
 import pytest
 from temporalio import activity

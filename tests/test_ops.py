@@ -8,7 +8,7 @@ from gardener import schedule, service, snapshot
 def test_schedules_are_paused_skip_overlap_and_only_llm_ones_use_the_api():
     s = schedule.build_schedules("/v", "/h")
     assert set(s) == {"gardener-propagate", "gardener-frontmatter", "gardener-links", "gardener-reorg", "gardener-tags", "gardener-summary", "gardener-review"}
-    for name, sc in s.items():
+    for sc in s.values():
         assert sc.state.paused is True and sc.policy.overlap == ScheduleOverlapPolicy.SKIP
         assert sc.action.task_queue == "gardener-slow"
     s = {n: sc for n, sc in s.items() if n not in ("gardener-summary", "gardener-review")}          # these are not planning runs
@@ -67,7 +67,6 @@ def test_rules_note_reaches_every_entry_point(tmp_path):
 
 def test_every_activity_is_registered_on_a_worker():
     """A new activity that is not in worker.py's lists fails only in production ("not registered on this worker")."""
-    from temporalio import activity
     from gardener import activities, worker
     defined = {f for f in vars(activities).values() if callable(f) and hasattr(f, "__temporal_activity_definition")}
     registered = set(worker.READ) | set(worker.LLM) | set(worker.WRITE)

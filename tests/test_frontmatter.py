@@ -1,5 +1,4 @@
-import asyncio, uuid
-from pathlib import Path
+import asyncio
 import pytest
 import yaml
 from temporalio.testing import WorkflowEnvironment
@@ -7,7 +6,7 @@ from temporalio.worker import Worker
 from gardener import activities as a
 from gardener.frontmatter import apply_set_frontmatter, normalize_tag, plan_frontmatter
 from gardener.models import DriftConfig, Proposal
-from gardener.vault import parse_note, scan_vault
+from gardener.vault import parse_note
 from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, Decision, ReorgInput, ReorgPlanWorkflow)
 from gardener.workflows import ApprovalWorkflow
 from tests.helpers import start_plan

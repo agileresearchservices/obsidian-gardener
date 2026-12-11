@@ -1,5 +1,5 @@
 """The rejection reviewer (stubbed model), reset points and search attributes."""
-import json, time, uuid
+import json, uuid
 from types import SimpleNamespace as NS
 import pytest
 from temporalio.api.enums.v1 import EventType
@@ -10,7 +10,7 @@ from gardener.decisions import DecisionStore
 from gardener.models import DriftConfig, Proposal
 from gardener.reset import reset_point
 from gardener.vault import parse_note
-from gardener.workflows import LLM_QUEUE, SLOW_QUEUE, ApprovalWorkflow, ReorgInput, ReorgPlanWorkflow, ReviewInput, ReviewRejectionsWorkflow
+from gardener.workflows import SLOW_QUEUE, ApprovalWorkflow, ReorgInput, ReorgPlanWorkflow
 
 
 def _msg(gap="weak-signal", why="They only share the word 'plan'.", sug="raise the link floor"):

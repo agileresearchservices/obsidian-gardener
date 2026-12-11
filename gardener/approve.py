@@ -18,7 +18,6 @@ from temporalio.client import Client
 from .decisions import DecisionStore, group_label
 from .workflows import ApprovalWorkflow, Decision
 from . import paths
-from .paths import HOME
 
 
 def describe(p) -> str:
@@ -187,7 +186,7 @@ async def main(argv: list[str]) -> None:
         print(await reset(client, argv[1], "--dry-run" in argv))
         return
     if argv[0] == "review":
-        from .workflows import LLM_QUEUE, SLOW_QUEUE, ReviewInput, ReviewRejectionsWorkflow
+        from .workflows import SLOW_QUEUE, ReviewInput, ReviewRejectionsWorkflow
         vault = argv[argv.index("--vault") + 1] if "--vault" in argv else (paths.vault_default() or sys.exit("no vault: pass --vault or run `gardener init`"))
         limit = int(argv[argv.index("--limit") + 1]) if "--limit" in argv else 20
         counts = await client.execute_workflow(

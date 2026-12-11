@@ -5,9 +5,9 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from gardener import activities as a
 from gardener.approve import pick_ids, render_groups
-from gardener.decisions import AUTO_SAFE, DecisionStore, drop_rejected, group_label, reject_key
+from gardener.decisions import AUTO_SAFE, DecisionStore, drop_rejected, reject_key
 from gardener.models import DriftConfig, Proposal
-from gardener.workflows import (LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, Decision, ReorgInput, ReorgPlanWorkflow)
+from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, Decision, ReorgInput, ReorgPlanWorkflow)
 from gardener.workflows import ApprovalWorkflow
 from tests.helpers import start_plan
 

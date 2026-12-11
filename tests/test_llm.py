@@ -4,7 +4,7 @@ import pytest
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from gardener import activities as a
-from gardener.llm import (SYSTEM, BatchHandle, Verdict, VerdictCache, apply_verdicts, build_prompt, fetch_batch_verdicts, merge,
+from gardener.llm import (SYSTEM, Verdict, VerdictCache, apply_verdicts, build_prompt, fetch_batch_verdicts, merge,
                           parse_message, partition, remember, request_params, submit_link_batch)
 from gardener.models import Proposal
 from gardener.vault import parse_note
@@ -176,7 +176,6 @@ def cycle(notes, props, verdict_fn, cache, model="m"):
     """One judging pass as collect_judge_batch_activity does it: cached pairs are reused, only the rest is 'sent', fresh
     verdicts are remembered (failures are not). Returns (proposals, pairs sent)."""
     cached, pending = partition(notes, props, cache, model)
-    by_title = {n.title: n for n in notes}
     fresh, sent = {}, []
     for path, ps in {p.target: [q for q in pending if q.target == p.target] for p in pending}.items():
         sent += [p.payload["link"] for p in ps]

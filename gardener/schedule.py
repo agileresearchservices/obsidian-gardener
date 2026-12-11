@@ -69,7 +69,7 @@ async def install(vault: str, home: str, rules_note: str = "Folder Rules.md") ->
             await client.create_schedule(name, sched)
             print(f"created {name} (paused)")
         except ScheduleAlreadyRunningError:
-            def keep_pause(u):  # new action/spec, but whatever the user did with pause/unpause stays
+            def keep_pause(u, sched=sched):  # new action/spec, but whatever the user did with pause/unpause stays
                 sched.state.paused = u.description.schedule.state.paused
                 return ScheduleUpdate(schedule=sched)
             await client.get_schedule_handle(name).update(keep_pause)
