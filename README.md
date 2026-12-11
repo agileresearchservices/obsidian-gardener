@@ -12,7 +12,7 @@ and Slack are optional extras, not requirements.
 
 ## Try it in two minutes (touches nothing of yours)
 
-    git clone <this repo> && cd obsidian-gardener && pipx install .      # Python 3.11+, plus the Temporal CLI: brew install temporal
+    git clone <this repo> && cd obsidian-gardener && pipx install .      # Python 3.11 to 3.13, plus the Temporal CLI: brew install temporal
     gardener demo
 
 The demo builds a sample vault in a temp folder, proposes changes, approves some, shows the before and after, and shows how to undo.
