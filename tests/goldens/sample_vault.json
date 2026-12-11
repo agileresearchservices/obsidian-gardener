@@ -1,0 +1,390 @@
+{
+ "frontmatter": [
+  {
+   "action": "set_frontmatter",
+   "confidence": 0.8,
+   "evidence": {
+    "rule": [
+     "status"
+    ]
+   },
+   "id": "fm:Projects/Apollo Plan 0.md",
+   "payload": {
+    "expect": {
+     "status": null
+    },
+    "set": {
+     "status": "current"
+    }
+   },
+   "reason": "add status: current",
+   "target": "Projects/Apollo Plan 0.md"
+  },
+  {
+   "action": "set_frontmatter",
+   "confidence": 0.8,
+   "evidence": {
+    "rule": [
+     "status"
+    ]
+   },
+   "id": "fm:Projects/Apollo Plan 2.md",
+   "payload": {
+    "expect": {
+     "status": null
+    },
+    "set": {
+     "status": "current"
+    }
+   },
+   "reason": "add status: current",
+   "target": "Projects/Apollo Plan 2.md"
+  },
+  {
+   "action": "set_frontmatter",
+   "confidence": 0.8,
+   "evidence": {
+    "rule": [
+     "status"
+    ]
+   },
+   "id": "fm:Projects/Apollo Plan 4.md",
+   "payload": {
+    "expect": {
+     "status": null
+    },
+    "set": {
+     "status": "current"
+    }
+   },
+   "reason": "add status: current",
+   "target": "Projects/Apollo Plan 4.md"
+  },
+  {
+   "action": "set_frontmatter",
+   "confidence": 0.8,
+   "evidence": {
+    "rule": [
+     "status"
+    ]
+   },
+   "id": "fm:inbox/Apollo Followup 0.md",
+   "payload": {
+    "expect": {
+     "status": null
+    },
+    "set": {
+     "status": "current"
+    }
+   },
+   "reason": "add status: current",
+   "target": "inbox/Apollo Followup 0.md"
+  },
+  {
+   "action": "set_frontmatter",
+   "confidence": 0.8,
+   "evidence": {
+    "rule": [
+     "status"
+    ]
+   },
+   "id": "fm:inbox/Apollo Followup 1.md",
+   "payload": {
+    "expect": {
+     "status": null
+    },
+    "set": {
+     "status": "current"
+    }
+   },
+   "reason": "add status: current",
+   "target": "inbox/Apollo Followup 1.md"
+  },
+  {
+   "action": "set_frontmatter",
+   "confidence": 0.8,
+   "evidence": {
+    "rule": [
+     "status"
+    ]
+   },
+   "id": "fm:inbox/Apollo Followup 2.md",
+   "payload": {
+    "expect": {
+     "status": null
+    },
+    "set": {
+     "status": "current"
+    }
+   },
+   "reason": "add status: current",
+   "target": "inbox/Apollo Followup 2.md"
+  },
+  {
+   "action": "set_frontmatter",
+   "confidence": 0.8,
+   "evidence": {
+    "rule": [
+     "status"
+    ]
+   },
+   "id": "fm:inbox/Stray Thought.md",
+   "payload": {
+    "expect": {
+     "status": null
+    },
+    "set": {
+     "status": "current"
+    }
+   },
+   "reason": "add status: current",
+   "target": "inbox/Stray Thought.md"
+  }
+ ],
+ "reorg": [
+  {
+   "action": "move",
+   "confidence": 0.67,
+   "evidence": {
+    "links": 3,
+    "share": 0.67,
+    "similar": 0.0,
+    "tags": 0
+   },
+   "id": "move:inbox/Apollo Followup 0.md",
+   "payload": {
+    "evidence": {
+     "links": 3,
+     "similar": 0.0,
+     "tags": 0
+    },
+    "to": "Projects/Apollo Followup 0.md"
+   },
+   "reason": "3 links, 0 tags, similar-note weight 0.0: 67% point to Projects/",
+   "target": "inbox/Apollo Followup 0.md"
+  },
+  {
+   "action": "move",
+   "confidence": 0.67,
+   "evidence": {
+    "links": 3,
+    "share": 0.67,
+    "similar": 0.0,
+    "tags": 0
+   },
+   "id": "move:inbox/Apollo Followup 1.md",
+   "payload": {
+    "evidence": {
+     "links": 3,
+     "similar": 0.0,
+     "tags": 0
+    },
+    "to": "Projects/Apollo Followup 1.md"
+   },
+   "reason": "3 links, 0 tags, similar-note weight 0.0: 67% point to Projects/",
+   "target": "inbox/Apollo Followup 1.md"
+  },
+  {
+   "action": "move",
+   "confidence": 0.67,
+   "evidence": {
+    "links": 3,
+    "share": 0.67,
+    "similar": 0.0,
+    "tags": 0
+   },
+   "id": "move:inbox/Apollo Followup 2.md",
+   "payload": {
+    "evidence": {
+     "links": 3,
+     "similar": 0.0,
+     "tags": 0
+    },
+    "to": "Projects/Apollo Followup 2.md"
+   },
+   "reason": "3 links, 0 tags, similar-note weight 0.0: 67% point to Projects/",
+   "target": "inbox/Apollo Followup 2.md"
+  }
+ ],
+ "tags": [
+  {
+   "action": "rename_tag",
+   "confidence": 0.9,
+   "evidence": {
+    "kind": "hyphen/taxonomy",
+    "new_uses": 4,
+    "old_uses": 1
+   },
+   "id": "rename:Articles/Meeting Digest X.md#meetingnotes->meeting-notes",
+   "payload": {
+    "new": "meeting-notes",
+    "old": "meetingnotes",
+    "was": [
+     "meetingnotes"
+    ]
+   },
+   "reason": "#meetingnotes (1 notes) and #meeting-notes (4 notes) are the same tag",
+   "target": "Articles/Meeting Digest X.md"
+  },
+  {
+   "action": "rename_tag",
+   "confidence": 0.7,
+   "evidence": {
+    "kind": "plural guess",
+    "new_uses": 5,
+    "old_uses": 1
+   },
+   "id": "rename:Articles/Rail Safety.md#rail->rails",
+   "payload": {
+    "new": "rails",
+    "old": "rail",
+    "was": [
+     "rail",
+     "web"
+    ]
+   },
+   "reason": "#rail (1 notes) and #rails (5 notes) are the same tag (plural/singular guess: check)",
+   "target": "Articles/Rail Safety.md"
+  },
+  {
+   "action": "add_tag",
+   "confidence": 0.6,
+   "evidence": {
+    "title_notes": 4
+   },
+   "id": "tag:Articles/Meeting Digest 0.md#digest",
+   "payload": {
+    "new": true,
+    "tag": "digest",
+    "was": [
+     "meeting-notes"
+    ]
+   },
+   "reason": "new tag: 'digest' is in the titles of 4 notes",
+   "target": "Articles/Meeting Digest 0.md"
+  },
+  {
+   "action": "add_tag",
+   "confidence": 0.6,
+   "evidence": {
+    "title_notes": 4
+   },
+   "id": "tag:Articles/Meeting Digest 1.md#digest",
+   "payload": {
+    "new": true,
+    "tag": "digest",
+    "was": [
+     "meeting-notes"
+    ]
+   },
+   "reason": "new tag: 'digest' is in the titles of 4 notes",
+   "target": "Articles/Meeting Digest 1.md"
+  },
+  {
+   "action": "add_tag",
+   "confidence": 0.6,
+   "evidence": {
+    "title_notes": 4
+   },
+   "id": "tag:Articles/Meeting Digest 2.md#digest",
+   "payload": {
+    "new": true,
+    "tag": "digest",
+    "was": [
+     "meeting-notes"
+    ]
+   },
+   "reason": "new tag: 'digest' is in the titles of 4 notes",
+   "target": "Articles/Meeting Digest 2.md"
+  },
+  {
+   "action": "add_tag",
+   "confidence": 0.6,
+   "evidence": {
+    "title_notes": 4
+   },
+   "id": "tag:Articles/Meeting Digest X.md#digest",
+   "payload": {
+    "new": true,
+    "tag": "digest",
+    "was": [
+     "meetingnotes"
+    ]
+   },
+   "reason": "new tag: 'digest' is in the titles of 4 notes",
+   "target": "Articles/Meeting Digest X.md"
+  },
+  {
+   "action": "add_tag",
+   "confidence": 0.6,
+   "evidence": {
+    "title_notes": 4
+   },
+   "id": "tag:Projects/Gemini Rollout 0.md#gemini",
+   "payload": {
+    "new": true,
+    "tag": "gemini",
+    "was": []
+   },
+   "reason": "new tag: 'gemini' is in the titles of 4 notes",
+   "target": "Projects/Gemini Rollout 0.md"
+  },
+  {
+   "action": "add_tag",
+   "confidence": 0.6,
+   "evidence": {
+    "title_notes": 4
+   },
+   "id": "tag:Projects/Gemini Rollout 1.md#gemini",
+   "payload": {
+    "new": true,
+    "tag": "gemini",
+    "was": []
+   },
+   "reason": "new tag: 'gemini' is in the titles of 4 notes",
+   "target": "Projects/Gemini Rollout 1.md"
+  },
+  {
+   "action": "add_tag",
+   "confidence": 0.6,
+   "evidence": {
+    "title_notes": 4
+   },
+   "id": "tag:Projects/Gemini Rollout 2.md#gemini",
+   "payload": {
+    "new": true,
+    "tag": "gemini",
+    "was": []
+   },
+   "reason": "new tag: 'gemini' is in the titles of 4 notes",
+   "target": "Projects/Gemini Rollout 2.md"
+  },
+  {
+   "action": "add_tag",
+   "confidence": 0.6,
+   "evidence": {
+    "title_notes": 4
+   },
+   "id": "tag:Projects/Gemini Rollout 3.md#gemini",
+   "payload": {
+    "new": true,
+    "tag": "gemini",
+    "was": []
+   },
+   "reason": "new tag: 'gemini' is in the titles of 4 notes",
+   "target": "Projects/Gemini Rollout 3.md"
+  },
+  {
+   "action": "write_taxonomy",
+   "confidence": 1.0,
+   "evidence": {},
+   "id": "taxonomy:create",
+   "payload": {
+    "tags": 6,
+    "text": "# Tag Taxonomy\n\nGardener's tag vocabulary. Edit freely: `- tag (alias, alias): description` under Tags (aliases are renamed to the tag),\ntags under Never use are never proposed. Gardener reads this note on every `tags` run.\n\n## Tags\n- apollo: 9 notes\n- project: 9 notes\n- rails (rail): 5 notes\n- web: 5 notes\n- meeting-notes (meetingnotes): 4 notes\n- person: 3 notes\n\n## Never use\n"
+   },
+   "reason": "6 tags in use; the note lets you merge aliases and block tags",
+   "target": "Tag Taxonomy.md"
+  }
+ ]
+}
