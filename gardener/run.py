@@ -11,36 +11,12 @@ from pathlib import Path
 from temporalio.client import Client
 from . import preflight
 from .llm import DEFAULT_MODEL
-from .models import DriftConfig
-from .workflows import SLOW_QUEUE, ReorgInput, ReorgPlanWorkflow
+from .models import DriftConfig, ReorgInput
+from .settings import apply_settings, load_settings
+from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
 
 
-def load_config(home: Path) -> dict:
-    """Optional <home>/config.json: {"no_llm_folders": [...], "frontmatter_defaults": {...}, "frontmatter_no_default_folders": [...],
-    "auto_approve": [...]}. Command-line flags add to it."""
-    f = home / "config.json"
-    return json.loads(f.read_text()) if f.exists() else {}
-
-
-def build_input(a: argparse.Namespace) -> ReorgInput:
-    home = Path(a.home).expanduser()
-    conf = load_config(home)
-    return ReorgInput(
-        vault_path=str(Path(a.vault).expanduser()), mode=a.mode,
-        sqlite_path=str(home / "index.db"), ollama_url=a.ollama_url, llm_model=a.llm or "",
-        llm_cache_path=str(home / "verdicts.db") if a.llm else "",
-        state_path=str(home / "state.db"), auto_approve=[*conf.get("auto_approve", []), *a.auto_approve],
-        slack_channel=a.slack_channel or conf.get("slack_channel", ""), sync_check=conf.get("sync_check", True),
-        git_dir=str(home / "snapshots.git") if a.apply else "", min_score=a.min_score,
-        propagate_include_existing=a.include_existing, propagate_quiet_minutes=a.quiet_minutes, propagate_max_notes=a.max_notes,
-        config=DriftConfig(no_llm_folders=[*conf.get("no_llm_folders", []), *a.no_llm_folder],
-                           frontmatter_defaults={**conf.get("frontmatter_defaults", {}), **dict(kv.split("=", 1) for kv in a.fm_default)},
-                           frontmatter_no_default_folders=conf.get("frontmatter_no_default_folders", []),
-                           **{k: conf[k] for k in ("inbox_folders", "reorg_min_confidence", "reorg_min_evidence", "reorg_max_moves",
-                                                   "reorg_hub_backlinks", "reorg_quiet_minutes", "reorg_neighbors") if k in conf}))
-
-
-async def main(argv: list[str]) -> int:
+def make_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("mode", choices=["reorg", "links", "frontmatter", "propagate"])
     ap.add_argument("--vault", required=True)
@@ -57,6 +33,31 @@ async def main(argv: list[str]) -> int:
     ap.add_argument("--quiet-minutes", type=int, default=10)
     ap.add_argument("--max-notes", type=int, default=20)
     ap.add_argument("--skip-preflight", action="store_true")
+    return ap
+
+
+def flags_to_input(a: argparse.Namespace) -> ReorgInput:
+    """The input described by the command-line flags alone (paths under --home), without config.json. Schedules use this:
+    config.json is merged in when each run starts, so it is never baked into the schedule."""
+    home = Path(a.home).expanduser()
+    return ReorgInput(
+        vault_path=str(Path(a.vault).expanduser()), mode=a.mode, home=str(home),
+        sqlite_path=str(home / "index.db"), ollama_url=a.ollama_url, llm_model=a.llm or "",
+        llm_cache_path=str(home / "verdicts.db") if a.llm else "",
+        state_path=str(home / "state.db"), auto_approve=list(a.auto_approve), slack_channel=a.slack_channel,
+        git_dir=str(home / "snapshots.git") if a.apply else "", min_score=a.min_score,
+        propagate_include_existing=a.include_existing, propagate_quiet_minutes=a.quiet_minutes, propagate_max_notes=a.max_notes,
+        config=DriftConfig(no_llm_folders=list(a.no_llm_folder),
+                           frontmatter_defaults=dict(kv.split("=", 1) for kv in a.fm_default)))
+
+
+def build_input(a: argparse.Namespace) -> ReorgInput:
+    """flags + config.json, for a run started by hand (preflight needs the merged values up front)."""
+    return apply_settings(flags_to_input(a), load_settings(a.home))
+
+
+async def main(argv: list[str]) -> int:
+    ap = make_parser()
     a = ap.parse_args(argv)
     uses_llm = bool(a.llm) or a.mode == "propagate"
     if a.mode == "propagate" and not a.llm:

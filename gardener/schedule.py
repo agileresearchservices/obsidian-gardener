@@ -13,7 +13,7 @@ from datetime import timedelta
 from pathlib import Path
 from temporalio.client import (Client, Schedule, ScheduleActionStartWorkflow, ScheduleAlreadyRunningError, ScheduleIntervalSpec,
                                ScheduleOverlapPolicy, SchedulePolicy, ScheduleSpec, ScheduleState, ScheduleUpdate)
-from .run import build_input
+from .run import flags_to_input, make_parser
 from .llm import DEFAULT_MODEL
 from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
 
@@ -26,16 +26,11 @@ PLANS = {
 }
 
 
-def _args(vault: str, home: str, mode: str, llm: bool) -> argparse.Namespace:
-    return argparse.Namespace(vault=vault, home=home, mode=mode, ollama_url="http://localhost:11434", llm=DEFAULT_MODEL if llm else "", apply=True,
-                              min_score=None, include_existing=False, no_llm_folder=[], fm_default=[], auto_approve=[], slack_channel="",
-                              quiet_minutes=10, max_notes=20)
-
-
 def build_schedules(vault: str, home: str = "~/.gardener", *, paused: bool = True) -> dict[str, Schedule]:
     out = {}
     for name, (mode, every, llm) in PLANS.items():
-        inp = build_input(_args(vault, home, mode, llm))
+        inp = flags_to_input(make_parser().parse_args(
+            [mode, "--vault", vault, "--home", home, "--apply", *(["--llm", DEFAULT_MODEL] if llm else [])]))  # config.json is merged in at run time
         note = "created paused" + (": calls the Anthropic API on vault content once enabled" if llm else "")
         out[name] = Schedule(
             action=ScheduleActionStartWorkflow(ReorgPlanWorkflow.run, inp, id=f"{name}-run", task_queue=SLOW_QUEUE),

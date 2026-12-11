@@ -1,0 +1,45 @@
+"""The one place `<home>/config.json` is read and turned into DriftConfig / ReorgInput values.
+
+  {"no_llm_folders": [...], "frontmatter_defaults": {...}, "frontmatter_no_default_folders": [...], "auto_approve": [...],
+   "slack_channel": "C...", "sync_check": false, "inbox_folders": [...], "reorg_min_confidence": 0.6, ...}
+
+Every consumer (a run started by hand, a scheduled run, the Slack bot, the watcher) calls load_settings() when it needs the
+values, not once at startup, so an edit to config.json (above all a new never-send folder) applies from the next run or click."""
+from __future__ import annotations
+import json
+from dataclasses import replace
+from pathlib import Path
+from .models import DriftConfig
+
+REORG_KEYS = ("inbox_folders", "reorg_min_confidence", "reorg_min_evidence", "reorg_max_moves", "reorg_hub_backlinks",
+              "reorg_quiet_minutes", "reorg_neighbors")
+
+
+def load_settings(home: str | Path) -> dict:
+    f = Path(home).expanduser() / "config.json"
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
+def _union(*lists) -> list:
+    return list(dict.fromkeys(x for xs in lists for x in xs))
+
+
+def drift_config(conf: dict, base: DriftConfig | None = None) -> DriftConfig:
+    """`base` (flags given for this run) merged with config.json: lists are unions, flag defaults win over config defaults."""
+    base = base or DriftConfig()
+    return replace(
+        base,
+        no_llm_folders=_union(conf.get("no_llm_folders", []), base.no_llm_folders),
+        frontmatter_defaults={**conf.get("frontmatter_defaults", {}), **base.frontmatter_defaults},
+        frontmatter_no_default_folders=_union(conf.get("frontmatter_no_default_folders", []), base.frontmatter_no_default_folders),
+        **{k: conf[k] for k in REORG_KEYS if k in conf})
+
+
+def apply_settings(inp, conf: dict):
+    """A ReorgInput with config.json merged in. Idempotent."""
+    return replace(
+        inp,
+        config=drift_config(conf, inp.config),
+        auto_approve=_union(conf.get("auto_approve", []), inp.auto_approve),
+        slack_channel=inp.slack_channel or conf.get("slack_channel", ""),
+        sync_check=conf.get("sync_check", inp.sync_check))

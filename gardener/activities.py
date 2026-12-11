@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio, contextvars, functools, os, time, logging
 from pathlib import Path
 from temporalio import activity
-from .models import DriftConfig, PropagationPlan, Proposal
+from .models import DriftConfig, PropagationPlan, Proposal, ReorgInput
+from .settings import apply_settings, load_settings
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
 from .decisions import DecisionStore, drop_rejected
@@ -43,6 +44,14 @@ def heartbeat(*details) -> None:
         activity.heartbeat(*details)
     else:
         loop.call_soon_threadsafe(activity.heartbeat, *details, context=contextvars.copy_context())
+
+
+@activity.defn
+@offload
+def resolve_input_activity(inp: ReorgInput) -> ReorgInput:
+    """Merge <home>/config.json (read now, on the worker's machine) into the run's input, so a scheduled run always uses the
+    current settings, above all the current never-send folders."""
+    return apply_settings(inp, load_settings(inp.home))
 
 
 @activity.defn

@@ -65,7 +65,7 @@ def backoff(poll: float, failures: int) -> float:
 
 async def main(argv: list[str]) -> int:
     from .models import DriftConfig
-    from .run import load_config
+    from .settings import load_settings
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--vault", required=True)
     ap.add_argument("--home", default="~/.gardener")
@@ -74,16 +74,16 @@ async def main(argv: list[str]) -> int:
     ap.add_argument("--quiet", type=float, default=120, help="seconds a new note must be unchanged before acting")
     a = ap.parse_args(argv)
     home, vault = Path(a.home).expanduser(), str(Path(a.vault).expanduser())
-    conf, base = load_config(home), DriftConfig()
-    inbox = conf.get("inbox_folders", base.inbox_folders)
+    base = DriftConfig()
     state, address = home / "watch.json", os.getenv("TEMPORAL_ADDRESS", "localhost:7233")
     seen = set(json.loads(state.read_text())["seen"]) if state.exists() else None
-    print(f"watching {vault} (inbox folders {inbox}, quiet {a.quiet:.0f}s)", flush=True)
+    print(f"watching {vault} (inbox folders {load_settings(home).get('inbox_folders', base.inbox_folders)}, quiet {a.quiet:.0f}s)", flush=True)
     failures = 0
     while True:
         try:
             if not Path(vault).is_dir():           # unmounted or mistyped: do nothing, and never baseline an empty vault
                 raise FileNotFoundError(f"vault not found: {vault}")
+            inbox = load_settings(home).get("inbox_folders", base.inbox_folders)  # re-read each poll: config edits apply at once
             cur = loose_notes(vault, inbox, tuple(base.ignore_dirs), a.rules_note)
             if seen is None:                       # first run: remember what is already there, trigger nothing
                 seen = set(cur)

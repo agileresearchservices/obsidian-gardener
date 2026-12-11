@@ -8,10 +8,10 @@ from temporalio.exceptions import ActivityError, ApplicationError
 with workflow.unsafe.imports_passed_through():
     from .decisions import AUTO_SAFE
     from .slack_notify import is_hidden
-    from .activities import (apply_batch_activity, cancel_judge_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity,
+    from .activities import (apply_batch_activity, cancel_judge_batch_activity, collect_judge_batch_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
                              plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, 
                              settle_activity, snapshot_activity, submit_judge_batch_activity,)
-    from .models import DriftConfig, Proposal
+    from .models import DriftConfig, Proposal, ReorgInput
 
 SLOW_QUEUE = "gardener-slow"
 LLM_QUEUE = "gardener-llm"  # served by workers that hold the Anthropic credentials
@@ -19,35 +19,6 @@ WRITE_QUEUE = "gardener-write"  # served only by the control laptop: the single 
 # No activity retries forever: a stuck one would silently wedge its schedule (overlap SKIP).
 PLAN_RETRY = RetryPolicy(maximum_attempts=3)
 WRITE_RETRY = RetryPolicy(maximum_attempts=5)
-
-
-@dataclass
-class ReorgInput:
-    vault_path: str
-    rules_note: str = "Folder Rules.md"
-    config: DriftConfig | None = None
-    approval_timeout_days: int = 14
-    git_dir: str = ""  # set to also apply approved moves in batches
-    batch_size: int = 5
-    mode: str = "reorg"  # reorg | links | frontmatter | propagate
-    min_score: float | None = None  # None = the search backend's default (sqlite 0.45)
-    max_links_per_note: int = 5
-    search_backend: str = "sqlite"  # sqlite is the search backend; "local" is an in-memory test double
-    sqlite_path: str = "~/.gardener/index.db"  # index file; keep it outside the vault
-    ollama_url: str = "http://localhost:11434"  # embeddings via Ollama; if unreachable the index degrades to FTS5-only (and retries)
-    embed_model: str = "nomic-embed-text"
-    llm_model: str = ""  # set (llm.DEFAULT_MODEL) to have Claude judge each link proposal; "" = heuristics only
-    batch_poll_minutes: int = 5
-    batch_max_wait_hours: int = 25  # batches expire after 24h; give up (keep heuristics) shortly after
-    llm_min_value: int = 4
-    state_path: str = ""  # durable state DB outside the vault: propagation baseline, rejected proposals, decision log ("" = none)
-    slack_channel: str = ""  # channel id, or a member id (U...) for a DM; "" = no Slack notifications (tokens come from the environment, never from here)
-    auto_approve: list[str] = field(default_factory=list)  # action names approved without asking; only mechanical ones are honoured (decisions.AUTO_SAFE)
-    sync_check: bool = True  # False for a vault that is not on iCloud/Dropbox: skip the quiet-period wait between batches (a conflict-copy check still runs)
-    propagate_quiet_minutes: int = 10  # propagate mode: skip notes edited more recently than this (autosave)
-    propagate_max_notes: int = 20  # propagate mode: at most this many changed notes (API calls) per run
-    propagate_include_existing: bool = False  # propagate mode: treat every note as changed on the very first run
-    llm_cache_path: str = ""  # verdict cache file (outside the vault); "" = judge every pair every run
 
 
 @dataclass
@@ -137,6 +108,9 @@ class ReorgPlanWorkflow:
 
     @workflow.run
     async def run(self, inp: ReorgInput) -> list["Proposal"]:
+        if inp.home:  # config.json is read now, not baked into the schedule
+            inp = await workflow.execute_activity(
+                resolve_input_activity, inp, task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=1), retry_policy=PLAN_RETRY)
         if inp.mode == "links":
             await self._index(inp)
             props = await workflow.execute_activity(

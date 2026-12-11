@@ -9,7 +9,7 @@ import asyncio, json, logging, os, sys
 from temporalio.client import Client
 from .decisions import group_label
 from .models import DriftConfig
-from .run import load_config
+from .settings import drift_config, load_settings
 from .slack_notify import build_details_messages, is_hidden, slack_env
 from .workflows import Decision, ReorgPlanWorkflow
 from pathlib import Path
@@ -47,7 +47,9 @@ def resolved_blocks(blocks: list[dict], value: str, text: str) -> list[dict]:
     return out
 
 
-def build_app(env: dict[str, str], temporal, cfg: DriftConfig):
+def build_app(env: dict[str, str], temporal, cfg):
+    """`cfg` is a DriftConfig, or a callable returning one (called per click, so config.json edits apply at once)."""
+    get_cfg = cfg if callable(cfg) else (lambda: cfg)
     from slack_bolt.async_app import AsyncApp
     app = AsyncApp(token=env["SLACK_BOT_TOKEN"])
 
@@ -60,7 +62,7 @@ def build_app(env: dict[str, str], temporal, cfg: DriftConfig):
         action = body["actions"][0]
         wf, group = parse_value(action["value"])
         try:
-            n = await decide(temporal.get_workflow_handle(wf), group, approve, cfg)
+            n = await decide(temporal.get_workflow_handle(wf), group, approve, get_cfg())
             verdict = f"{':white_check_mark: Approved' if approve else ':x: Rejected'} {n} by <@{user}>" if n else "Nothing pending in this group any more"
         except Exception as e:
             log.warning("decision failed: %s", e)
@@ -88,7 +90,7 @@ def build_app(env: dict[str, str], temporal, cfg: DriftConfig):
         msg, channel = body.get("message", {}), body["channel"]["id"]
         try:
             pending = await temporal.get_workflow_handle(wf).query(ReorgPlanWorkflow.pending)
-            ps = [p for p in pending if group_label(p) == group and not is_hidden(p, cfg)]
+            ps = [p for p in pending if group_label(p) == group and not is_hidden(p, get_cfg())]
             posts = build_details_messages(group, ps) if ps else [("Nothing pending in this group any more", [])]
         except Exception as e:
             log.warning("details failed: %s", e)
@@ -106,8 +108,8 @@ async def main() -> int:
         print(f"missing {', '.join(missing)}: put them in ~/.gardener/slack.env (see README)", file=sys.stderr)
         return 1
     from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
-    conf = load_config(Path("~/.gardener").expanduser())
-    cfg = DriftConfig(no_llm_folders=conf.get("no_llm_folders", []))
+    home = Path("~/.gardener").expanduser()
+    cfg = lambda: drift_config(load_settings(home))  # re-read per click: a new never-send folder applies at once
     temporal = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     await AsyncSocketModeHandler(build_app(env, temporal, cfg), env["SLACK_APP_TOKEN"]).start_async()
     return 0
