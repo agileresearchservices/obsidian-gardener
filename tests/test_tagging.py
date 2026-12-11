@@ -174,7 +174,7 @@ def test_rename_proposals_for_variants_in_frontmatter_only():
 def test_taxonomy_aliases_never_use_and_vocabulary():
     ns = [note("A/k.md", ["k8s", "x1"], "x"), note("A/p.md", body="we run postgres in postgres")]
     props = plan_tags(ns, DriftConfig(), taxonomy=parse_taxonomy(TAXONOMY))
-    assert [(p.action, p.payload) for p in props if p.target == "A/k.md"] == [("rename_tag", {"old": "k8s", "new": "kubernetes"})]
+    assert [(p.action, p.payload) for p in props if p.target == "A/k.md"] == [("rename_tag", {"old": "k8s", "new": "kubernetes", "was": ["k8s", "x1"]})]
     # listed tags are vocabulary even when unused; with only one signal (text) nothing is added
     assert not [p for p in props if p.action == "add_tag"]
     ns2 = [note("A/misc.md", body="misc misc misc")]
@@ -247,3 +247,57 @@ def test_useless_vocabulary_tags_are_not_proposed_unless_the_taxonomy_lists_them
     assert "alpha" in {p.payload["tag"] for p in plan_tags(ns, DriftConfig()) if p.action == "add_tag"}
     tax = parse_taxonomy("## Tags\n- misc\n")
     assert "misc" in {p.payload["tag"] for p in plan_tags(ns, DriftConfig(), taxonomy=tax) if p.action == "add_tag"}
+
+
+def test_rejected_proposals_do_not_hold_the_per_run_cap(tmp_path):
+    ns = corpus() + [note("Cust/new3.md", body="Acme renewal. Acme contract.")]
+    cfg = DriftConfig(tag_max_notes=1)                                  # one note per run
+    seen: list[str] = []
+    for _ in range(6):
+        got = [p for p in plan_tags(ns, cfg, skip=set(seen)) if p.action == "add_tag"]
+        if not got:
+            break
+        assert got[0].id not in seen                                    # a rejected proposal never takes the slot again
+        seen.append(got[0].id)
+    assert len(seen) >= 2 and not [p for p in plan_tags(ns, cfg, skip=set(seen)) if p.action == "add_tag"]   # the backlog drained
+
+
+def test_plural_merges_are_guesses_that_never_reach_the_auto_floor_hyphen_ones_do():
+    ns = [note(f"A/n{i}.md", ["rails", "x"], "t") for i in range(4)] + [note("A/r.md", ["rail", "x"], "t")]
+    ns += [note(f"B/n{i}.md", ["meeting-notes"], "t") for i in range(3)] + [note("B/m.md", ["meetingnotes"], "t")]
+    renames = {(p.payload["old"], p.payload["new"]): p for p in plan_tags(ns, DriftConfig()) if p.action == "rename_tag"}
+    plural = next(p for (o, n), p in renames.items() if {o, n} == {"rails", "rail"})
+    assert plural.confidence < 0.9 and "check" in plural.reason                    # asks; the same-tag claim is only a guess
+    assert renames[("meetingnotes", "meeting-notes")].confidence == 0.9
+
+
+def test_a_new_tag_that_is_a_variant_of_an_existing_one_is_not_proposed():
+    ns = [note(f"A/n{i}.md", ["project", "x"], "t") for i in range(6)]
+    ns += [note(f"P/Projects plan {i}.md", [], "t") for i in range(4)]             # "projects" recurs in titles; #project exists
+    assert "projects" not in {p.payload["tag"] for p in plan_tags(ns, DriftConfig()) if p.action == "add_tag"}
+
+
+def test_short_tags_come_from_the_taxonomy_and_accented_tags_survive():
+    ns = [note(f"A/n{i}.md", ["ai", "x"], "t") for i in range(6)] + [note("A/new.md", body="notes on ai and ai again")]
+    assert "ai" not in {p.payload["tag"] for p in plan_tags(ns, DriftConfig()) if p.action == "add_tag"}
+    tax = parse_taxonomy("## Tags\n- ai: artificial intelligence\n")
+    assert "ai" in {p.payload["tag"] for p in plan_tags(ns, DriftConfig(), taxonomy=tax) if p.action == "add_tag"}
+    from gardener.frontmatter import normalize_tag
+    assert normalize_tag("Café") == "café" and normalize_tag("My Tag_1") == "my-tag-1"
+
+
+def test_tags_edited_after_planning_or_carrying_comments_are_not_rewritten(tmp_path):
+    (tmp_path / "n.md").write_text("---\ntags: [ai, ml]\n---\nbody\n")
+    p = Proposal("t", "add_tag", "n.md", "r", {"tag": "kubernetes", "new": False, "was": ["ai", "ml"]})
+    assert apply_add_tag(str(tmp_path), p) == "applied"
+    (tmp_path / "n.md").write_text("---\ntags: [ai]\n---\nbody\n")                  # the user removed #ml after planning
+    p2 = Proposal("t2", "add_tag", "n.md", "r", {"tag": "docker", "new": False, "was": ["ai", "ml"]})
+    assert apply_add_tag(str(tmp_path), p2) == "skipped:changed_since_plan"
+    sibling = Proposal("t3", "add_tag", "n.md", "r", {"tag": "docker", "new": False, "was": ["ai"]})
+    (tmp_path / "n.md").write_text("---\ntags: [ai, kubernetes]\n---\nbody\n")      # a sibling proposal added a tag: still fine
+    assert apply_add_tag(str(tmp_path), sibling) == "applied"
+    for raw in ("tags: [ai] # keep", "tags:\n  - ai # first\n  - ml"):
+        (tmp_path / "n.md").write_text(f"---\n{raw}\n---\nbody\n")
+        assert apply_add_tag(str(tmp_path), Proposal("t4", "add_tag", "n.md", "r", {"tag": "x1y", "new": False})) == "skipped:tags_have_comments"
+    (tmp_path / "n.md").write_text("---\ntags: [ai]\ntitle: C # not on the tags line\n---\nbody\n")
+    assert apply_add_tag(str(tmp_path), Proposal("t5", "add_tag", "n.md", "r", {"tag": "x1y", "new": False})) == "applied"   # a comment on another key is fine

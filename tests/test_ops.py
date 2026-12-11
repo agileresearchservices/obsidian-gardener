@@ -7,10 +7,11 @@ from gardener import schedule, service, snapshot
 
 def test_schedules_are_paused_skip_overlap_and_only_llm_ones_use_the_api():
     s = schedule.build_schedules("/v", "/h")
-    assert set(s) == {"gardener-propagate", "gardener-frontmatter", "gardener-links", "gardener-reorg", "gardener-tags"}
+    assert set(s) == {"gardener-propagate", "gardener-frontmatter", "gardener-links", "gardener-reorg", "gardener-tags", "gardener-summary", "gardener-review"}
     for name, sc in s.items():
         assert sc.state.paused is True and sc.policy.overlap == ScheduleOverlapPolicy.SKIP
         assert sc.action.task_queue == "gardener-slow"
+    s = {n: sc for n, sc in s.items() if n not in ("gardener-summary", "gardener-review")}          # these are not planning runs
     llm = {n for n, sc in s.items() if sc.action.args[0].llm_model}
     assert llm == {"gardener-propagate", "gardener-links"}
     assert s["gardener-propagate"].spec.intervals[0].every == timedelta(minutes=30)

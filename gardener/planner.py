@@ -28,7 +28,7 @@ def parse_never_move(text: str) -> list[str]:
 
 
 def plan_reorg(notes: list[Note], cfg: DriftConfig, allowed: list[str], neighbors=None,
-               never_move: list[str] = (), skip_paths: tuple[str, ...] = ()) -> list[Proposal]:
+               never_move: list[str] = (), skip_paths: tuple[str, ...] = (), skip: frozenset | set = frozenset()) -> list[Proposal]:
     """Triage: loose notes (inbox folders, or the vault root unless a hub) get a destination from three kinds of evidence:
     wikilinks, tags and, when `neighbors(path) -> {path: similarity}` is given, the folders of the most similar notes.
     Private and never-move folders are never a source or a destination."""
@@ -76,10 +76,14 @@ def plan_reorg(notes: list[Note], cfg: DriftConfig, allowed: list[str], neighbor
         dest = allowed_l[dest.lower()]
         if parts[0].lower() == dest.lower() and len(parts) == 2:
             continue                                    # already there
+        if f"move:{n.path}" in skip:
+            continue                                    # rejected or waiting: must not use up a reorg_max_moves slot
         out.append(Proposal(
             id=f"move:{n.path}", action="move", target=n.path,
             reason=f"{counts['links']} links, {counts['tags']} tags, similar-note weight {similar:.1f}: {round(100 * weight / total)}% point to {dest}/",
-            payload={"to": f"{dest}/{parts[-1]}"}, confidence=round(weight / total, 2)))
+            payload={"to": f"{dest}/{parts[-1]}", "evidence": {"links": counts["links"], "tags": counts["tags"], "similar": round(similar, 1)}},
+            confidence=round(weight / total, 2),
+            evidence={"links": counts["links"], "tags": counts["tags"], "similar": round(similar, 1), "share": round(weight / total, 2)}))
     out.sort(key=lambda p: -p.confidence)
     return out[:cfg.reorg_max_moves]
 
@@ -92,9 +96,10 @@ def validate(p: Proposal, allowed: list[str]) -> bool:
     return True
 
 
-def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_note: int = 5) -> list[Proposal]:
+def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_note: int = 5, skip: frozenset | set = frozenset()) -> list[Proposal]:
     """Propose 'Related' links. Guardrails: no self/existing links, score threshold, <= max_per_note per note.
-    (Archived notes never appear: scan_vault skips them.)"""
+    (Archived notes never appear: scan_vault skips them.) `skip` holds reject keys already rejected or waiting: they are passed over
+    BEFORE the per-note cap, so they cannot hold the slots a new candidate should take."""
     out: list[Proposal] = []
     by_title = {x.title.lower(): x.path for x in notes}
     for n in notes:
@@ -103,10 +108,11 @@ def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_not
         for c in searcher.related(n, limit=max_per_note * 3):
             if picked >= max_per_note or c.score < min_score:
                 break
-            if c.target.lower() in existing or c.target.lower() == n.title.lower():
+            if c.target.lower() in existing or c.target.lower() == n.title.lower() or f"link:{n.path}->{c.target}" in skip:
                 continue
             why = ", ".join(f"{k} {v:g}" for k, v in c.signals.items() if v)
             out.append(Proposal(id=f"link:{n.path}->{c.target}", action="add_link", target=n.path,
-                                reason=f"{c.target} looks related ({why})", payload={"link": c.target, "link_path": by_title.get(c.target.lower(), "")}, confidence=c.score))
+                                reason=f"{c.target} looks related ({why})", payload={"link": c.target, "link_path": by_title.get(c.target.lower(), "")}, confidence=c.score,
+                                evidence={"signals": {k: round(v, 3) for k, v in c.signals.items()}, "score": round(c.score, 3), "min_score": min_score}))
             picked += 1
     return out

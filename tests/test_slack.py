@@ -40,7 +40,7 @@ def test_digest_has_titles_and_reasons_but_never_proposed_text():
     assert sn.build_digest_message([], CFG)[0] == "Gardener: nothing waiting for review"
 
 
-def link(src, dst, conf): return Proposal(f"link:{src}->{dst}", "add_link", src, f"{dst} looks related (semantic 0.8)", {"link": dst}, conf)
+def link(src, dst, conf): return Proposal(f"link:{src}->{dst}", "add_link", src, f"{dst} looks related (semantic 0.8)", {"link": dst, "judged": True}, conf)
 def tag(path, t, conf, new=False): return Proposal(f"tag:{path}#{t}", "add_tag", path, "folder 80%", {"tag": t, "new": new}, conf)
 
 
@@ -51,7 +51,8 @@ def test_digest_groups_by_kind_not_by_note_and_offers_one_high_confidence_button
     sections = [b["text"]["text"] for b in blocks if b["type"] == "section"]
     assert sum(t.startswith("*Links* (18 across 7 notes)") for t in sections) == 1       # one row for 18 links, not 18 rows
     assert any(t.startswith("*Links (needs a look)* (1") for t in sections) and any(t.startswith("*Tags* (1") for t in sections)
-    assert any(t.startswith("*Tags (needs a look)* (1") for t in sections)                # a new tag is never high-confidence
+    assert any(t.startswith("*New tag #foo* (1") for t in sections)                       # a new tag gets its own named row, never bulk-high
+    assert any("*#temporal* (1 note)" in t for t in sections) and any("→ Projects/" in t for t in sections)   # rows name the value being decided
     assert any(t.startswith("*Moves* (1)") for t in sections)                             # moves get a bulk row too, outside the top button
     assert len(sections) == 5
     top = blocks[1]["elements"][0]
@@ -64,7 +65,7 @@ def test_remember_digest_supersedes_the_previous_message(tmp_path):
     client = NS(chat_update=lambda **kw: calls.append(kw))
     f = str(tmp_path / "digest.json")
     sn.remember_digest(client, "C1", "1.0", f)
-    assert calls == [] and json.loads((tmp_path / "digest.json").read_text()) == {"channel": "C1", "ts": "1.0"}
+    assert calls == [] and json.loads((tmp_path / "digest.json").read_text()) == {"channel": "C1", "ts": "1.0", "shown": {}, "opened": []}
     sn.remember_digest(client, "C1", "2.0", f)
     assert len(calls) == 1 and calls[0]["ts"] == "1.0" and "superseded" in calls[0]["text"].lower()
     assert json.loads((tmp_path / "digest.json").read_text())["ts"] == "2.0"
@@ -92,9 +93,13 @@ def test_private_folder_proposals_are_summarised_not_named_and_have_no_buttons()
 
 
 def test_caps_groups_and_result_message():
-    props = [Proposal(f"x:{i}", f"custom{i}", f"inbox/n{i}.md", "r", {}) for i in range(12)]   # twelve groups with distinct labels
+    props = [Proposal(f"x:{i}", f"custom{i}", f"inbox/n{i}.md", "r", {}) for i in range(25)]   # 25 groups with distinct labels (risky: all get rows up to the cap)
     _, blocks = sn.build_digest_message(props, DriftConfig())
-    assert sum(1 for b in blocks if b["type"] == "actions") == sn.MAX_GROUPS and "more group(s)" in json.dumps(blocks)
+    assert sum(1 for b in blocks if b["type"] == "actions") == sn.MAX_ROWS and "more group(s)" in json.dumps(blocks) and len(blocks) <= 50
+    many = [link(f"A/n{i}.md", f"T{i}", 0.9) for i in range(3)] + [tag(f"A/t{i}.md", f"t{i}", 0.9) for i in range(3)] + [fm("A/f.md")]
+    moves = [Proposal("move:i/a.md", "move", "i/a.md", "r", {"to": "Projects/a.md"}, 0.9)]
+    groups, rows, _, _ = sn.digest_layout(many + moves, DriftConfig())
+    assert "moves:high" in rows                                                                  # a risky row is never pushed off by ordinary ones
     t, b = sn.build_result_message("wf-4", {"a": "applied", "b": "applied", "c": "skipped:changed_since_plan"}, "")
     assert "2 applied" in t and "1 skipped" in t
     t, b = sn.build_result_message("wf-4", {"tag:a.md#x": "applied", "tag:b.md#x": "applied", "rename:c.md#a->b": "applied", "link:d->e": "skipped:x"}, "")
@@ -153,20 +158,34 @@ async def test_one_click_decides_the_kind_in_every_open_workflow_and_skips_priva
     w1 = FakeHandle([link("People/a.md", "B", 0.9), link("People/b.md", "C", 0.9), link("Payroll and Tax/w4.md", "D", 0.9), add("Hub.md", "m.md")])
     w2 = FakeHandle([link("People/c.md", "E", 0.9), link("People/d.md", "F", 0.4), tag("People/e.md", "temporal", 0.9)])
     t = FakeTemporal({"wf1": w1, "wf2": w2})
-    decided = await bot.decide(t, "links:high", True, CFG)
+    every = w1.pending + w2.pending
+    shown = sn.digest_shown(every, CFG)                                                          # what the posted digest displayed
+    decided, unseen = await bot.decide(t, "links:high", True, CFG, shown["links:high"])
+    assert unseen == 0
     assert sorted(decided) == ["link:People/a.md->B", "link:People/b.md->C", "link:People/c.md->E"]      # private one untouched, low tier untouched
     assert w1.signals[0].ids == ["link:People/a.md->B", "link:People/b.md->C"] and w2.signals[0].ids == ["link:People/c.md->E"]
     assert w1.signals[0].approve is True
     w1.signals.clear(); w2.signals.clear()
-    assert sorted(await bot.decide(t, "all:high", False, CFG)) == sorted(
+    assert sorted((await bot.decide(t, "all:high", False, CFG, shown["all:high"]))[0]) == sorted(
         ["link:People/a.md->B", "link:People/b.md->C", "link:People/c.md->E", "tag:People/e.md#temporal"])  # all bulk kinds, never the addendum
     assert not any(i.startswith("addendum") for h in (w1, w2) for s in h.signals for i in s.ids) and w2.signals[0].approve is False
-    assert await bot.decide(FakeTemporal({}), "links:high", True, CFG) == []
+    assert await bot.decide(FakeTemporal({}), "links:high", True, CFG, shown["links:high"]) == ([], 0)
+
+
+async def test_a_click_decides_only_what_the_digest_showed():
+    w1 = FakeHandle([link("People/a.md", "B", 0.9), link("People/b.md", "C", 0.9)])
+    t = FakeTemporal({"wf1": w1})
+    shown = sn.digest_shown(w1.pending, CFG)["links:high"]
+    w1.pending.append(link("People/late.md", "Z", 0.9))                                           # arrived after the digest was posted
+    decided, unseen = await bot.decide(t, "links:high", True, CFG, shown)
+    assert sorted(decided) == ["link:People/a.md->B", "link:People/b.md->C"] and unseen == 1
+    assert "link:People/late.md->Z" not in w1.signals[0].ids
 
 
 async def test_digest_after_a_click_leaves_out_what_was_just_decided():
     w1 = FakeHandle([link("People/a.md", "B", 0.9), tag("People/e.md", "temporal", 0.9)])
-    text, blocks = await bot.current_digest(FakeTemporal({"wf1": w1}), CFG, {"link:People/a.md->B"}, "Approved 1")
+    text, blocks, shown = await bot.current_digest(FakeTemporal({"wf1": w1}), CFG, {"link:People/a.md->B"}, "Approved 1")
+    assert "link:People/a.md->B" not in json.dumps(shown)
     dump = json.dumps(blocks)
     assert text == "Gardener: 1 proposal waiting for review" and "Approved 1" in dump and "People/a.md" not in dump and "a" in dump
     assert "Tags" in dump and "Links" not in dump
@@ -192,7 +211,8 @@ async def test_notify_digest_merges_other_open_workflows_and_dedupes(monkeypatch
     dump = json.dumps(sent["blocks"])
     assert sent["text"] == "Gardener: 3 proposals waiting for review"            # a, z and one tag: the duplicate tag proposal counts once
     assert "*Links* (2" in dump and "*Tags* (1" in dump
-    assert json.loads((tmp_path / "d.json").read_text()) == {"channel": "C1", "ts": "9.0"}
+    st = json.loads((tmp_path / "d.json").read_text())
+    assert st["channel"] == "C1" and st["ts"] == "9.0" and sorted(st["shown"]["links:high"]) == ["link:People/a.md->B", "link:People/z.md->Z"]
 
 
 def test_slack_preflight_states():

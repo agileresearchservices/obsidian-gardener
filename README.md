@@ -160,13 +160,39 @@ snapshot before every batch makes it reversible. An addendum's confidence is a s
   score rises. Pick floors from `python -m gardener.approve stats` (its "min conf" column is the lowest confidence you have approved).
 - `auto_reject_learn_after: N` (recommended 3): a pattern you keep rejecting (the folder of the note, the tag, the link title, the rename,
   the move destination) with N rejections and no approval stops being proposed. Only your own rejections count (the automatic
-  private-folder ones and timeouts do not). Caution: each rejected item counts, so one bulk Reject of a group can reach N at once; suppressed
+  private-folder ones and timeouts do not). A rejection counts once per approval run, so one bulk Reject is one rejection; suppressed
   proposals are not shown again, so only `release` lifts a pattern in practice.
 - `reject_expired: true` (and `approval_timeout_days`, default 14): a proposal nobody answers in time is rejected for good and remembered,
   instead of expiring and returning at the next run.
 Nothing is silent: when something new is dropped, Slack gets one count-only line ("auto-rejected: 3 add_link (below floor)"),
 `python -m gardener.approve suppressed` lists them with the reason, and `python -m gardener.approve release <key-or-exact-scope> [--dry-run]` (for example
 `add_tag|tag:ai` or `add_link:Notes/x`; substrings and bare actions are refused) forgets a rejection or suppression so it can be proposed again. Auto-reject runs before auto-approve, so a proposal in both ranges is rejected.
+
+**Keeping automation safe** (all in config.json):
+- `automation`: `"on"` (default), `"dry-run"` (log what auto-approve and auto-reject WOULD do, act on nothing; see `approve log`) or `"off"`.
+  It wins over any schedule flag, so editing config.json is always enough to stop it.
+- `auto_max_per_run` (20): most proposals one run may auto-approve per action; the rest wait for you.
+- `auto_spot_check_percent` (10): this share of otherwise auto-approvable proposals still asks you, so precision above the floor keeps being measured.
+- `auto_calibrate` (off): an action auto-approves only once YOUR decisions prove it (95% Wilson lower bound on your approval rate, 20+ decisions),
+  at no lower than that confidence. `python -m gardener.approve calibrate` shows the table. Moves also need evidence: 3+ units from 2+ kinds.
+- Audit: `approve log [--since 7d] [--all]` lists every automatic action (path, confidence); `approve summary` counts them; the weekly
+  `gardener-summary` schedule posts one count-only Slack line. `approve why <key-or-note>` shows the evidence, score, scopes and review
+  behind any proposal. Planner evidence is numbers only, never note text.
+- Undo: `python -m gardener.undo --list`, then `python -m gardener.undo <sha>` shows what undoing that batch would do, `--apply` does it
+  (only files still exactly as the batch left them; it snapshots first, so it can itself be undone).
+- `review_rejections` (off): the `gardener-review` schedule / `approve review` has an LLM annotate YOUR rejections with a likely gap
+  (weak signal, generic tag, wrong scope...) and a suggestion. Advice only, shown by `approve why`, never sent to Slack except as a count.
+  It sends titles, tags and short excerpts of notes involved, never anything under `no_llm_folders`.
+- `search_attributes` (off): runs get `GardenerJob`, `GardenerAction`, `GardenerOutcome` search attributes (the worker registers them),
+  so `temporal workflow list --query 'GardenerOutcome="suppressed-floor"'` works.
+- `python -m gardener.approve reset <planning-workflow-id>` re-runs a finished planning run from just before its first planning step.
+  It refuses while the run or its approval is still open. Usually `python -m gardener.run <mode>` is simpler.
+
+Digest buttons decide exactly the proposals the message displayed (a later arrival is left for the next digest and the reply says so).
+Low-confidence rows and brand-new tags show Approve only after you open their Details; brand-new tags have one row each, rows name the
+tag, rename or folder, and moves, addenda and new tags always get a row. A plural rename (`rails` to `rail`) is a guess: it scores 0.7 and
+always asks. Learning counts a rejection once per approval run (one bulk Reject is one rejection), by value (the tag, rename, link title or
+destination), and planners skip already-rejected proposals BEFORE their per-run caps so a backlog drains.
 `sync_check` (default true) waits for a quiet period between apply batches, which is only needed for a vault synced by
 iCloud/Dropbox. Set it to `false` for a local-only vault: the wait is skipped, but a new conflict copy still halts the apply.
 

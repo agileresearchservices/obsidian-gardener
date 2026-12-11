@@ -1,3 +1,4 @@
+import time
 import asyncio, uuid
 import pytest
 from temporalio.testing import WorkflowEnvironment
@@ -66,7 +67,11 @@ def test_auto_ok_needs_opt_in_a_mechanical_action_the_confidence_floor_and_no_ne
     assert not auto_ok(_p("add_link", 1.0, link="b"), ["add_link"])                              # no judged marker: the LLM judge never kept it
     unjudged = _p("add_link", 1.0, link="b"); unjudged.reason = "B looks related (semantic 0.8) (unjudged)"
     assert not auto_ok(unjudged, ["add_link"])                                                   # the LLM judge never saw it
-    assert auto_ok(_p("move", 0.9, to="X/a.md"), ["move"]) and not auto_ok(_p("move", 0.89, to="X/a.md"), ["move"])
+    ev = {"links": 2, "tags": 1, "similar": 0}
+    assert auto_ok(_p("move", 0.9, to="X/a.md", evidence=ev), ["move"]) and not auto_ok(_p("move", 0.89, to="X/a.md", evidence=ev), ["move"])
+    assert not auto_ok(_p("move", 1.0, to="X/a.md"), ["move"])                                   # no evidence recorded
+    assert not auto_ok(_p("move", 1.0, to="X/a.md", evidence={"links": 1, "tags": 0, "similar": 0}), ["move"])      # one wikilink is not enough
+    assert not auto_ok(_p("move", 1.0, to="X/a.md", evidence={"links": 4, "tags": 0, "similar": 0}), ["move"])      # nor is one kind of evidence
     assert auto_ok(_p("add_addendum", 0.9, text="t"), ["add_addendum"]) and not auto_ok(_p("add_addendum", 0.7, text="t"), ["add_addendum"])
     assert not auto_ok(_p("write_taxonomy", 1.0, text="t"), ["write_taxonomy"])                  # creating a note always needs a click
     assert auto_ok(_p("add_tag", 0.7, tag="x"), ["add_tag"], {"add_tag": 0.6})                  # config can lower a floor
@@ -76,10 +81,12 @@ def test_auto_ok_needs_opt_in_a_mechanical_action_the_confidence_floor_and_no_ne
 
 def test_digest_keys_group_by_kind_and_tier_not_by_note():
     from gardener.decisions import digest_key, digest_label, key_matches
-    l1, l2 = _p("add_link", 0.9, link="b"), _p("add_link", 0.5, link="c")
+    l1, l2 = _p("add_link", 0.9, link="b", judged=True), _p("add_link", 0.5, link="c", judged=True)
     l1.target, l2.target = "a.md", "z.md"
-    assert digest_key(l1) == digest_key(_p("add_link", 0.95, link="q")) == "links:high" and digest_key(l2) == "links:low"
-    assert digest_key(_p("add_tag", 0.99, tag="x", new=True)) == "tags:low"                    # a new tag is never "high"
+    assert digest_key(l1) == digest_key(_p("add_link", 0.95, link="q", judged=True)) == "links:high" and digest_key(l2) == "links:low"
+    assert digest_key(_p("add_link", 0.99, link="q")) == "links:low"                              # the judge never kept it: never "high"
+    assert digest_key(_p("add_tag", 0.99, tag="x", new=True)) == "newtag:x"                      # a new tag is decided one tag at a time, never bulk-high
+    assert digest_label("newtag:x") == "New tag #x"
     assert digest_key(_p("move", 1.0, to="Projects/a.md")) == "moves:high" and digest_key(_p("add_addendum", 0.5, text="t")) == "addenda:low"
     assert digest_key(_p("write_taxonomy", 1.0, text="t")) == "g:create a.md"
     assert key_matches("all:high", l1) and not key_matches("all:high", l2)
@@ -125,8 +132,9 @@ async def test_workflow_auto_approves_opted_in_renames_but_leaves_other_proposal
         (v / f"Cust/n{i}.md").write_text("---\ntags: [customer, acme]\n---\ncall\n")
     (v / "Cust/new.md").write_text("Acme renewal. Acme contract.\n")                       # -> add_tag acme (not opted in: waits)
     for i in range(3):
-        (v / f"Other/m{i}.md").write_text("---\ntags: [meeting, team]\n---\nx\n")
-    (v / "Other/v.md").write_text("---\ntags: [meetings, team]\n---\nx\n")                  # -> rename_tag meetings->meeting (0.9, opted in)
+        (v / f"Other/m{i}.md").write_text("---\ntags: [meeting-notes, team]\n---\nx\n")
+    (v / "Other/v.md").write_text("---\ntags: [meetingnotes, team]\n---\nx\n")              # -> rename_tag meetingnotes->meeting-notes (hyphen variant: 0.9, opted in)
+    (v / "Other/w.md").write_text("---\ntags: [teams, meeting-notes]\n---\nx\n")             # -> teams->team is a plural guess: 0.7, always waits
     try:
         env = await WorkflowEnvironment.start_time_skipping()
     except Exception as e:
@@ -139,11 +147,12 @@ async def test_workflow_auto_approves_opted_in_renames_but_leaves_other_proposal
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
             h = await start_plan(env, inp)
             pend = await h.query(ApprovalWorkflow.pending)
-            assert [(p.action, p.payload["tag"]) for p in pend] == [("add_tag", "acme")]    # the rename was approved without asking
-            await h.signal(ApprovalWorkflow.decide, Decision([pend[0].id], True))
+            assert sorted((p.action, p.payload.get("tag") or p.payload["old"]) for p in pend) == [("add_tag", "acme"), ("rename_tag", "teams")]   # the hyphen rename was approved without asking; the plural guess waits
+            await h.signal(ApprovalWorkflow.decide, Decision([p.id for p in pend if p.action == "add_tag"], True))
             approved = await asyncio.wait_for(h.result(), 30)
     assert sorted(p.action for p in approved) == ["add_tag", "rename_tag"]
-    assert "tags: [meeting, team]" in (v / "Other/v.md").read_text() and "acme" in (v / "Cust/new.md").read_text()
+    assert "tags: [meeting-notes, team]" in (v / "Other/v.md").read_text() and "acme" in (v / "Cust/new.md").read_text()
+    assert "tags: [teams, meeting-notes]" in (v / "Other/w.md").read_text()                              # the plural guess was not applied
 
 
 # ---------------------------------------------------------------- auto-reject
@@ -163,10 +172,10 @@ def test_floor_rejects_strictly_below_and_only_for_listed_actions():
 
 def test_scopes_name_the_pattern_of_each_action():
     from gardener.decisions import scopes
-    assert scopes(_prop("add_link", "Articles/Sub/Deep/x.md", link="Bob")) == ["add_link|folder:Articles/Sub", "add_link|link:bob"]
-    assert scopes(_prop("add_tag", "x.md", tag="temporal")) == ["add_tag|folder:(vault root)", "add_tag|tag:temporal"]
-    assert scopes(_prop("rename_tag", "A/x.md", old="a", new="b"))[1] == "rename_tag|a->b"
-    assert scopes(_prop("move", "inbox/x.md", to="Projects/Paid Once/x.md"))[1] == "move|to:Projects/Paid Once"
+    assert scopes(_prop("add_link", "Articles/Sub/Deep/x.md", link="Bob")) == ["add_link|link:bob"]     # the value, not where the note lives
+    assert scopes(_prop("add_tag", "x.md", tag="temporal")) == ["add_tag|tag:temporal"]
+    assert scopes(_prop("rename_tag", "A/x.md", old="a", new="b")) == ["rename_tag|a->b"]
+    assert scopes(_prop("move", "inbox/x.md", to="Projects/Paid Once/x.md")) == ["move|to:Projects/Paid Once"]
     assert scopes(_prop("set_frontmatter", "A/x.md", set={}))[0] == "set_frontmatter|folder:A"
 
 
@@ -180,17 +189,31 @@ def test_a_pattern_is_learned_after_n_human_rejections_and_lifted_by_one_approva
     from gardener.decisions import auto_reject_reason
     cfg = DriftConfig(no_llm_folders=["Payroll"])
     st = DecisionStore(str(tmp_path / "s.db"))
-    for i in range(2):
-        _rec(st, "add_link", f"Articles/n{i}.md", "rejected", link=f"T{i}")
-    probe = _prop("add_link", "Articles/new.md", 0.9, link="Z")
+    for i in range(2):                                                                             # two separate reviews rejected links to "Dup"
+        _rec(st, "add_link", f"Articles/n{i}.md", "rejected", link="Dup"); time.sleep(0.01)
+    probe = _prop("add_link", "Elsewhere/new.md", 0.9, link="Dup")
     assert auto_reject_reason(probe, None, st.scope_counts(cfg), 3) == ""                          # 2 rejections: not yet
-    _rec(st, "add_link", "Articles/n9.md", "rejected", link="T9")
+    _rec(st, "add_link", "Articles/n9.md", "rejected", link="Dup")
     reason = auto_reject_reason(probe, None, st.scope_counts(cfg), 3)
-    assert reason.startswith("learned: 3 similar rejected, none approved (add_link|folder:Articles)")
+    assert reason.startswith("learned: 3 similar rejected, none approved (add_link|link:dup)")
     assert auto_reject_reason(probe, None, st.scope_counts(cfg), 0) == ""                          # off unless configured
-    assert auto_reject_reason(_prop("add_link", "Projects/p.md", 0.9, link="Z"), None, st.scope_counts(cfg), 3) == ""   # other folders unaffected
-    _rec(st, "add_link", "Articles/ok.md", "approved", link="Y")
+    assert auto_reject_reason(_prop("add_link", "Articles/p.md", 0.9, link="Other"), None, st.scope_counts(cfg), 3) == ""   # other links unaffected
+    _rec(st, "add_link", "Articles/ok.md", "approved", link="Dup")
     assert auto_reject_reason(probe, None, st.scope_counts(cfg), 3) == ""                          # one approval lifts it
+
+
+def test_one_bulk_reject_is_one_rejection_not_one_per_note(tmp_path):
+    from gardener.decisions import auto_reject_reason
+    cfg = DriftConfig()
+    st = DecisionStore(str(tmp_path / "s.db"))
+    batch = []
+    for i in range(25):                                                                            # one click rejected "add #x" on 25 notes
+        p = _prop("add_tag", f"A/n{i}.md", 0.7, tag="meeting-notes"); p.status = "rejected"; p.id = f"tag:A/n{i}.md#meeting-notes"
+        batch.append(p)
+    st.record(batch)
+    assert st.scope_counts(cfg)["add_tag|tag:meeting-notes"] == (1, 0)
+    assert auto_reject_reason(_prop("add_tag", "A/other.md", 0.9, tag="meeting-notes"), None, st.scope_counts(cfg), 3) == ""
+    assert auto_reject_reason(_prop("add_tag", "A/other.md", 0.9, tag="kubernetes"), None, st.scope_counts(cfg), 3) == ""
 
 
 def test_learning_ignores_private_folder_rejections_and_stale_ones(tmp_path):

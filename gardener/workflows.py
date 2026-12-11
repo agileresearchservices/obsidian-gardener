@@ -7,12 +7,13 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
-    from .decisions import auto_ok
+    from .decisions import AUTO_FLOOR, auto_ok, reject_key, spot_check
     from .slack_notify import is_hidden
-    from .activities import (apply_batch_activity, auto_reject_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
+    from .activities import (apply_batch_activity, auto_reject_activity, review_rejections_activity, calibrated_floors_activity, log_would_auto_activity, weekly_summary_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
                              plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, plan_tags_activity,
                              settle_activity, snapshot_activity, submit_judge_batch_activity,)
     from .models import DriftConfig, Proposal, ReorgInput
+    from . import attributes
 
 SLOW_QUEUE = "gardener-slow"
 LLM_QUEUE = "gardener-llm"  # served by workers that hold the Anthropic credentials
@@ -43,6 +44,7 @@ class ApprovalWorkflow:
 
     def __init__(self) -> None:
         self._props: dict[str, "Proposal"] = {}
+        self._cfg = None
 
     @workflow.signal
     def decide(self, d: Decision) -> None:
@@ -55,9 +57,16 @@ class ApprovalWorkflow:
     def pending(self) -> list["Proposal"]:
         return [p for p in self._props.values() if p.status == "pending"]
 
+    @workflow.query
+    def visible(self) -> list["Proposal"]:
+        """Pending proposals Slack may show, judged with THIS workflow's own config (a CLI-only never-send folder included)."""
+        cfg = self._cfg or DriftConfig()
+        return [p for p in self._props.values() if p.status == "pending" and not is_hidden(p, cfg)]
+
     @workflow.run
     async def run(self, a: ApprovalInput) -> list["Proposal"]:
         inp, props, auto = a.inp, a.proposals, a.auto_ids
+        self._cfg = inp.config
         self._props = {p.id: p for p in props}
         waiting = [p for p in props if p.status == "pending"]
         notified = False
@@ -89,6 +98,10 @@ class ApprovalWorkflow:
                                                    f"{gone} proposal(s) with no decision for {inp.approval_timeout_days} days were auto-rejected", "info"],
                     task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
         approved = [p for p in self._props.values() if p.status == "approved"]
+        if inp.search_attributes and workflow.patched("search-attrs"):  # patched: approvals stay open for days across deploys
+            decided = sorted({"approved" if p.status == "approved" else "rejected" if p.status in ("rejected", "private_rejected") else p.status
+                              for p in self._props.values()} - {"pending"})
+            workflow.upsert_search_attributes([attributes.OUTCOMES.value_set(decided)])
         if inp.state_path:
             await workflow.execute_activity(
                 record_decisions_activity, args=[inp.state_path, list(self._props.values()), auto],
@@ -193,7 +206,7 @@ class ReorgPlanWorkflow:
             props = await workflow.execute_activity(
                 plan_links_activity, args=[inp.vault_path, inp.config or DriftConfig(),
                                            inp.min_score, inp.max_links_per_note,
-                                           inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model],
+                                           inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model, inp.state_path, float(inp.approval_timeout_days)],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30), retry_policy=PLAN_RETRY)
             if inp.llm_model and props:
                 props = await self._judge(inp, props)
@@ -206,16 +219,16 @@ class ReorgPlanWorkflow:
         elif inp.mode == "tags":
             await self._index(inp)
             props = await workflow.execute_activity(
-                plan_tags_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path],
+                plan_tags_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path, inp.state_path, float(inp.approval_timeout_days)],
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=PLAN_RETRY)
         else:
             await self._index(inp)
             reorg_args = [inp.vault_path, inp.rules_note, inp.config or DriftConfig()]
-            if inp.sqlite_path:  # reorg also uses the index for similar-note evidence
-                reorg_args.append(inp.sqlite_path)
+            reorg_args += [inp.sqlite_path, inp.state_path, float(inp.approval_timeout_days)]  # index for similar-note evidence; state for the pre-cap skip
             props = await workflow.execute_activity(
                 plan_reorg_activity, args=reorg_args,
                 task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=PLAN_RETRY)
+        suppressed_kinds: list[str] = []
         if inp.state_path and props:
             props = await workflow.execute_activity(
                 filter_rejected_activity, args=[inp.state_path, props],
@@ -224,23 +237,54 @@ class ReorgPlanWorkflow:
                 props = await workflow.execute_activity(
                     filter_pending_activity, args=[inp.state_path, props, float(inp.approval_timeout_days)],
                     task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
-            if props and (inp.auto_reject_below or inp.auto_reject_learn_after > 0):  # below a floor, or a pattern the user keeps rejecting
+            if props and inp.automation != "off" and (inp.auto_reject_below or inp.auto_reject_learn_after > 0):  # below a floor, or a pattern the user keeps rejecting
                 res = await workflow.execute_activity(
-                    auto_reject_activity, args=[inp.state_path, inp.config or DriftConfig(), props, inp.auto_reject_below, inp.auto_reject_learn_after],
+                    auto_reject_activity, args=[inp.state_path, inp.config or DriftConfig(), props, inp.auto_reject_below, inp.auto_reject_learn_after,
+                                                inp.automation == "dry-run"],
                     task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
                 props = res.kept
+                suppressed_kinds = list(res.new)
                 if res.new and inp.slack_channel:  # counts only: newly dropped ones are announced once, never named
                     await workflow.execute_activity(
                         notify_warning_activity, args=[inp.slack_channel, workflow.info().workflow_id,
-                                                       "auto-rejected: " + ", ".join(f"{n} {k}" for k, n in sorted(res.new.items()))
+                                                       ("would auto-reject (dry-run): " if inp.automation == "dry-run" else "auto-rejected: ")
+                                                       + ", ".join(f"{n} {k}" for k, n in sorted(res.new.items()))
                                                        + " (`python -m gardener.approve suppressed` lists them)", "info"],
                         task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
         if not props:
             return []
-        auto = [p.id for p in props if not is_hidden(p, inp.config or DriftConfig()) and auto_ok(p, inp.auto_approve, inp.auto_approve_min_confidence)]
+        floors = dict(inp.auto_approve_min_confidence)
+        allowed_actions = list(inp.auto_approve)
+        if inp.auto_calibrate and inp.state_path and inp.automation != "off":  # only actions your own decisions have proven, at least at their proven confidence
+            proven = await workflow.execute_activity(
+                calibrated_floors_activity, args=[inp.state_path, list(inp.auto_approve)],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+            allowed_actions = [a for a in inp.auto_approve if a in proven]
+            floors = {**{a: max(proven[a], floors.get(a, AUTO_FLOOR.get(a, 0.0))) for a in proven}}
+        auto_all = [] if inp.automation == "off" else [
+            p for p in props if not is_hidden(p, inp.config or DriftConfig()) and auto_ok(p, allowed_actions, floors)
+            and not spot_check(reject_key(p), inp.auto_spot_check_percent)]
+        taken: dict[str, int] = {}
+        capped: list[Proposal] = []
+        for p in sorted(auto_all, key=lambda x: (-x.confidence, x.id)):  # a per-run cap per action: the rest wait for a human
+            if taken.get(p.action, 0) < inp.auto_max_per_run:
+                taken[p.action] = taken.get(p.action, 0) + 1
+                capped.append(p)
+        if inp.automation == "dry-run":                       # log what would have been auto-approved; approve nothing
+            if inp.state_path and capped:
+                await workflow.execute_activity(
+                    log_would_auto_activity, args=[inp.state_path, capped],
+                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+            capped = []
+        auto = [p.id for p in capped]
         for p in props:
             if p.id in auto:
                 p.status = "approved"
+        if inp.search_attributes:                              # filterable in the Temporal UI: job, actions, what automation did
+            outcomes = sorted({*(["auto-approved"] if auto else []), *(["needs-review"] if len(auto) < len(props) else []),
+                               *(["suppressed-floor" if "below floor" in k else "suppressed-learned" for k in suppressed_kinds])})
+            workflow.upsert_search_attributes([attributes.JOB.value_set(inp.mode), attributes.ACTIONS.value_set(sorted({p.action for p in props})),
+                                               attributes.OUTCOMES.value_set(outcomes)])
         approval_id = f"{workflow.info().workflow_id}-approve"
         if inp.state_path:  # registered before the child starts, so the next planning run can't re-propose these in the gap
             await workflow.execute_activity(
@@ -250,6 +294,42 @@ class ReorgPlanWorkflow:
             ApprovalWorkflow.run, ApprovalInput(inp, props, auto), id=approval_id, task_queue=SLOW_QUEUE,
             parent_close_policy=ParentClosePolicy.ABANDON)
         return props
+@dataclass
+class SummaryInput:
+    home: str  # state.db and the Slack channel are read from here when the run starts, so nothing is baked into the schedule
+    days: int = 7
+
+
+@workflow.defn
+class WeeklySummaryWorkflow:
+    """Posts one count-only Slack line: what the automation did in the last week (auto-approved, suppressed, stale, your decisions)."""
+
+    @workflow.run
+    async def run(self, a: SummaryInput) -> str:
+        return await workflow.execute_activity(
+            weekly_summary_activity, args=[a.home, a.days],
+            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+
+
+@dataclass
+class ReviewInput:
+    home: str
+    vault_path: str
+    limit: int = 20
+
+
+@workflow.defn
+class ReviewRejectionsWorkflow:
+    """Annotates your rejections with a likely gap (opt-in via `review_rejections` in config.json, read when it runs). Runs on the
+    queue of the worker that holds the Anthropic key; advice only, it changes nothing."""
+
+    @workflow.run
+    async def run(self, a: ReviewInput) -> dict[str, int]:
+        return await workflow.execute_activity(
+            review_rejections_activity, args=[a.home, a.vault_path, a.limit],
+            task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=20), retry_policy=RetryPolicy(maximum_attempts=2))
+
+
 @dataclass
 class ApplyInput:
     vault_path: str

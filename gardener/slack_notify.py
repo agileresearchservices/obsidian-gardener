@@ -4,17 +4,17 @@ Disclosure rule (decided with the user): titles, the action and a short one-line
 note content, and nothing about notes in `no_llm_folders`; those proposals are summarised as a count and can only be
 decided in the CLI. Tokens come from the environment or ~/.gardener/slack.env (never from chat or the repo)."""
 from __future__ import annotations
-import json, logging, os
-from collections import Counter
+import contextlib, fcntl, json, logging, os
+from collections import Counter, defaultdict
 from pathlib import Path
-from .decisions import HIGH_BUTTON_KINDS, KIND_ORDER, digest_key, digest_label, group_label
+from .decisions import HIGH_BUTTON_KINDS, KIND_ORDER, RISKY_KINDS, digest_key, digest_label, group_label, needs_review_first
 from .models import DriftConfig, Proposal
 from .privacy import is_private
 
 log = logging.getLogger(__name__)
 ENV_FILE = "~/.gardener/slack.env"
 DIGEST_FILE = "~/.gardener/digest.json"  # where the live digest message is (channel id + ts), so a newer one can supersede it
-MAX_GROUPS, MAX_REASON, TEXT_BUDGET = 8, 140, 2800
+MAX_GROUPS, MAX_ROWS, MAX_REASON, TEXT_BUDGET = 8, 18, 140, 2800  # ordinary rows are limited to MAX_GROUPS; risky ones (moves, addenda, new tags) always show, up to MAX_ROWS
 
 
 def slack_env(path: str = ENV_FILE) -> dict[str, str]:
@@ -60,11 +60,31 @@ def _short(s: str) -> str:
     return s if len(s) <= MAX_REASON else s[:MAX_REASON - 1] + "…"
 
 
+def _value_parts(ps: list[Proposal]) -> list[str] | None:
+    """For tags, renames and moves the row names the VALUE being decided (which tag, which rename, which folder), then the notes."""
+    by: dict[str, list[str]] = defaultdict(list)
+    for p in ps:
+        d = p.payload
+        if p.action == "add_tag":
+            by[f"#{d.get('tag', '?')}"].append(_title(p.target))
+        elif p.action == "rename_tag":
+            by[f"#{d.get('old', '?')} → #{d.get('new', '?')}"].append(_title(p.target))
+        elif p.action == "move":
+            by["→ " + (d.get("to", "?").rsplit("/", 1)[0] + "/" if "/" in d.get("to", "") else "vault root")].append(_title(p.target))
+        else:
+            return None
+    return [f"• *{v}* ({len(ts)} note{'s' * (len(ts) != 1)}): " + ", ".join(ts[:12]) + (f", …+{len(ts) - 12}" if len(ts) > 12 else "")
+            for v, ts in sorted(by.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
+
+
 def _group_body(ps: list[Proposal], budget: int = TEXT_BUDGET) -> str:
     """Every title in the group, as many as fit Slack's text limit. A group whose proposals all share one reason
     shows that reason once and lists the titles compactly; otherwise one line per proposal."""
     reasons = {_short(p.reason) for p in ps}
-    if len(reasons) == 1 and len(ps) > 1:
+    vp = _value_parts(ps)
+    if vp is not None:
+        head, parts, sep, fmt = "", vp, "\n", (lambda x: x)
+    elif len(reasons) == 1 and len(ps) > 1:
         head, parts = f"_{next(iter(reasons))}_\n", [_title(p.target) for p in ps]
         sep, fmt = ", ", lambda x: x
     else:
@@ -118,44 +138,67 @@ def _button(text: str, action_id: str, key: str, style: str = "") -> dict:
     return {**b, "style": style} if style else b
 
 
-def build_digest_message(pending: list[Proposal], cfg: DriftConfig, note: str = "") -> tuple[str, list[dict]]:
-    """ONE message for everything waiting, from every open approval workflow. Proposals are grouped by kind (all links
-    together, not one row per note) and split by confidence, so the usual decision is one click per kind, or one click for
-    everything high-confidence. Moves, addenda and the like keep one row per group. Buttons carry only a key
-    (decisions.digest_key); the bot applies it to every open approval workflow."""
+def digest_layout(pending: list[Proposal], cfg: DriftConfig) -> tuple[dict[str, list[Proposal]], list[str], list[str], int]:
+    """(groups by digest key, the keys that get a row, the keys the all-high button covers, how many proposals are private).
+    Risky kinds (moves, addenda, new tags, the taxonomy note) always get a row; ordinary ones fill the remaining MAX_GROUPS."""
     vis, hidden = split_visible(pending, cfg)
-    high = cfg.digest_high_confidence
     groups: dict[str, list[Proposal]] = {}
     for p in vis:
-        groups.setdefault(digest_key(p, high), []).append(p)
+        groups.setdefault(digest_key(p, cfg.digest_high_confidence), []).append(p)
+
+    def risky(k: str) -> bool:
+        return k.startswith("g:") or k.split(":", 1)[0] in RISKY_KINDS
 
     def rank(k: str):
         if k.startswith("g:"):
             return (1, 0, 0, -len(groups[k]), k)
-        kind, tier = k.split(":")
+        kind, tier = k.split(":", 1)
         return (0, KIND_ORDER.index(kind), tier != "high", 0, k)
 
     ordered = sorted(groups, key=rank)
+    plain = [k for k in ordered if not risky(k)][:MAX_GROUPS]
+    rows = [k for k in ordered if risky(k)][:MAX_ROWS - len(plain)] + plain
+    rows = sorted(rows, key=rank)
+    bulk_high = [k for k in rows if not k.startswith("g:") and k.endswith(":high") and k.split(":")[0] in HIGH_BUTTON_KINDS]
+    return groups, rows, bulk_high, hidden
+
+
+def digest_shown(pending: list[Proposal], cfg: DriftConfig) -> dict[str, list[str]]:
+    """{button key: ids of the proposals that row (or the all-high button) displays}. A click decides exactly these, no more."""
+    groups, rows, bulk_high, _ = digest_layout(pending, cfg)
+    shown = {k: [p.id for p in groups[k]] for k in rows}
+    if len(bulk_high) >= 2:
+        shown["all:high"] = [p.id for k in bulk_high for p in groups[k]]
+    return shown
+
+
+def build_digest_message(pending: list[Proposal], cfg: DriftConfig, note: str = "", opened: frozenset | set = frozenset()) -> tuple[str, list[dict]]:
+    """ONE message for everything waiting, from every open approval workflow. Proposals are grouped by kind (all links
+    together, not one row per note) and split by confidence; rows name the value being decided (the tag, the rename, the folder).
+    Low-confidence rows and brand-new tags show Approve only after their Details were opened (`opened`). Buttons carry a key;
+    what a click decides is the id set recorded for this message (digest_shown), not whatever matches at click time."""
+    groups, rows, bulk_high, hidden = digest_layout(pending, cfg)
     text = f"Gardener: {len(pending)} proposal{'s' * (len(pending) != 1)} waiting for review" if pending else "Gardener: nothing waiting for review"
     blocks: list[dict] = [{"type": "header", "text": {"type": "plain_text", "text": text[:150]}}]
     if note:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": note[:2900]}]})
-    bulk_high = [k for k in ordered if not k.startswith("g:") and k.endswith(":high") and k.split(":")[0] in HIGH_BUTTON_KINDS]
     n_high = sum(len(groups[k]) for k in bulk_high)
     if len(bulk_high) >= 2:
         blocks.append({"type": "actions", "elements": [_button(f"Approve all high-confidence ({n_high})", "gardener_approve", "all:high", "primary")]})
-    for k in ordered[:MAX_GROUPS]:
+    for k in rows:
         ps = groups[k]
         notes_n = len({p.target for p in ps})
         label = digest_label(k)
         head = f"*{label}* ({len(ps)}" + (f" across {notes_n} notes)" if k[:2] != "g:" and notes_n < len(ps) else ")")
+        guarded = needs_review_first(k) and k not in opened
+        buttons = ([_button(f"Approve {len(ps)}", "gardener_approve", k, "primary")] if not guarded else []) + \
+            [_button("Reject", "gardener_reject", k, "danger"), _button("Details" + (" (to approve)" if guarded else ""), "gardener_details", k)]
         blocks += [{"type": "section", "text": {"type": "mrkdwn", "text": (head + "\n" + _group_body(ps))[:2900]}},
-                   {"type": "actions", "elements": [_button(f"Approve {len(ps)}", "gardener_approve", k, "primary"),
-                                                     _button("Reject", "gardener_reject", k, "danger"),
-                                                     _button("Details", "gardener_details", k)]}]
+                   {"type": "actions", "elements": buttons}]
     notes = []
-    if len(ordered) > MAX_GROUPS:
-        notes.append(f"{len(ordered) - MAX_GROUPS} more group(s): `python -m gardener.approve list <workflow-id>`")
+    left = len(groups) - len(rows)
+    if left > 0:
+        notes.append(f"{left} more group(s) not shown here: `python -m gardener.approve list <workflow-id>`")
     if hidden:
         notes.append(f"{hidden} proposal(s) touch private folders: not shown here, rejected automatically (never sent to Slack)")
     if notes:
@@ -193,19 +236,54 @@ def build_warning_message(wf_id: str, text: str, style: str = "warning") -> tupl
                                          {"type": "context", "elements": [{"type": "mrkdwn", "text": f"workflow `{wf_id}`"}]}]
 
 
-def remember_digest(client, channel_id: str, ts: str, path: str = "") -> None:
-    """Record where the live digest is and turn the previous one into a one-line "superseded" note, so only the newest
-    message has buttons. Best effort: a failure here never matters to the caller."""
-    f = Path(path or DIGEST_FILE).expanduser()
+@contextlib.contextmanager
+def _locked(path: Path):
+    """An exclusive lock for the read-modify-write of digest.json: two jobs posting at once must not both supersede the same message."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(str(path) + ".lock", "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lf, fcntl.LOCK_UN)
+
+
+def digest_state(path: str = "") -> dict:
+    """{"channel", "ts", "shown": {key: [ids]}, "opened": [keys]} of the live digest, or {}."""
     try:
-        prev = json.loads(f.read_text())
+        return json.loads(Path(path or DIGEST_FILE).expanduser().read_text())
     except (OSError, ValueError):
-        prev = None
-    try:
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"channel": channel_id, "ts": ts}))
-    except OSError as e:
-        log.warning("could not record the digest message (%s)", e)
+        return {}
+
+
+def update_digest(ts: str, shown: dict[str, list[str]] | None = None, open_key: str = "", path: str = "") -> dict:
+    """Change the live digest's record under the lock: replace what it shows and/or note that a row's Details were opened."""
+    f = Path(path or DIGEST_FILE).expanduser()
+    with _locked(f):
+        st = digest_state(path)
+        if st.get("ts") != ts:
+            return st
+        if shown is not None:
+            st["shown"] = shown
+        if open_key and open_key not in st.get("opened", []):
+            st["opened"] = [*st.get("opened", []), open_key]
+        try:
+            f.write_text(json.dumps(st))
+        except OSError as e:
+            log.warning("could not update the digest record (%s)", e)
+        return st
+
+
+def remember_digest(client, channel_id: str, ts: str, path: str = "", shown: dict[str, list[str]] | None = None) -> None:
+    """Record where the live digest is and what its buttons decide, and turn the previous one into a one-line "superseded"
+    note, so only the newest message has buttons. Best effort: a failure here never matters to the caller."""
+    f = Path(path or DIGEST_FILE).expanduser()
+    with _locked(f):
+        prev = digest_state(path) or None
+        try:
+            f.write_text(json.dumps({"channel": channel_id, "ts": ts, "shown": shown or {}, "opened": []}))
+        except OSError as e:
+            log.warning("could not record the digest message (%s)", e)
     if prev and prev.get("ts") and prev["ts"] != ts:
         try:
             client.chat_update(channel=prev["channel"], ts=prev["ts"], text="Gardener digest (superseded)",

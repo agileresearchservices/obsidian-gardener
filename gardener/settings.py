@@ -46,6 +46,11 @@ def apply_settings(inp, conf: dict):
         config=drift_config(conf, inp.config),
         auto_approve=_union(conf.get("auto_approve", []), inp.auto_approve),
         auto_approve_min_confidence={**conf.get("auto_approve_min_confidence", {}), **inp.auto_approve_min_confidence},
+        search_attributes=bool(conf.get("search_attributes", inp.search_attributes)),
+        automation=conf.get("automation", inp.automation),  # config.json wins: one switch that cannot be overridden by a schedule's flags
+        auto_max_per_run=int(conf.get("auto_max_per_run", inp.auto_max_per_run)),
+        auto_calibrate=bool(conf.get("auto_calibrate", inp.auto_calibrate)),
+        auto_spot_check_percent=int(conf.get("auto_spot_check_percent", inp.auto_spot_check_percent)),
         auto_reject_below={**conf.get("auto_reject_below", {}), **inp.auto_reject_below},
         auto_reject_learn_after=inp.auto_reject_learn_after or int(conf.get("auto_reject_learn_after", 0)),
         reject_expired=inp.reject_expired or bool(conf.get("reject_expired", False)),

@@ -16,7 +16,7 @@ from temporalio.client import (Client, Schedule, ScheduleActionStartWorkflow, Sc
                                ScheduleOverlapPolicy, SchedulePolicy, ScheduleSpec, ScheduleState, ScheduleUpdate)
 from .run import flags_to_input, make_parser
 from .llm import DEFAULT_MODEL
-from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
+from .workflows import SLOW_QUEUE, ReorgPlanWorkflow, ReviewInput, ReviewRejectionsWorkflow, SummaryInput, WeeklySummaryWorkflow
 
 # name -> (mode, interval, uses the Anthropic API)
 PLANS = {
@@ -28,6 +28,11 @@ PLANS = {
 }
 
 
+# staggered so the daily jobs do not all fire (and post a Slack digest) at the same instant
+OFFSETS = {"gardener-propagate": timedelta(minutes=7), "gardener-frontmatter": timedelta(hours=1), "gardener-reorg": timedelta(hours=2),
+           "gardener-tags": timedelta(hours=3), "gardener-links": timedelta(hours=4)}
+
+
 def build_schedules(vault: str, home: str = "~/.gardener", *, paused: bool = True, rules_note: str = "Folder Rules.md") -> dict[str, Schedule]:
     out = {}
     for name, (mode, every, llm) in PLANS.items():
@@ -36,9 +41,19 @@ def build_schedules(vault: str, home: str = "~/.gardener", *, paused: bool = Tru
         note = "created paused" + (": calls the Anthropic API on vault content once enabled" if llm else "")
         out[name] = Schedule(
             action=ScheduleActionStartWorkflow(ReorgPlanWorkflow.run, inp, id=f"{name}-run", task_queue=SLOW_QUEUE),
-            spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every)]),
+            spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every, offset=OFFSETS.get(name, timedelta(0)))]),
             policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
             state=ScheduleState(paused=paused, note=note))
+    out["gardener-summary"] = Schedule(            # a weekly count-only Slack line: what the automation did (no API calls, no vault content)
+        action=ScheduleActionStartWorkflow(WeeklySummaryWorkflow.run, SummaryInput(home), id="gardener-summary-run", task_queue=SLOW_QUEUE),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(days=7), offset=timedelta(hours=9))]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        state=ScheduleState(paused=paused, note="created paused: posts one count-only line a week"))
+    out["gardener-review"] = Schedule(             # annotates your rejections (only acts when `review_rejections` is true in config.json)
+        action=ScheduleActionStartWorkflow(ReviewRejectionsWorkflow.run, ReviewInput(home, vault), id="gardener-review-run", task_queue=SLOW_QUEUE),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(days=1), offset=timedelta(hours=5))]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        state=ScheduleState(paused=paused, note="created paused: sends excerpts of non-private rejected notes to the Anthropic API once review_rejections is on"))
     return out
 
 
@@ -82,7 +97,7 @@ def main(argv: list[str]) -> None:
     i = sub.add_parser("install"); i.add_argument("--vault", required=True); i.add_argument("--home", default="~/.gardener"); i.add_argument("--rules-note", default="Folder Rules.md")
     sub.add_parser("list")
     for c in ("enable", "disable"):
-        sub.add_parser(c).add_argument("names", nargs="+", choices=sorted(PLANS))
+        sub.add_parser(c).add_argument("names", nargs="+", choices=sorted([*PLANS, "gardener-summary", "gardener-review"]))
     a = ap.parse_args(argv)
     asyncio.run({"install": lambda: install(a.vault, a.home, a.rules_note), "list": list_all,
                  "enable": lambda: set_paused(a.names, False), "disable": lambda: set_paused(a.names, True)}[a.cmd]())

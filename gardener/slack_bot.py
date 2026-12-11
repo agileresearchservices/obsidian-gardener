@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio, json, logging, os, sys
 from temporalio.client import Client
 from . import digest, slack_notify
-from .decisions import digest_label, key_matches
+from .decisions import digest_label, key_matches, needs_review_first
 from .models import DriftConfig
 from .settings import drift_config, load_settings
 from .slack_notify import build_details_messages, is_hidden, slack_env
@@ -28,22 +28,29 @@ def parse_key(raw: str) -> str:
     return json.loads(raw).get("k", "")
 
 
-async def decide(temporal, key: str, approve: bool, cfg: DriftConfig) -> list[str]:
-    """Signal approve/reject for every pending, Slack-visible proposal matching `key` in EVERY open approval workflow.
-    Returns the proposal ids decided."""
+async def decide(temporal, key: str, approve: bool, cfg: DriftConfig, shown: list[str]) -> tuple[list[str], int]:
+    """Signal approve/reject for exactly the proposals this digest row displayed (`shown`, recorded when the message was posted)
+    that are still pending in some open approval workflow and still Slack-visible. Returns (ids decided, how many currently
+    pending proposals match the key but were NOT displayed, and so were left alone)."""
     decided: list[str] = []
-    for wf, pending in (await digest.pending_by_wf(temporal)).items():
-        ids = [p.id for p in pending if not is_hidden(p, cfg) and key_matches(key, p, cfg.digest_high_confidence)]
+    unseen = 0
+    allowed = set(shown)
+    for wf, pending in (await asyncio.wait_for(digest.pending_by_wf(temporal), 30)).items():
+        visible = [p for p in pending if not is_hidden(p, cfg)]
+        ids = [p.id for p in visible if p.id in allowed]
+        unseen += sum(1 for p in visible if p.id not in allowed and key_matches(key, p, cfg.digest_high_confidence))
         if ids:
             await temporal.get_workflow_handle(wf).signal(ApprovalWorkflow.decide, Decision(ids, approve))
             decided += ids
-    return decided
+    return decided, unseen
 
 
-async def current_digest(temporal, cfg: DriftConfig, exclude: set[str] = frozenset(), note: str = ""):
-    """The digest as it is now. `exclude`: ids just decided (a workflow applies the signal a moment later)."""
-    pending = [p for ps in (await digest.pending_by_wf(temporal)).values() for p in ps if p.id not in exclude]
-    return slack_notify.build_digest_message(pending, cfg, note)
+async def current_digest(temporal, cfg: DriftConfig, exclude: set[str] = frozenset(), note: str = "", opened: frozenset | set = frozenset()):
+    """The digest as it is now, with what its buttons will decide. `exclude`: ids just decided (a workflow applies the signal
+    a moment later)."""
+    pending = [p for ps in (await asyncio.wait_for(digest.pending_by_wf(temporal), 30)).values() for p in ps if p.id not in exclude]
+    text, blocks = slack_notify.build_digest_message(pending, cfg, note, opened)
+    return text, blocks, slack_notify.digest_shown(pending, cfg)
 
 
 def build_app(env: dict[str, str], temporal, cfg):
@@ -64,11 +71,21 @@ def build_app(env: dict[str, str], temporal, cfg):
         try:
             if not key:
                 raise LookupError("a message from an older version")
+            st = slack_notify.digest_state()
+            if st.get("ts") != msg.get("ts"):  # a stale message: its buttons decide nothing (the live digest is the newest one)
+                await client.chat_postMessage(channel=channel, thread_ts=msg.get("ts"), text=":information_source: That digest is out of date; use the newest one.")
+                return
+            if approve and needs_review_first(key) and key not in st.get("opened", []):
+                await client.chat_postMessage(channel=channel, thread_ts=msg.get("ts"), text=":mag: Open Details for that row first; Approve appears after you have looked.")
+                return
             cfg_now = get_cfg()
-            decided = await decide(temporal, key, approve, cfg_now)
+            decided, unseen = await decide(temporal, key, approve, cfg_now, st.get("shown", {}).get(key, []))
             verdict = (f"{':white_check_mark: Approved' if approve else ':x: Rejected'} {len(decided)} ({digest_label(key)}) by <@{user}>"
                        if decided else "Nothing pending in that group any more")
-            text, blocks = await current_digest(temporal, cfg_now, set(decided), verdict)
+            if unseen:
+                verdict += f"\n{unseen} similar proposal(s) arrived after this digest and were left for the next one."
+            text, blocks, shown = await current_digest(temporal, cfg_now, set(decided), verdict, set(st.get("opened", [])))
+            slack_notify.update_digest(msg["ts"], shown=shown)
         except Exception as e:
             log.warning("decision failed: %s", e)
             await client.chat_postMessage(channel=channel, thread_ts=msg.get("ts"), text=f":warning: Could not decide ({type(e).__name__}); use the CLI or wait for the next digest")
@@ -94,9 +111,17 @@ def build_app(env: dict[str, str], temporal, cfg):
         msg, channel = body.get("message", {}), body["channel"]["id"]
         try:
             cfg_now = get_cfg()
-            ps = [p for pending in (await digest.pending_by_wf(temporal)).values() for p in pending
-                  if not is_hidden(p, cfg_now) and key_matches(key, p, cfg_now.digest_high_confidence)] if key else []
+            st = slack_notify.digest_state()
+            ids = set(st.get("shown", {}).get(key, [])) if st.get("ts") == msg.get("ts") else set()
+            ps = [p for pending in (await asyncio.wait_for(digest.pending_by_wf(temporal), 30)).values() for p in pending
+                  if p.id in ids and not is_hidden(p, cfg_now)] if key else []
             posts = build_details_messages(digest_label(key), ps) if ps else [("Nothing pending in this group any more", [])]
+            if ps and needs_review_first(key):  # looked at: the row may now show Approve
+                st = slack_notify.update_digest(msg["ts"], open_key=key)
+                pending_now = [p for pending in (await asyncio.wait_for(digest.pending_by_wf(temporal), 30)).values() for p in pending]
+                text, blocks = slack_notify.build_digest_message(pending_now, cfg_now, "", set(st.get("opened", [])))
+                slack_notify.update_digest(msg["ts"], shown=slack_notify.digest_shown(pending_now, cfg_now))
+                await client.chat_update(channel=channel, ts=msg["ts"], text=text, blocks=blocks)
         except Exception as e:
             log.warning("details failed: %s", e)
             posts = [(f"Could not reach the workflow ({type(e).__name__}); use the CLI", [])]

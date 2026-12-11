@@ -22,7 +22,7 @@ def _plain(v):
 def normalize_tag(tag: str) -> str:
     t = str(tag).strip().lstrip("#").lower()
     t = re.sub(r"[\s_]+", "-", t)
-    return re.sub(r"[^a-z0-9/\-]", "", t).strip("-/")
+    return re.sub(r"[^\w/\-]", "", t).strip("-/")          # unicode letters kept: "café" is not "caf"
 
 
 def _fm_tags(fm: dict) -> list[str] | None:
@@ -61,7 +61,7 @@ def plan_frontmatter(notes: list[Note], cfg: DriftConfig) -> list[Proposal]:
         if setv:
             out.append(Proposal(id=f"fm:{n.path}", action="set_frontmatter", target=n.path,
                                 reason="; ".join(why), payload={"set": setv, "expect": expect},
-                                confidence=0.8 if "status" in setv else 1.0))
+                                confidence=0.8 if "status" in setv else 1.0, evidence={"rule": sorted(setv)}))
     return out
 
 

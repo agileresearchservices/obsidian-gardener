@@ -34,6 +34,9 @@ def test_schedules_carry_no_baked_config(tmp_path):
     (tmp_path / "config.json").write_text(json.dumps({"no_llm_folders": ["Payroll"], "slack_channel": "C9"}))
     for name, sc in schedule.build_schedules("/v", str(tmp_path)).items():
         inp = sc.action.args[0]
+        if name in ("gardener-summary", "gardener-review"):
+            assert inp.home == str(tmp_path) and not hasattr(inp, "slack_channel")
+            continue
         assert inp.home == str(tmp_path) and inp.config.no_llm_folders == [] and inp.slack_channel == "", name
 
 

@@ -14,10 +14,14 @@ async def pending_by_wf(client, skip: str = "") -> dict[str, list[Proposal]]:
     async for wf in client.list_workflows(APPROVAL_QUERY):
         if wf.id == skip:
             continue
-        try:
-            pending = await client.get_workflow_handle(wf.id).query("pending", result_type=list[Proposal])
+        handle = client.get_workflow_handle(wf.id)
+        try:  # "visible": the owning workflow already dropped what its own config hides; older workflows only have "pending"
+            pending = await handle.query("visible", result_type=list[Proposal])
         except Exception:  # noqa: BLE001
-            continue
+            try:
+                pending = await handle.query("pending", result_type=list[Proposal])
+            except Exception:  # noqa: BLE001
+                continue
         if pending:
             out[wf.id] = pending
     return out

@@ -70,8 +70,8 @@ def is_useless(tag: str, taxonomy: "Taxonomy", new: bool = False) -> bool:
         return tag in GENERIC_WORDS or tag in STOPWORDS or tag in _STOP or all(p in GENERIC_WORDS or p in STOPWORDS for p in tag.split("-"))
     return False
 MAX_NGRAM = 4
-_WORD = re.compile(r"[a-z0-9]+")
-_TITLE_WORD = re.compile(r"[a-z][a-z0-9]{3,}")
+_WORD = re.compile(r"[^\W_]+")                 # unicode letters and digits (accented, CJK...), not just ascii
+_TITLE_WORD = re.compile(r"[^\W\d_][^\W_]{3,}")
 
 
 @dataclass
@@ -175,9 +175,11 @@ def taxonomy_proposal(cfg: DriftConfig, uses: Counter, alias: dict[str, str], vo
 
 
 def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], dict[str, float]] | None = None,
-              taxonomy: Taxonomy | None = None) -> list[Proposal]:
+              taxonomy: Taxonomy | None = None, skip: frozenset | set = frozenset()) -> list[Proposal]:
     """`neighbors(path) -> {other path: similarity}` is the optional embedding-index evidence (absent without vectors).
-    `taxonomy` is the parsed Tag Taxonomy note, or None when the vault has none (then creating it is proposed)."""
+    `taxonomy` is the parsed Tag Taxonomy note, or None when the vault has none (then creating it is proposed).
+    `skip` holds reject keys already rejected or waiting: they are passed over BEFORE the per-note and per-run caps, so they
+    cannot hold the slots new candidates should take."""
     tax = taxonomy or Taxonomy()
     block = {t for t in map(normalize_tag, cfg.tag_blocklist) if t} | tax.never
     pool = [n for n in notes if not is_private(n.path, cfg) and n.path.lower() != "todo.md" and n.path != cfg.tag_taxonomy_note]
@@ -186,16 +188,21 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
     tags_of = {p: {alias.get(t, t) for t in ts} for p, ts in raw_of.items()}   # a note with #meetings already has #meeting
     uses = Counter(t for ts in tags_of.values() for t in ts)
     vocab = {t for t in set(t for t, c in uses.items() if c >= cfg.tag_min_uses) | tax.canonical
-             if t not in block and len(t) >= 3 and not is_useless(t, tax)}
+             if t not in block and (len(t) >= 3 or t in tax.canonical) and not is_useless(t, tax)}   # short tags (ai, ml) only when the taxonomy lists them
 
     renames: list[Proposal] = []
     for n in pool:
+        was = [str(t) for t in (_fm_tags(n.frontmatter) or [])]
         for old in dict.fromkeys(normalize_tag(t) for t in (_fm_tags(n.frontmatter) or [])):
             new = alias.get(old)
             if new and new != old and new not in block:
+                # hyphenation or a rename the taxonomy note lists is safe to automate; a plural merge (rails/rail, teams/team) is a
+                # guess, so it scores below the auto-approve floor and always gets a look
+                safe = tax.aliases.get(old) == new or old.replace("-", "") == new.replace("-", "")
                 renames.append(Proposal(id=f"rename:{n.path}#{old}->{new}", action="rename_tag", target=n.path,
-                                        reason=f"#{old} ({uses_raw(raw_of, old)} notes) and #{new} ({uses[new]} notes) are the same tag",
-                                        payload={"old": old, "new": new}, confidence=0.9))
+                                        reason=f"#{old} ({uses_raw(raw_of, old)} notes) and #{new} ({uses[new]} notes) are the same tag" + ("" if safe else " (plural/singular guess: check)"),
+                                        payload={"old": old, "new": new, "was": was}, confidence=0.9 if safe else 0.7,
+                                        evidence={"old_uses": uses_raw(raw_of, old), "new_uses": uses[new], "kind": "hyphen/taxonomy" if safe else "plural guess"}))
     renames.sort(key=lambda p: (p.payload["new"], p.payload["old"], p.target))
     renames = renames[:cfg.tag_max_renames]
     extra: list[Proposal] = []
@@ -222,6 +229,7 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
                 cooc[a].update(b for b in ts if b != a)
 
     per_note: dict[str, list[tuple[str, float, str, bool]]] = {}   # path -> [(tag, score, why, is_new)]
+    sig_of: dict[tuple[str, str], dict] = {}                        # (path, tag) -> the signals behind it, kept as the proposal's evidence
     for n in targets:
         have = tags_of[n.path]
         parts = PurePosixPath(n.path).parts[:-1]
@@ -268,17 +276,19 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
             if weight and nvotes[t] >= NEIGHBOR_MIN_VOTES and votes[t] / weight >= NEIGHBOR_MIN_SHARE:
                 sig["similar"] = 0.8 * votes[t] / weight
                 why.append(f"{nvotes[t]} similar notes have it")
-            if len(sig) >= 2 and _combine(sig) >= cfg.tag_min_confidence:
+            if len(sig) >= 2 and _combine(sig) >= cfg.tag_min_confidence and f"tag:{n.path}#{t}" not in skip:
                 picks.append((t, _combine(sig), "; ".join(why), False))
+                sig_of[(n.path, t)] = {k: round(v, 3) for k, v in sig.items()}
         picks.sort(key=lambda x: (-x[1], x[0]))
         if picks:
             per_note[n.path] = picks[:cfg.tag_max_per_note]
 
     # New tags: a word that recurs in note titles and is not yet a tag.
     title_words: dict[str, list[str]] = defaultdict(list)
+    known = {_key(t) for t in uses} | {_key(leaf) for t in uses for leaf in t.split("/")}   # existing tags and their leaves, plural/hyphen-folded
     for n in pool:
         for w in set(_TITLE_WORD.findall(n.title.lower())):
-            if w not in uses and w not in block and not is_useless(w, tax, new=True):
+            if w not in uses and _key(w) not in known and w not in block and not is_useless(w, tax, new=True):   # "projects" is not new when #project exists
                 title_words[w].append(n.path)
     limit = max(cfg.tag_new_min_notes, int(NEW_TAG_MAX_SHARE * len(pool)))
     cands = {w for w, ps in title_words.items() if cfg.tag_new_min_notes <= len(ps) <= limit}
@@ -287,22 +297,26 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
         for n in pool:
             in_text.update(cands & set(_WORD.findall((n.title + " " + n.body).lower())))
         cands = {w for w in cands if in_text[w] <= NEW_TAG_MAX_TEXT_SHARE * len(pool)}
-    new_terms = sorted(cands, key=lambda w: (-len(title_words[w]), w))[:cfg.tag_max_new_tags]
+    new_terms = [w for w in sorted(cands, key=lambda w: (-len(title_words[w]), w))
+                 if any(f"tag:{p}#{w}" not in skip for p in title_words[w])][:cfg.tag_max_new_tags]
     target_paths = {n.path for n in targets}
     got_new: set[str] = set()
     for w in new_terms:
         df = len(title_words[w])
         for p in title_words[w]:
-            if p in target_paths and p not in got_new and len(per_note.get(p, [])) < cfg.tag_max_per_note:
+            if p in target_paths and p not in got_new and len(per_note.get(p, [])) < cfg.tag_max_per_note and f"tag:{p}#{w}" not in skip:
                 per_note.setdefault(p, []).append((w, min(0.8, 0.4 + 0.05 * df), f"new tag: '{w}' is in the titles of {df} notes", True))
+                sig_of[(p, w)] = {"title_notes": df}
                 got_new.add(p)
 
     order = sorted(per_note, key=lambda p: (-max(s for _, s, _, _ in per_note[p]), p))[:cfg.tag_max_notes]
     out: list[Proposal] = []
+    was_of = {n.path: [str(t) for t in (_fm_tags(n.frontmatter) or [])] for n in pool}
     for path in order:
         for t, score, why, is_new in per_note[path]:
             out.append(Proposal(id=f"tag:{path}#{t}", action="add_tag", target=path, reason=why,
-                                payload={"tag": t, "new": is_new}, confidence=round(score, 2)))
+                                payload={"tag": t, "new": is_new, "was": was_of.get(path, [])}, confidence=round(score, 2),
+                                evidence=sig_of.get((path, t), {})))
     return extra + renames + out
 
 
@@ -325,12 +339,35 @@ def _current_tags(vault: str, p: Proposal):
         if loaded is not None and not isinstance(loaded, dict):
             return "skipped:invalid_frontmatter"
         current = (loaded or {}).get("tags")
+    if m and _tags_have_comment(m.group(1)):
+        return "skipped:tags_have_comments"                 # rewriting the tags line would drop a trailing `# comment`
     if isinstance(current, list) and any(not isinstance(t, str) for t in current):
         return "skipped:non_string_tag"                     # YAML read `yes`/`null`/`007` as True/None/7: writing it back would change the tag
     existing = _fm_tags({"tags": current}) if current is not None else []
     if existing is None:
         return "skipped:invalid_frontmatter"                # tags is a scalar we don't know how to extend
     return current, existing
+
+
+def _tags_have_comment(fm_text: str) -> bool:
+    """True when the `tags` key (its line and any block-list lines under it) carries a YAML comment."""
+    lines, inside = fm_text.split("\n"), False
+    for line in lines:
+        if re.match(r"^tags\s*:", line):
+            inside = True
+        elif inside and (not line.strip() or line[:1] in " -\t"):
+            pass
+        else:
+            inside = False
+        if inside and re.search(r"(^|\s)#", line.split(":", 1)[1] if line.startswith("tags") else line):
+            return True
+    return False
+
+
+def _changed_since_plan(p: Proposal, existing: list) -> bool:
+    """The user removed or renamed a tag after planning (additions are fine: our own sibling proposals add tags to the same note)."""
+    was = p.payload.get("was")
+    return was is not None and not {normalize_tag(t) for t in was} <= {normalize_tag(t) for t in existing}
 
 
 def _write_tags(vault: str, p: Proposal, current, new: list) -> str:
@@ -348,6 +385,8 @@ def apply_add_tag(vault: str, p: Proposal) -> str:
     tag = normalize_tag(p.payload["tag"])
     if tag in {normalize_tag(t) for t in existing}:
         return "already_applied"
+    if _changed_since_plan(p, existing):
+        return "skipped:changed_since_plan"
     return _write_tags(vault, p, current, [*existing, tag])
 
 
@@ -360,6 +399,8 @@ def apply_rename_tag(vault: str, p: Proposal) -> str:
     old, new = normalize_tag(p.payload["old"]), normalize_tag(p.payload["new"])
     if old not in {normalize_tag(t) for t in existing}:
         return "already_applied"
+    if _changed_since_plan(p, existing):
+        return "skipped:changed_since_plan"
     out: list = []
     for t in existing:
         if normalize_tag(t) == old:

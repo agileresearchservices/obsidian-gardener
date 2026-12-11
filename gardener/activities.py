@@ -4,11 +4,11 @@ import asyncio, contextvars, functools, os, time, logging
 from pathlib import Path
 from temporalio import activity
 from .models import AutoRejectResult, DriftConfig, PropagationPlan, Proposal, ReorgInput
-from .settings import apply_settings, load_settings
+from .settings import apply_settings, drift_config, load_settings
 from .applier import apply_add_link, apply_move
 from .frontmatter import apply_set_frontmatter, plan_frontmatter
 from .tagging import apply_add_tag, apply_rename_tag, apply_write_taxonomy, parse_taxonomy, plan_tags
-from .decisions import DecisionStore, auto_reject_reason, drop_pending, drop_rejected, reason_kind
+from .decisions import DecisionStore, auto_reject_reason, drop_pending, drop_rejected, reason_kind, summary_text
 from . import digest, slack_notify
 from .privacy import is_private, sendable_links
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
@@ -55,9 +55,21 @@ def resolve_input_activity(inp: ReorgInput) -> ReorgInput:
     return apply_settings(inp, load_settings(inp.home))
 
 
+def _skip_keys(state_path: str, approval_timeout_days: float) -> set[str]:
+    """Reject keys of proposals already rejected or still waiting in an approval: planners pass over them BEFORE their caps."""
+    if not state_path:
+        return set()
+    store = DecisionStore(state_path)
+    try:
+        return store.rejected() | store.pending_keys(approval_timeout_days)
+    finally:
+        store.close()
+
+
 @activity.defn
 @offload
-def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig, sqlite_path: str = "") -> list[Proposal]:
+def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig, sqlite_path: str = "", state_path: str = "",
+                        approval_timeout_days: float = 14.0) -> list[Proposal]:
     """Read-only: triage loose notes into the folders the rules note allows. Evidence: links, tags and (when the
     local index has vectors) the folders of the most similar notes. Nothing leaves the machine."""
     root = Path(vault_path)
@@ -80,7 +92,7 @@ def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig, sqli
         cutoff = time.time() - cfg.reorg_quiet_minutes * 60
         skip |= {n.path for n in notes if (root / n.path).stat().st_mtime > cutoff}
     allowed = parse_rules(text)
-    props = plan_reorg(notes, cfg, allowed, neighbors=neighbors, never_move=parse_never_move(text), skip_paths=tuple(skip))
+    props = plan_reorg(notes, cfg, allowed, neighbors=neighbors, never_move=parse_never_move(text), skip_paths=tuple(skip), skip=_skip_keys(state_path, approval_timeout_days))
     return [p for p in props if validate(p, allowed)]
 
 
@@ -93,7 +105,7 @@ def plan_frontmatter_activity(vault_path: str, cfg: DriftConfig) -> list[Proposa
 
 @activity.defn
 @offload
-def plan_tags_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str = "") -> list[Proposal]:
+def plan_tags_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str = "", state_path: str = "", approval_timeout_days: float = 14.0) -> list[Proposal]:
     """Read-only: proposes tags for notes that have few, learned from the vault's own tagged notes. Evidence: folder
     siblings, the tag named in the text, co-occurrence and (when the local index has vectors) the tags of the nearest
     notes. Nothing leaves the machine."""
@@ -108,7 +120,7 @@ def plan_tags_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str = "")
     neighbors = (lambda path: index.semantic(path, cfg.tag_neighbors)) if index is not None and index.vectors_enabled else None
     note = Path(vault_path) / cfg.tag_taxonomy_note
     taxonomy = parse_taxonomy(note.read_text(encoding="utf-8-sig", errors="replace")) if note.is_file() else None
-    return plan_tags(notes, cfg, neighbors=neighbors, taxonomy=taxonomy)
+    return plan_tags(notes, cfg, neighbors=neighbors, taxonomy=taxonomy, skip=_skip_keys(state_path, approval_timeout_days))
 
 
 # --- write-side activities: run ONLY on the control laptop's WRITE_QUEUE worker ---
@@ -161,14 +173,15 @@ def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: float) 
 @offload
 def plan_links_activity(vault_path: str, cfg: DriftConfig,
                               min_score: float | None, max_per_note: int, search_backend: str = "sqlite",
-                              sqlite_path: str = "", ollama_url: str = "", embed_model: str = "") -> list[Proposal]:
+                              sqlite_path: str = "", ollama_url: str = "", embed_model: str = "", state_path: str = "",
+                              approval_timeout_days: float = 14.0) -> list[Proposal]:
     """Read-only. Backend per `search_backend` (sqlite; "local" is a test double)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
     searcher = make_searcher(search_backend, notes, sqlite_path=sqlite_path,
                              embed=_embedder(ollama_url, embed_model))
     if min_score is None:  # each backend's own tuned default
         min_score = getattr(searcher, "default_min_score", 0.25)
-    return plan_links(notes, searcher, min_score, max_per_note)
+    return plan_links(notes, searcher, min_score, max_per_note, skip=_skip_keys(state_path, approval_timeout_days))
 
 
 def _embedder(ollama_url: str, model: str):
@@ -313,7 +326,8 @@ def filter_rejected_activity(state_path: str, proposals: list[Proposal]) -> list
 
 @activity.defn
 @offload
-def auto_reject_activity(state_path: str, cfg: DriftConfig, proposals: list[Proposal], floors: dict[str, float], learn_after: int) -> AutoRejectResult:
+def auto_reject_activity(state_path: str, cfg: DriftConfig, proposals: list[Proposal], floors: dict[str, float], learn_after: int,
+                         dry_run: bool = False) -> AutoRejectResult:
     """Drop proposals below a confidence floor or matching a pattern the user keeps rejecting, before anyone is asked. They are
     logged once as `suppressed` (not remembered as rejected: they come back if their score rises or the pattern is lifted).
     `new` counts what was newly dropped, by action and kind of reason, for a count-only Slack line."""
@@ -326,12 +340,106 @@ def auto_reject_activity(state_path: str, cfg: DriftConfig, proposals: list[Prop
             reason = auto_reject_reason(p, floors, counts, learn_after)
             (dropped if reason else kept).append((p, reason) if reason else p)
         new: dict[str, int] = {}
-        for p, reason in store.record_suppressed(dropped):
+        for p, reason in store.record_suppressed(dropped, "would_suppress" if dry_run else "suppressed"):
             k = f"{p.action} ({reason_kind(reason)})"
             new[k] = new.get(k, 0) + 1
+        if dry_run:                                          # dry-run: log the verdicts, drop nothing
+            return AutoRejectResult(proposals, new)
         return AutoRejectResult(kept, new)
     finally:
         store.close()
+
+
+@activity.defn
+@offload
+def calibrated_floors_activity(state_path: str, actions: list[str]) -> dict[str, float]:
+    """{action: lowest confidence at which your own past decisions show auto-approval is safe}; an action with too little
+    evidence is absent (and so never auto-approves while `auto_calibrate` is on)."""
+    store = DecisionStore(state_path)
+    try:
+        return {a: best for a in actions if (best := store.calibration(a)[1]) is not None}
+    finally:
+        store.close()
+
+
+@activity.defn
+@offload
+def review_rejections_activity(home: str, vault_path: str, limit: int = 20) -> dict[str, int]:
+    """Annotate your rejections with a likely gap (opt-in: `review_rejections` in config.json). Runs where the Anthropic key is.
+    Returns counts by gap, never note names. Rejections touching private notes are skipped (never sent)."""
+    from . import review
+    conf = load_settings(home)
+    if not conf.get("review_rejections"):
+        return {}
+    cfg = drift_config(conf)
+    model = conf.get("llm_model") or review.DEFAULT_MODEL
+    max_chars = int(conf.get("review_max_chars", 700))
+    notes = scan_vault(vault_path, cfg.ignore_dirs)
+    by_path = {n.path: n for n in notes}
+    by_title = {n.title.lower(): n for n in notes}
+    store = DecisionStore(str(Path(home).expanduser() / "state.db"))
+    counts: dict[str, int] = {}
+    try:
+        client = _anthropic()
+        for r in store.unreviewed_rejections(limit):
+            link = next((s.split("link:", 1)[1] for s in r["scopes"] if "|link:" in s), "")
+            involved = review.reviewable(r["action"], r["target"], link, by_path, by_title, cfg)
+            if involved is None:
+                continue
+            detail = {"add_link": f"link to [[{link}]]", "add_tag": next((s.split("tag:", 1)[1] for s in r["scopes"] if "|tag:" in s), ""),
+                      "move": next((s.split("to:", 1)[1] for s in r["scopes"] if "|to:" in s), "")}.get(r["action"], "")
+            try:
+                msg = client.messages.create(**review.request_params(model, review.build_prompt(r["action"], r["confidence"], r["evidence"], detail, involved, max_chars)))
+                gap, why, suggestion = review.parse(msg)
+            except Exception as e:  # noqa: BLE001 - one failure leaves that rejection unreviewed for the next run
+                log.warning("review failed for one rejection (%s)", type(e).__name__)
+                continue
+            store.record_review(r["key"], gap, why, suggestion, model)
+            counts[gap] = counts.get(gap, 0) + 1
+        if counts and conf.get("slack_channel"):  # counts only: never a title, never the explanation
+            try:
+                sc = slack_notify.make_client()
+                msg_text, blocks = slack_notify.build_warning_message(
+                    "rejection review", f"reviewed {sum(counts.values())} rejection(s): " + ", ".join(f"{n} {g}" for g, n in sorted(counts.items()))
+                    + " (`python -m gardener.approve why <key>` shows the explanation)", "info")
+                sc.chat_postMessage(channel=slack_notify.resolve_channel(sc, conf["slack_channel"]), text=msg_text, blocks=blocks)
+            except Exception as e:  # noqa: BLE001
+                log.warning("review summary not posted (%s)", e)
+        return counts
+    finally:
+        store.close()
+
+
+@activity.defn
+@offload
+def log_would_auto_activity(state_path: str, proposals: list[Proposal]) -> int:
+    """Dry-run: record what auto-approve would have applied, so `approve log` shows it before anything is switched on."""
+    store = DecisionStore(state_path)
+    try:
+        return store.record_would_auto(proposals)
+    finally:
+        store.close()
+
+
+@activity.defn
+@offload
+def weekly_summary_activity(home: str, days: int = 7) -> str:
+    """One count-only Slack line: what the automation did in the last `days`. Counts by action, never note names."""
+    conf = load_settings(home)
+    channel = conf.get("slack_channel", "")
+    store = DecisionStore(str(Path(home).expanduser() / "state.db"))
+    try:
+        text = summary_text(store.summary(time.time() - days * 86400), days)
+    finally:
+        store.close()
+    if channel and text:
+        try:
+            client = slack_notify.make_client()
+            msg, blocks = slack_notify.build_warning_message("weekly summary", text, "info")
+            client.chat_postMessage(channel=slack_notify.resolve_channel(client, channel), text=msg, blocks=blocks)
+        except Exception as e:  # noqa: BLE001
+            log.warning("weekly summary not posted (%s)", e)
+    return text
 
 
 @activity.defn
@@ -381,7 +489,7 @@ def _post_digest(cfg: DriftConfig, channel: str, pending: list[Proposal]) -> Non
     ch = slack_notify.resolve_channel(client, channel)
     resp = client.chat_postMessage(channel=ch, text=text, blocks=blocks)
     if resp and resp.get("ts"):
-        slack_notify.remember_digest(client, resp.get("channel") or ch, resp["ts"])
+        slack_notify.remember_digest(client, resp.get("channel") or ch, resp["ts"], shown=slack_notify.digest_shown(pending, cfg))
 
 
 @activity.defn
@@ -392,7 +500,7 @@ async def notify_proposals_activity(cfg: DriftConfig, channel: str, wf_id: str, 
     try:
         pending = list(proposals)
         try:
-            for others in (await digest.pending_by_wf(activity.client(), skip=wf_id)).values():
+            for others in (await asyncio.wait_for(digest.pending_by_wf(activity.client(), skip=wf_id), 30)).values():
                 pending += others
         except Exception as e:  # noqa: BLE001 - at worst the digest lists only this workflow's proposals
             log.warning("could not read the other open approvals (%s); digest shows this run only", e)

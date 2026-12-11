@@ -3,9 +3,15 @@
   python -m gardener.approve yes|no <workflow_id> <proposal_id>...   (ids may be prefixes ending in '*', e.g. 'move:inbox/*')
   python -m gardener.approve yes|no <workflow_id> --group <text>     every proposal whose group label contains <text>
   python -m gardener.approve stats [--state ~/.gardener/state.db]    approved/rejected/auto counts per action
+  python -m gardener.approve log [--since 7d] [--all] [--state ...]    what automation applied (and dry-run "would" rows), per item
+  python -m gardener.approve summary [--since 7d] [--state ...]        counts of everything automatic and of your own decisions
+  python -m gardener.approve why <key-or-note-path> [--state ...]      everything recorded about a proposal: evidence, score, scopes, rule
+  python -m gardener.approve review [--vault ~/Temporal] [--limit 20]  have the LLM annotate your rejections (needs review_rejections: true; advice only)
+  python -m gardener.approve reset <planning-workflow-id> [--dry-run]  re-run a finished planning run from just before its first planning step
+  python -m gardener.approve calibrate [--state ...]                   how well each action's confidence predicts your decisions
   python -m gardener.approve suppressed [--limit N] [--state ...]    what floors and learned patterns dropped, with the reason
   python -m gardener.approve release <key-or-exact-scope> [--dry-run] [--state ...]  forget those rejections/suppressions (e.g. add_tag|tag:ai)"""
-import asyncio, os, sys, time
+import asyncio, json, os, sys, time
 from collections import defaultdict
 from temporalio.client import Client
 from .decisions import DecisionStore, group_label
@@ -65,6 +71,50 @@ async def main(argv: list[str]) -> None:
             print(f"{action:<16}{a or 0:>9}{r or 0:>9}{au or 0:>6}{(f'{(a or 0) / human:.0%}' if human else '-'):>15}"
                   f"{e.get('suppressed', 0):>12}{e.get('auto_rejected', 0):>7}{lo:>10}")
         return
+    if argv[0] in ("why", "calibrate"):
+        rest = argv[1:]
+        path = "~/.gardener/state.db"
+        if "--state" in rest:
+            i = rest.index("--state"); path = rest[i + 1]; rest = rest[:i] + rest[i + 2:]
+        store = DecisionStore(path)
+        if argv[0] == "calibrate":
+            for action, *_ in store.stats():
+                table, best = store.calibration(action)
+                print(f"{action}: " + (f"safe to auto-approve from confidence {best:.2f}" if best is not None else "not enough of your decisions yet (needs 20+ with a 95% lower bound)"))
+                for t, n, k, lb in table[-6:]:
+                    print(f"    >= {t:.2f}: {k}/{n} approved, lower bound {lb:.0%}")
+            return
+        rows = store.why(" ".join(rest))
+        if not rows:
+            print("nothing recorded for that key or note")
+        for r in rows:
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["ts"]))
+            conf = f"{r['confidence']:.2f}" if r["confidence"] is not None else "-"
+            print(f"{when}  {r['decision']:<14}{r['action']:<16}conf {conf}  {r['key']}")
+            if r["reason"]:
+                print(f"    reason: {r['reason']}")
+            if r.get("review"):
+                print(f"    review: {r['review']['gap']}: {r['review']['explanation']}" + (f" (suggestion: {r['review']['suggestion']})" if r["review"]["suggestion"] else ""))
+            if r["evidence"]:
+                print(f"    evidence: {json.dumps(r['evidence'], sort_keys=True)}")
+            print(f"    scopes: {', '.join(r['scopes']) or '-'}")
+        return
+    if argv[0] in ("log", "summary"):
+        rest = argv[1:]
+        path = rest[rest.index("--state") + 1] if "--state" in rest else "~/.gardener/state.db"
+        since = rest[rest.index("--since") + 1] if "--since" in rest else "7d"
+        days = float(since.rstrip("dD") or 7) if since[-1:] in "dD" else float(since)
+        store = DecisionStore(path)
+        cutoff = time.time() - days * 86400
+        if argv[0] == "summary":
+            from .decisions import summary_text
+            print(summary_text(store.summary(cutoff), int(days)) or f"nothing automatic in the last {int(days)} days")
+            return
+        rows = store.audit(cutoff, ("auto", "would_auto", "auto_rejected", "suppressed", "would_suppress") if "--all" in rest else ("auto", "would_auto"))
+        for ts, decision, action, target, conf, key in rows:
+            print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(ts))}  {decision:<14}{action:<16}{(f'{conf:.2f}' if conf is not None else '-'):>5}  {target or key}")
+        print(f"{len(rows)} item(s) in the last {int(days)} days" if rows else f"nothing in the last {int(days)} days")
+        return
     if argv[0] in ("suppressed", "release"):
         rest = argv[1:]
         path = "~/.gardener/state.db"
@@ -89,6 +139,19 @@ async def main(argv: list[str]) -> None:
         print(f"{len(rows)} suppressed" if rows else "nothing suppressed")
         return
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
+    if argv[0] == "reset":
+        from .reset import reset
+        print(await reset(client, argv[1], "--dry-run" in argv))
+        return
+    if argv[0] == "review":
+        from .workflows import LLM_QUEUE, SLOW_QUEUE, ReviewInput, ReviewRejectionsWorkflow
+        vault = argv[argv.index("--vault") + 1] if "--vault" in argv else "~/Temporal"
+        limit = int(argv[argv.index("--limit") + 1]) if "--limit" in argv else 20
+        counts = await client.execute_workflow(
+            ReviewRejectionsWorkflow.run, ReviewInput("~/.gardener", os.path.expanduser(vault), limit),
+            id=f"gardener-review-{int(time.time())}", task_queue=SLOW_QUEUE)
+        print(f"reviewed {sum(counts.values())} rejection(s): {counts}" if counts else "nothing reviewed (review_rejections is off, or no new rejections)")
+        return
     h = client.get_workflow_handle(argv[1])
     pending = await h.query(ApprovalWorkflow.pending)
     if argv[0] == "list":
