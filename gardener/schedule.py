@@ -84,12 +84,18 @@ async def set_paused(names: list[str], paused: bool) -> None:
         print(f"{n}: {'paused' if paused else 'enabled'}")
 
 
-async def list_all() -> None:
-    client = await _client()
+async def schedule_states(client) -> dict[str, bool]:
+    """{schedule id: paused} for every Gardener schedule."""
+    out: dict[str, bool] = {}
     async for s in await client.list_schedules():
         if s.id.startswith("gardener-"):
-            d = await client.get_schedule_handle(s.id).describe()
-            print(f"{s.id:24} {'paused' if d.schedule.state.paused else 'ENABLED'}")
+            out[s.id] = (await client.get_schedule_handle(s.id).describe()).schedule.state.paused
+    return out
+
+
+async def list_all() -> None:
+    for name, paused in (await schedule_states(await _client())).items():
+        print(f"{name:24} {'paused' if paused else 'ENABLED'}")
 
 
 def main(argv: list[str]) -> None:

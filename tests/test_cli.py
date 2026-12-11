@@ -65,3 +65,19 @@ def test_the_vault_is_remembered_after_init(tmp_path, home):
     v = _vault(tmp_path)
     cli.main(["init", "--vault", str(v)])
     assert paths.vault_default() == str(v.resolve())
+
+
+def test_status_lines_are_counts_only_and_readable():
+    from types import SimpleNamespace as NS
+    from datetime import datetime, timezone
+    from gardener.models import Proposal
+    p = lambda a: Proposal(f"{a}:x", a, "Secret Note.md", "r", {}, 0.9)
+    assert cli.waiting_line({}) == "nothing waiting for you"
+    line = cli.waiting_line({"w1": [p("add_tag"), p("add_tag")], "w2": [p("move")]})
+    assert line == "3 waiting: 2 add_tag, 1 move" and "Secret" not in line
+    assert cli.schedules_line({}) == "none installed (`gardener schedule install`)"
+    assert cli.schedules_line({"gardener-links": False, "gardener-tags": True}) == "on: links; paused: tags"
+    assert cli.last_run_line(None, 0).startswith("no planning run yet")
+    wf = NS(id="gardener-tags-ab12-approve", start_time=datetime.fromtimestamp(1000, timezone.utc), status=NS(name="COMPLETED"))
+    assert cli.last_run_line(wf, 1000 + 7200) == "gardener-tags-ab12 2h ago (completed)"
+    assert cli._ago(30) == "30s ago" and cli._ago(600) == "10m ago" and cli._ago(86400 * 3) == "3d ago"

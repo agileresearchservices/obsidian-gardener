@@ -2,6 +2,7 @@
 
   gardener init --vault ~/Vault [--private Taxes ...]   write ~/.gardener/config.json (nothing in the vault is touched)
   gardener doctor                                        check what is installed and running, in plain words
+  gardener status                                        one screen: running? anything waiting? what happened last?
   gardener up                                            run Temporal (dev server) and the worker in this terminal
   gardener run tags|frontmatter|reorg|links|propagate    plan changes; approved ones are applied (add --preview to plan only)
   gardener approve list|show|...                         review and decide proposals (see `gardener approve`)
@@ -115,12 +116,75 @@ def up(argv: list[str]) -> int:
     return 0
 
 
+def _ago(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s}s ago" if s < 90 else f"{s // 60}m ago" if s < 5400 else f"{s // 3600}h ago" if s < 172800 else f"{s // 86400}d ago"
+
+
+def waiting_line(pending_by_wf: dict) -> str:
+    from collections import Counter
+    kinds = Counter(p.action for ps in pending_by_wf.values() for p in ps)
+    return "nothing waiting for you" if not kinds else f"{sum(kinds.values())} waiting: " + ", ".join(f"{n} {a}" for a, n in sorted(kinds.items()))
+
+
+def schedules_line(states: dict[str, bool]) -> str:
+    on = sorted(n.removeprefix("gardener-") for n, paused in states.items() if not paused)
+    off = sorted(n.removeprefix("gardener-") for n, paused in states.items() if paused)
+    return "none installed (`gardener schedule install`)" if not states else f"on: {', '.join(on) or 'none'}; paused: {', '.join(off) or 'none'}"
+
+
+def last_run_line(wf, now: float) -> str:
+    if wf is None:
+        return "no planning run yet (`gardener run tags`)"
+    when = wf.start_time.timestamp() if getattr(wf, "start_time", None) else now
+    return f"{wf.id.rsplit('-approve', 1)[0][:40]} {_ago(now - when)} ({wf.status.name.lower() if wf.status else '?'})"
+
+
+async def status(argv: list[str]) -> int:
+    """One screen, counts only (no note names): is it running, is anything waiting, what happened last."""
+    import time
+    from temporalio.client import Client
+    from . import preflight, schedule
+    from .decisions import DecisionStore, summary_text
+    from .digest import pending_by_wf
+    from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
+    addr = os.getenv("TEMPORAL_ADDRESS", "localhost:7233")
+    try:
+        client = await asyncio.wait_for(Client.connect(addr), 5)
+    except Exception:  # noqa: BLE001
+        print(f"Temporal:   not reachable at {addr}. Start it with `gardener up`.")
+        return 1
+    now = time.time()
+    checks = await preflight.check_temporal(addr, [SLOW_QUEUE, WRITE_QUEUE, LLM_QUEUE], client=client)
+    workers = [c for c in checks if c.name.startswith("worker:")]
+    print(f"Temporal:   up at {addr}; worker " + (", ".join(f"{c.name.split('-')[-1]} {'ok' if c.level == preflight.OK else 'MISSING'}" for c in workers)))
+    if any(c.level != preflight.OK for c in workers):
+        print("            no worker is polling: run `gardener up` (or start the service)")
+    print(f"Schedules:  {schedules_line(await schedule.schedule_states(client))}")
+    pend = await pending_by_wf(client)
+    print(f"Waiting:    {waiting_line(pend)}")
+    last = None
+    async for wf in client.list_workflows('WorkflowType="ReorgPlanWorkflow"', limit=1):
+        last = wf
+    print(f"Last run:   {last_run_line(last, now)}")
+    try:
+        store = DecisionStore(paths.STATE)
+        text = summary_text(store.summary(now - 7 * 86400), 7)
+        store.close()
+    except Exception:  # noqa: BLE001
+        text = ""
+    print(f"Decisions:  {text or 'nothing recorded in the last 7 days'}")
+    if pend:
+        print("\nnext: gardener approve list")
+    return 0
+
+
 def demo(argv: list[str]) -> int:
     from . import demo as d
     return asyncio.run(d.main(argv))
 
 
-COMMANDS = {"init": init, "doctor": doctor, "up": up, "demo": demo, "run": _forward("run"), "approve": _forward("approve"),
+COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(status(argv)), "up": up, "demo": demo, "run": _forward("run"), "approve": _forward("approve"),
             "undo": _forward("undo"), "schedule": _forward("schedule"), "service": _forward("service"), "watch": _forward("watch"),
             "query": _forward("query"), "slack": lambda argv: asyncio.run(__import__("gardener.slack_bot", fromlist=["main"]).main()),
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}
