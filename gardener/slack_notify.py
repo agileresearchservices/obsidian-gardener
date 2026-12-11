@@ -10,10 +10,11 @@ from pathlib import Path
 from .decisions import HIGH_BUTTON_KINDS, KIND_ORDER, RISKY_KINDS, digest_key, digest_label, group_label, needs_review_first
 from .models import DriftConfig, Proposal
 from .privacy import is_private
+from .paths import HOME
 
 log = logging.getLogger(__name__)
-ENV_FILE = "~/.gardener/slack.env"
-DIGEST_FILE = "~/.gardener/digest.json"  # where the live digest message is (channel id + ts), so a newer one can supersede it
+ENV_FILE = f"{HOME}/slack.env"
+DIGEST_FILE = f"{HOME}/digest.json"  # where the live digest message is (channel id + ts), so a newer one can supersede it
 MAX_GROUPS, MAX_ROWS, MAX_REASON, TEXT_BUDGET = 8, 18, 140, 2800  # ordinary rows are limited to MAX_GROUPS; risky ones (moves, addenda, new tags) always show, up to MAX_ROWS
 
 
@@ -178,7 +179,8 @@ def build_digest_message(pending: list[Proposal], cfg: DriftConfig, note: str = 
     Low-confidence rows and brand-new tags show Approve only after their Details were opened (`opened`). Buttons carry a key;
     what a click decides is the id set recorded for this message (digest_shown), not whatever matches at click time."""
     groups, rows, bulk_high, hidden = digest_layout(pending, cfg)
-    text = f"Gardener: {len(pending)} proposal{'s' * (len(pending) != 1)} waiting for review" if pending else "Gardener: nothing waiting for review"
+    shown_n = len(pending) - hidden                      # private proposals are not waiting for anyone: never counted in the header
+    text = f"Gardener: {shown_n} proposal{'s' * (shown_n != 1)} waiting for review" if shown_n > 0 else "Gardener: nothing waiting for review"
     blocks: list[dict] = [{"type": "header", "text": {"type": "plain_text", "text": text[:150]}}]
     if note:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": note[:2900]}]})

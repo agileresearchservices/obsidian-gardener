@@ -172,3 +172,31 @@ def test_planners_record_their_evidence():
     assert fm[0].evidence == {"rule": ["status"]}
     tag = next(p for p in plan_tags(corpus(), DriftConfig()) if p.action == "add_tag")
     assert tag.evidence and set(tag.evidence) <= {"folder", "lexical", "cooccur", "similar", "title_notes"} and "text" not in tag.evidence
+
+
+def test_private_auto_rejections_are_not_counted_as_the_users(tmp_path):
+    from gardener.decisions import DecisionStore, summary_text
+    st = DecisionStore(str(tmp_path / "s.db"))
+    x, y = Proposal("fm:Payroll/a.md", "set_frontmatter", "Payroll/a.md", "r", {}, 0.8), Proposal("fm:N/b.md", "set_frontmatter", "N/b.md", "r", {}, 0.8)
+    x.status, y.status = "private_rejected", "rejected"
+    st.record([x, y])
+    assert st.summary(0) == {"private": {"set_frontmatter": 1}, "rejected": {"set_frontmatter": 1}}
+    assert "rejected by you 1" in summary_text(st.summary(0)) and "private-folder" in summary_text(st.summary(0))
+    assert st.stats() == [("set_frontmatter", 0, 1, 0)]
+
+
+def test_digest_header_does_not_count_private_proposals():
+    from gardener.slack_notify import build_digest_message
+    cfg = DriftConfig(no_llm_folders=["Payroll"])
+    priv = Proposal("fm:Payroll/a.md", "set_frontmatter", "Payroll/a.md", "r", {}, 0.8)
+    text, _ = build_digest_message([priv], cfg)
+    assert text == "Gardener: nothing waiting for review"
+
+
+def test_a_link_to_a_private_note_is_not_move_evidence():
+    from gardener.planner import plan_reorg
+    cfg = DriftConfig(no_llm_folders=["Payroll"], inbox_folders=["inbox"], reorg_min_evidence=1)
+    from gardener.models import Note
+    notes = [Note("inbox/Q.md", "Q", links=["w-4", "ann"]), Note("Payroll/W-4.md", "W-4"), Note("People/Ann.md", "Ann")]
+    (p,) = plan_reorg(notes, cfg, ["People", "Payroll"])
+    assert p.evidence["links"] == 1 and p.payload["to"].startswith("People/")

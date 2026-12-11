@@ -324,4 +324,45 @@ async def test_failed_slack_post_leaves_hidden_proposals_pending(tmp_path):
                 while not await h.query(ApprovalWorkflow.pending): await asyncio.sleep(0.1)
             await asyncio.wait_for(wait_pending(), 30)
             await asyncio.sleep(0.5)
-            assert sorted(p.id for p in await h.query(ApprovalWorkflow.pending)) == ["fm:Payroll and Tax/w4.md", "fm:a.md"]
+            assert sorted(p.id for p in await h.query(ApprovalWorkflow.pending)) == ["fm:a.md"]   # the private note is never even proposed
+
+
+async def test_without_slack_private_notes_are_never_proposed_and_approval_completes(tmp_path):
+    """CLI-only use: nothing flips a private proposal to rejected, so the planners must not create one (it would hold the approval open)."""
+    from gardener.workflows import Decision
+    v = tmp_path / "v"; (v / "Payroll and Tax").mkdir(parents=True)
+    (v / "a.md").write_text("---\ntitle: A\n---\nbody\n")
+    private = v / "Payroll and Tax" / "w4.md"
+    private.write_text("---\ntitle: W4\n---\nbody\n")
+    before = private.read_bytes()
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    inp = ReorgInput(str(v), mode="frontmatter", sync_check=False, git_dir=str(tmp_path / "s.git"), batch_size=1, approval_timeout_days=1,
+                     config=DriftConfig(frontmatter_defaults={"status": "current"}, no_llm_folders=["Payroll and Tax"]))
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity]), \
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
+            h = await start_plan(env, inp)
+            pend = await h.query(ApprovalWorkflow.pending)
+            assert [p.id for p in pend] == ["fm:a.md"]
+            await h.signal(ApprovalWorkflow.decide, Decision(["fm:a.md"], True))
+            approved = await asyncio.wait_for(h.result(), 30)     # completes: nothing private is left pending
+    assert [p.id for p in approved] == ["fm:a.md"] and "status: current" in (v / "a.md").read_text()
+    assert private.read_bytes() == before
+
+
+def test_links_never_touch_private_notes():
+    from gardener.planner import plan_links
+    from gardener.models import Note
+    cfg = DriftConfig(no_llm_folders=["Private"])
+    notes = [Note("A.md", "A", tags=["x"]), Note("B.md", "B", tags=["x"]), Note("Private/S.md", "S", tags=["x"])]
+
+    class S:
+        def related(self, n, limit=10):
+            from types import SimpleNamespace as NS
+            return [NS(target=t.title, score=0.9, signals={"tags": 1}) for t in notes if t.title != n.title]
+    out = plan_links(notes, S(), cfg=cfg)
+    assert {p.id for p in out} == {"link:A.md->B", "link:B.md->A"}          # no link from or to the private note

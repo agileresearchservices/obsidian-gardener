@@ -55,7 +55,7 @@ def plan_reorg(notes: list[Note], cfg: DriftConfig, allowed: list[str], neighbor
         counts = {"links": 0, "tags": 0}
         for t in n.links:
             f = folder_of.get(t)
-            if f and f.lower() not in inbox:
+            if f and f.lower() not in inbox and f.lower() in allowed_l:     # a link to a private/never-move note is not evidence
                 votes[f] += 1; counts["links"] += 1
         for t in n.tags:
             f = allowed_l.get(t.split("/")[0].lower())
@@ -64,7 +64,7 @@ def plan_reorg(notes: list[Note], cfg: DriftConfig, allowed: list[str], neighbor
         similar = 0.0
         if neighbors is not None:
             for path, score in neighbors(n.path).items():
-                if len(PurePosixPath(path).parts) > 1 and top(path).lower() not in inbox:
+                if len(PurePosixPath(path).parts) > 1 and top(path).lower() not in inbox and top(path).lower() in allowed_l:
                     votes[top(path)] += score; similar += score
         votes = Counter({f: v for f, v in votes.items() if f.lower() in allowed_l})
         if not votes:
@@ -96,19 +96,25 @@ def validate(p: Proposal, allowed: list[str]) -> bool:
     return True
 
 
-def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_note: int = 5, skip: frozenset | set = frozenset()) -> list[Proposal]:
+def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_note: int = 5, skip: frozenset | set = frozenset(),
+               cfg: DriftConfig | None = None) -> list[Proposal]:
     """Propose 'Related' links. Guardrails: no self/existing links, score threshold, <= max_per_note per note.
     (Archived notes never appear: scan_vault skips them.) `skip` holds reject keys already rejected or waiting: they are passed over
     BEFORE the per-note cap, so they cannot hold the slots a new candidate should take."""
     out: list[Proposal] = []
+    from .privacy import is_private
     by_title = {x.title.lower(): x.path for x in notes}
+    private_titles = {t for t, path in by_title.items() if cfg is not None and is_private(path, cfg)}
     for n in notes:
+        if cfg is not None and is_private(n.path, cfg):
+            continue                                    # a private note neither gets links nor is linked to
         existing = set(n.links)
         picked = 0
         for c in searcher.related(n, limit=max_per_note * 3):
             if picked >= max_per_note or c.score < min_score:
                 break
-            if c.target.lower() in existing or c.target.lower() == n.title.lower() or f"link:{n.path}->{c.target}" in skip:
+            if c.target.lower() in existing or c.target.lower() == n.title.lower() or f"link:{n.path}->{c.target}" in skip \
+                    or c.target.lower() in private_titles:
                 continue
             why = ", ".join(f"{k} {v:g}" for k, v in c.signals.items() if v)
             out.append(Proposal(id=f"link:{n.path}->{c.target}", action="add_link", target=n.path,

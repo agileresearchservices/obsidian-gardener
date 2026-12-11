@@ -17,6 +17,7 @@ from temporalio.client import (Client, Schedule, ScheduleActionStartWorkflow, Sc
 from .run import flags_to_input, make_parser
 from .llm import DEFAULT_MODEL
 from .workflows import SLOW_QUEUE, ReorgPlanWorkflow, ReviewInput, ReviewRejectionsWorkflow, SummaryInput, WeeklySummaryWorkflow
+from .paths import HOME, vault_arg
 
 # name -> (mode, interval, uses the Anthropic API)
 PLANS = {
@@ -33,7 +34,7 @@ OFFSETS = {"gardener-propagate": timedelta(minutes=7), "gardener-frontmatter": t
            "gardener-tags": timedelta(hours=3), "gardener-links": timedelta(hours=4)}
 
 
-def build_schedules(vault: str, home: str = "~/.gardener", *, paused: bool = True, rules_note: str = "Folder Rules.md") -> dict[str, Schedule]:
+def build_schedules(vault: str, home: str = HOME, *, paused: bool = True, rules_note: str = "Folder Rules.md") -> dict[str, Schedule]:
     out = {}
     for name, (mode, every, llm) in PLANS.items():
         inp = flags_to_input(make_parser().parse_args(
@@ -94,7 +95,7 @@ async def list_all() -> None:
 def main(argv: list[str]) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    i = sub.add_parser("install"); i.add_argument("--vault", required=True); i.add_argument("--home", default="~/.gardener"); i.add_argument("--rules-note", default="Folder Rules.md")
+    i = sub.add_parser("install"); vault_arg(i); i.add_argument("--home", default=HOME); i.add_argument("--rules-note", default="Folder Rules.md")
     sub.add_parser("list")
     for c in ("enable", "disable"):
         sub.add_parser(c).add_argument("names", nargs="+", choices=sorted([*PLANS, "gardener-summary", "gardener-review"]))

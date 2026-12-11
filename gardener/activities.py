@@ -181,7 +181,7 @@ def plan_links_activity(vault_path: str, cfg: DriftConfig,
                              embed=_embedder(ollama_url, embed_model))
     if min_score is None:  # each backend's own tuned default
         min_score = getattr(searcher, "default_min_score", 0.25)
-    return plan_links(notes, searcher, min_score, max_per_note, skip=_skip_keys(state_path, approval_timeout_days))
+    return plan_links(notes, searcher, min_score, max_per_note, skip=_skip_keys(state_path, approval_timeout_days), cfg=cfg)
 
 
 def _embedder(ollama_url: str, model: str):

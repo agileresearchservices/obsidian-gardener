@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import yaml
 from .models import DriftConfig, Note, Proposal
+from .privacy import is_private
 from .rawio import SkipFile, load, save
 
 _FM = re.compile(r"\A---\n(.*?)\n---\n?", re.S)
@@ -39,7 +40,7 @@ def plan_frontmatter(notes: list[Note], cfg: DriftConfig) -> list[Proposal]:
     a clean list (lowercase, hyphenated, deduplicated). Nothing is invented: keys without a default are left to the user."""
     out: list[Proposal] = []
     for n in notes:
-        if n.path.lower() == "todo.md":
+        if n.path.lower() == "todo.md" or is_private(n.path, cfg):   # private notes are never proposed for change, with or without Slack
             continue
         fm = n.frontmatter
         setv: dict = {}

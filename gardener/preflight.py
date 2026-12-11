@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from .llm import DEFAULT_MODEL
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
+from .paths import vault_arg
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 
@@ -68,7 +69,7 @@ def check_sqlite_vec() -> Check:
         sqlite_vec.load(db)
         return Check("sqlite-vec", OK, "extension loads")
     except Exception as e:
-        return Check("sqlite-vec", FAIL, f"cannot load ({e}); install with `pip install sqlite-vec` and use a Python that allows extensions")
+        return Check("sqlite-vec", WARN, f"cannot load ({str(e)[:60]}); fine: search is keyword-only. For semantic search use a Python that allows SQLite extensions (python.org or uv builds do)")
 
 
 def check_ollama(url: str, model: str, get=None) -> Check:
@@ -76,9 +77,9 @@ def check_ollama(url: str, model: str, get=None) -> Check:
     try:
         names = [m["name"] for m in get(url.rstrip("/") + "/api/tags")["models"]]
     except Exception as e:
-        return Check("ollama", FAIL, f"not reachable at {url} ({e}); start it with `ollama serve`")
+        return Check("ollama", WARN, f"not reachable at {url}; fine: search is keyword-only and similar-note evidence is off. For semantic search run `ollama serve`")
     if not any(n == model or n.split(":")[0] == model for n in names):
-        return Check("ollama", FAIL, f"up, but model {model!r} is not pulled; run `ollama pull {model}`")
+        return Check("ollama", WARN, f"up, but model {model!r} is not pulled (keyword-only search until you run `ollama pull {model}`)")
     return Check("ollama", OK, f"up at {url}, {model} available")
 
 
@@ -167,7 +168,7 @@ def render(checks: list[Check]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--vault", required=True)
+    vault_arg(ap)
     ap.add_argument("--sqlite-path", default="")
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--embed-model", default="nomic-embed-text")

@@ -5,7 +5,7 @@
 
 Then review with `python -m gardener.approve list <id>-approve` and approve with `... yes <id>-approve <proposal-id>...`
 (planning finishes on its own; the proposals wait in the `<id>-approve` workflow).
-Nothing is written to the vault unless --apply is given AND proposals are approved."""
+Nothing is written to the vault unless a proposal is approved (and never with --preview)."""
 from __future__ import annotations
 import argparse, asyncio, json, os, sys, uuid
 from pathlib import Path
@@ -15,16 +15,18 @@ from .llm import DEFAULT_MODEL
 from .models import DriftConfig, ReorgInput
 from .settings import apply_settings, load_settings
 from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
+from .paths import HOME, vault_arg
 
 
 def make_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("mode", choices=["reorg", "links", "frontmatter", "propagate", "tags"])
-    ap.add_argument("--vault", required=True)
-    ap.add_argument("--home", default="~/.gardener")
+    vault_arg(ap)
+    ap.add_argument("--home", default=HOME)
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--llm", default="", metavar="MODEL", help="have Claude judge proposals (sends note excerpts to the Anthropic API)")
-    ap.add_argument("--apply", action="store_true", help="apply approved proposals (needs the write worker)")
+    ap.add_argument("--apply", action="store_true", help="apply approved proposals (the default; kept so existing schedules and scripts keep working)")
+    ap.add_argument("--preview", action="store_true", help="plan only: an approved proposal is recorded but never written to the vault")
     ap.add_argument("--min-score", type=float, default=None)
     ap.add_argument("--include-existing", action="store_true", help="propagate: treat every note as changed on the first run")
     ap.add_argument("--no-llm-folder", action="append", default=[], metavar="FOLDER", help="never send notes under FOLDER to the API (repeatable)")
@@ -47,7 +49,7 @@ def flags_to_input(a: argparse.Namespace) -> ReorgInput:
         sqlite_path=str(home / "index.db"), ollama_url=a.ollama_url, llm_model=a.llm or "",
         llm_cache_path=str(home / "verdicts.db") if a.llm else "",
         state_path=str(home / "state.db"), auto_approve=list(a.auto_approve), slack_channel=a.slack_channel,
-        git_dir=str(home / "snapshots.git") if a.apply else "", min_score=a.min_score,
+        git_dir="" if a.preview else str(home / "snapshots.git"), min_score=a.min_score,
         propagate_include_existing=a.include_existing, propagate_quiet_minutes=a.quiet_minutes, propagate_max_notes=a.max_notes,
         config=DriftConfig(no_llm_folders=list(a.no_llm_folder),
                            frontmatter_defaults=dict(kv.split("=", 1) for kv in a.fm_default)))
@@ -67,7 +69,7 @@ async def main(argv: list[str]) -> int:
     inp = build_input(a)
     if not a.skip_preflight:
         checks = await preflight.run(inp.vault_path, inp.sqlite_path, a.ollama_url, "nomic-embed-text", uses_llm,
-                                     a.llm or DEFAULT_MODEL, a.apply, inp.state_path, inp.llm_cache_path, inp.git_dir,
+                                     a.llm or DEFAULT_MODEL, not a.preview, inp.state_path, inp.llm_cache_path, inp.git_dir,
                                      slack=bool(inp.slack_channel))
         print(preflight.render(checks))
         if any(c.level == preflight.FAIL for c in checks):

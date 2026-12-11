@@ -7,6 +7,7 @@ the trigger; failures retry with backoff. The first run only records what is the
 from __future__ import annotations
 import argparse, asyncio, json, os, sys, tempfile, time
 from pathlib import Path
+from .paths import HOME, vault_arg
 
 SCHEDULE_ID = "gardener-reorg"
 
@@ -67,8 +68,8 @@ async def main(argv: list[str]) -> int:
     from .models import DriftConfig
     from .settings import load_settings
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--vault", required=True)
-    ap.add_argument("--home", default="~/.gardener")
+    vault_arg(ap)
+    ap.add_argument("--home", default=HOME)
     ap.add_argument("--rules-note", default="Folder Rules.md", help="the reorg rules note (never counted as a loose note)")
     ap.add_argument("--poll", type=float, default=30)
     ap.add_argument("--quiet", type=float, default=120, help="seconds a new note must be unchanged before acting")

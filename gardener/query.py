@@ -14,6 +14,7 @@ from .models import DriftConfig
 from .privacy import is_private
 from .settings import drift_config, load_settings
 from .sqlite_index import SqliteIndex, _fts_quote, ollama_embedder
+from .paths import HOME
 
 RRF_K = 60
 STOPWORDS = frozenset("""a about above after again all also am an and any are as at be because been before being below between both but
@@ -118,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--redact", action="store_true", help="omit hits under never-send folders (use when output may reach Claude)")
     ap.add_argument("--tag", action="append", default=[], metavar="TAG", help="only notes with this tag (repeatable: all must match)")
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--home", default="~/.gardener")
+    ap.add_argument("--home", default=HOME)
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--embed-model", default="nomic-embed-text")
     a = ap.parse_args(argv)

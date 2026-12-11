@@ -2,6 +2,7 @@
 nothing is written to the vault except approved Proposals."""
 from __future__ import annotations
 from dataclasses import dataclass, field
+from .paths import HOME
 
 
 @dataclass
@@ -82,7 +83,7 @@ class ReorgInput:
     min_score: float | None = None  # None = the search backend's default (sqlite 0.45)
     max_links_per_note: int = 5
     search_backend: str = "sqlite"  # sqlite is the search backend; "local" is an in-memory test double
-    sqlite_path: str = "~/.gardener/index.db"  # index file; keep it outside the vault
+    sqlite_path: str = f"{HOME}/index.db"  # index file; keep it outside the vault
     ollama_url: str = "http://localhost:11434"  # embeddings via Ollama; if unreachable the index degrades to FTS5-only (and retries)
     embed_model: str = "nomic-embed-text"
     llm_model: str = ""  # set (llm.DEFAULT_MODEL) to have Claude judge each link proposal; "" = heuristics only

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse, os, subprocess, sys
 from pathlib import Path
 from .snapshot import snapshot_or_zip
+from .paths import HOME, vault_arg
 
 
 def _git(git_dir: str, *args: str, text: bool = True) -> str | bytes:
@@ -78,8 +79,8 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--limit", type=int, default=10)
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--vault", default="~/Temporal")
-    ap.add_argument("--home", default="~/.gardener")
+    vault_arg(ap)
+    ap.add_argument("--home", default=HOME)
     a = ap.parse_args(argv)
     git_dir = str(Path(a.home).expanduser() / "snapshots.git")
     if a.list or not a.sha:

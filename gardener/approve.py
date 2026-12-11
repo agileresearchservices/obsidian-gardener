@@ -16,6 +16,8 @@ from collections import defaultdict
 from temporalio.client import Client
 from .decisions import DecisionStore, group_label
 from .workflows import ApprovalWorkflow, Decision
+from . import paths
+from .paths import HOME
 
 
 def describe(p) -> str:
@@ -60,7 +62,7 @@ def pick_ids(pending, patterns: list[str], group: str = "") -> list[str]:
 
 async def main(argv: list[str]) -> None:
     if argv[0] == "stats":
-        path = argv[argv.index("--state") + 1] if "--state" in argv else "~/.gardener/state.db"
+        path = argv[argv.index("--state") + 1] if "--state" in argv else paths.STATE
         store = DecisionStore(path)
         rows, extra = store.stats(), store.stats_extra()
         print(f"{'action':<16}{'approved':>9}{'rejected':>9}{'auto':>6}{'approval rate':>15}{'suppressed':>12}{'stale':>7}{'min conf':>10}")
@@ -73,7 +75,7 @@ async def main(argv: list[str]) -> None:
         return
     if argv[0] in ("why", "calibrate"):
         rest = argv[1:]
-        path = "~/.gardener/state.db"
+        path = paths.STATE
         if "--state" in rest:
             i = rest.index("--state"); path = rest[i + 1]; rest = rest[:i] + rest[i + 2:]
         store = DecisionStore(path)
@@ -101,7 +103,7 @@ async def main(argv: list[str]) -> None:
         return
     if argv[0] in ("log", "summary"):
         rest = argv[1:]
-        path = rest[rest.index("--state") + 1] if "--state" in rest else "~/.gardener/state.db"
+        path = rest[rest.index("--state") + 1] if "--state" in rest else paths.STATE
         since = rest[rest.index("--since") + 1] if "--since" in rest else "7d"
         days = float(since.rstrip("dD") or 7) if since[-1:] in "dD" else float(since)
         store = DecisionStore(path)
@@ -117,7 +119,7 @@ async def main(argv: list[str]) -> None:
         return
     if argv[0] in ("suppressed", "release"):
         rest = argv[1:]
-        path = "~/.gardener/state.db"
+        path = paths.STATE
         if "--state" in rest:
             i = rest.index("--state"); path = rest[i + 1]; rest = rest[:i] + rest[i + 2:]
         store = DecisionStore(path)
@@ -145,10 +147,10 @@ async def main(argv: list[str]) -> None:
         return
     if argv[0] == "review":
         from .workflows import LLM_QUEUE, SLOW_QUEUE, ReviewInput, ReviewRejectionsWorkflow
-        vault = argv[argv.index("--vault") + 1] if "--vault" in argv else "~/Temporal"
+        vault = argv[argv.index("--vault") + 1] if "--vault" in argv else (paths.vault_default() or sys.exit("no vault: pass --vault or run `gardener init`"))
         limit = int(argv[argv.index("--limit") + 1]) if "--limit" in argv else 20
         counts = await client.execute_workflow(
-            ReviewRejectionsWorkflow.run, ReviewInput("~/.gardener", os.path.expanduser(vault), limit),
+            ReviewRejectionsWorkflow.run, ReviewInput(paths.HOME, os.path.expanduser(vault), limit),
             id=f"gardener-review-{int(time.time())}", task_queue=SLOW_QUEUE)
         print(f"reviewed {sum(counts.values())} rejection(s): {counts}" if counts else "nothing reviewed (review_rejections is off, or no new rejections)")
         return

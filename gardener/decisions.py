@@ -169,7 +169,7 @@ def auto_reject_reason(p: Proposal, floors: dict[str, float] | None = None, coun
 
 def summary_text(summary: dict[str, dict[str, int]], days: int = 7) -> str:
     """A count-only line for Slack/the CLI from DecisionStore.summary(). Empty when nothing happened."""
-    names = {"auto": "auto-approved", "approved": "approved by you", "rejected": "rejected by you", "suppressed": "suppressed (floor or learned)",
+    names = {"auto": "auto-approved", "approved": "approved by you", "rejected": "rejected by you", "private": "private-folder (auto-rejected, never shown)", "suppressed": "suppressed (floor or learned)",
              "auto_rejected": "stale-rejected", "would_auto": "would auto-approve (dry-run)", "would_suppress": "would suppress (dry-run)"}
     parts = []
     for decision, label in names.items():
@@ -317,7 +317,8 @@ class DecisionStore:
         """{decision: {action: count}} since `since`."""
         out: dict[str, dict[str, int]] = {}
         for decision, action, n in self.db.execute(
-                "select decision, action, count(*) from decisions where ts >= ? group by decision, action", (since,)):
+                "select case when decision = 'rejected' and coalesce(reason, '') = 'private' then 'private' else decision end, action, count(*) "
+                "from decisions where ts >= ? group by 1, action", (since,)):
             out.setdefault(decision, {})[action] = n
         return out
 
@@ -362,7 +363,8 @@ class DecisionStore:
     def stats(self) -> list[tuple[str, int, int, int]]:
         """(action, approved, rejected, auto) per action."""
         return list(self.db.execute(
-            "select action, sum(decision='approved'), sum(decision='rejected'), sum(decision='auto') from decisions group by action order by action"))
+            "select action, sum(decision='approved'), sum(decision='rejected' and coalesce(reason, '') != 'private'), sum(decision='auto') "
+            "from decisions group by action order by action"))
 
     def stats_extra(self) -> dict[str, dict]:
         """Per action: suppressed and auto_rejected counts, and the confidence range of approved/auto proposals (the data for

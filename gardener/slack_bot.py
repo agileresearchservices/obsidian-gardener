@@ -14,6 +14,7 @@ from .settings import drift_config, load_settings
 from .slack_notify import build_details_messages, is_hidden, slack_env
 from .workflows import ApprovalWorkflow, Decision
 from pathlib import Path
+from .paths import HOME
 
 log = logging.getLogger("gardener.slack_bot")
 
@@ -138,7 +139,7 @@ async def main() -> int:
         print(f"missing {', '.join(missing)}: put them in ~/.gardener/slack.env (see README)", file=sys.stderr)
         return 1
     from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
-    home = Path("~/.gardener").expanduser()
+    home = Path(HOME).expanduser()
     cfg = lambda: drift_config(load_settings(home))  # re-read per click: a new never-send folder applies at once
     temporal = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     await AsyncSocketModeHandler(build_app(env, temporal, cfg), env["SLACK_APP_TOKEN"]).start_async()

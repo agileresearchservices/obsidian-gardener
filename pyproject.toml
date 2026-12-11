@@ -1,8 +1,14 @@
 [project]
-name = "gardener"
+name = "obsidian-gardener"
 version = "0.1.0"
+description = "Durable Temporal workflows that keep an Obsidian vault tidy: you approve every change, Claude and Slack are optional"
+readme = "README.md"
+license = {text = "MIT"}
+classifiers = ["License :: OSI Approved :: MIT License", "Programming Language :: Python :: 3", "Topic :: Text Processing :: Markup"]
 requires-python = ">=3.11"
 dependencies = ["temporalio>=1.8", "pyyaml", "anthropic", "sqlite-vec", "slack-bolt", "aiohttp"]
+[project.scripts]
+gardener = "gardener.cli:main"
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio"]
 [tool.pytest.ini_options]

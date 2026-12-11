@@ -9,6 +9,7 @@ the index keeps its vectors after a reboot. Services restart on crash (KeepAlive
 from __future__ import annotations
 import argparse, os, plistlib, shutil, socket, subprocess, sys
 from pathlib import Path
+from .paths import HOME
 
 PREFIX = "com.gardener"
 REPO = Path(__file__).resolve().parent.parent
@@ -16,7 +17,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: str | None = None,
           vault: str = "", rules_note: str = "Folder Rules.md") -> dict[str, dict]:
-    py = python or str(repo / ".venv" / "bin" / "python")
+    py = python or sys.executable                       # the interpreter running this command: the venv or pipx env it was installed in
     tb = temporal or shutil.which("temporal") or str(Path.home() / ".local/bin/temporal")
     logs = home / "logs"
     path = ":".join([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
@@ -31,7 +32,7 @@ def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: st
     if vault:                           # the watcher needs an explicit vault: never guess one
         cmds["watcher"] = ([py, "-m", "gardener.watch", "--vault", str(Path(vault).expanduser()), "--rules-note", rules_note], {})
     return {name: {
-        "Label": f"{PREFIX}.{name}", "ProgramArguments": args, "WorkingDirectory": str(repo),
+        "Label": f"{PREFIX}.{name}", "ProgramArguments": args, "WorkingDirectory": str(repo if (repo / "pyproject.toml").exists() else home),
         "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 10,
         "StandardOutPath": str(logs / f"{name}.log"), "StandardErrorPath": str(logs / f"{name}.log"),
         "EnvironmentVariables": {"PATH": path, "HOME": str(Path.home()), **env}}
@@ -92,7 +93,7 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["plist", "install", "uninstall", "status"])
     ap.add_argument("--only", action="append", choices=["temporal", "worker", "slack-bot", "watcher", "keepawake", "ollama"])
-    ap.add_argument("--home", default="~/.gardener")
+    ap.add_argument("--home", default=HOME)
     ap.add_argument("--vault", default="", help="vault the watcher service watches (required for the watcher)")
     ap.add_argument("--rules-note", default="Folder Rules.md", help="the reorg rules note (the watcher never counts it as a loose note)")
     a = ap.parse_args(argv)
