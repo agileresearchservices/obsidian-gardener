@@ -8,6 +8,16 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install ruff
+      - run: ruff check gardener tests
+
   test:
     strategy:
       fail-fast: false
@@ -25,8 +35,39 @@ jobs:
           curl -sSf https://temporal.download/cli.sh | sh
           echo "$HOME/.temporalio/bin" >> "$GITHUB_PATH"
       - run: pip install -e '.[dev]'
-      - run: pytest -q
-      - name: Smoke test the installed command
+      - name: Tests (with a coverage report on one leg)
+        run: pytest -q ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.12' && '--cov=gardener --cov-report=term-missing:skip-covered' || '' }}
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install the Temporal CLI
         run: |
-          gardener --help
-          gardener demo
+          curl -sSf https://temporal.download/cli.sh | sh
+          echo "$HOME/.temporalio/bin" >> "$GITHUB_PATH"
+      - name: Build the sdist and wheel
+        run: pip install build && python -m build
+      - name: Install the wheel into a clean environment and run it
+        run: |
+          python -m venv /tmp/clean
+          /tmp/clean/bin/pip install dist/*.whl
+          /tmp/clean/bin/gardener --help
+          GARDENER_HOME=/tmp/clean-home /tmp/clean/bin/gardener demo
+      - uses: actions/upload-artifact@v4
+        with: {name: dist, path: dist/, retention-days: 7}
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read   # the action lists the PR's commits
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: gitleaks/gitleaks-action@v2
+        env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}

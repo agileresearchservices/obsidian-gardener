@@ -4,7 +4,7 @@ from temporalio.worker import Worker
 from collections import Counter
 from gardener.activities import plan_tags_activity
 from gardener.decisions import DecisionStore, drop_rejected, group_label
-from gardener.models import DriftConfig, Note, Proposal
+from gardener.models import DriftConfig, Proposal
 from gardener.tagging import (apply_add_tag, apply_rename_tag, apply_write_taxonomy, learn_aliases, parse_taxonomy, plan_tags,
                               Taxonomy)
 from gardener.vault import parse_note

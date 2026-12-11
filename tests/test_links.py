@@ -1,4 +1,3 @@
-import uuid
 from pathlib import Path
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -8,7 +7,7 @@ from gardener.applier import apply_add_link
 from gardener.models import Proposal
 from gardener.planner import plan_links
 from gardener.search import LocalSearcher
-from gardener.vault import parse_note, scan_vault
+from gardener.vault import scan_vault
 from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, Decision, ApplyBatchesWorkflow,
                                 ReorgInput, ReorgPlanWorkflow)
 from gardener.workflows import ApprovalWorkflow

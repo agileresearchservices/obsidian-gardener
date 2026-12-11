@@ -7,7 +7,7 @@ from __future__ import annotations
 import contextlib, fcntl, json, logging, os
 from collections import Counter, defaultdict
 from pathlib import Path
-from .decisions import HIGH_BUTTON_KINDS, KIND_ORDER, RISKY_KINDS, digest_key, digest_label, group_label, needs_review_first
+from .decisions import HIGH_BUTTON_KINDS, KIND_ORDER, RISKY_KINDS, digest_key, digest_label, needs_review_first
 from .models import DriftConfig, Proposal
 from .privacy import is_private
 from .paths import HOME

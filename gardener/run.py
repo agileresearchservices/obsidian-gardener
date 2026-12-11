@@ -7,7 +7,7 @@ Then review with `python -m gardener.approve list <id>-approve` and approve with
 (planning finishes on its own; the proposals wait in the `<id>-approve` workflow).
 Nothing is written to the vault unless a proposal is approved (and never with --preview)."""
 from __future__ import annotations
-import argparse, asyncio, json, os, sys, uuid
+import argparse, asyncio, os, sys, uuid
 from pathlib import Path
 from temporalio.client import Client
 from . import preflight

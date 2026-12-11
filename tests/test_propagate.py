@@ -1,5 +1,4 @@
 import asyncio, json, uuid
-from pathlib import Path
 from types import SimpleNamespace as NS
 import pytest
 import yaml
@@ -10,7 +9,7 @@ from gardener.frontmatter import plan_frontmatter
 from gardener.models import DriftConfig, Proposal
 from gardener.propagate import (ChangeStore, Impact, PropagationJudge, apply_add_addendum, change_hash, detect_changes, plan_propagation)
 from gardener.search import Candidate
-from gardener.vault import parse_note, scan_vault
+from gardener.vault import parse_note
 from gardener.workflows import (LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, Decision, ReorgInput, ReorgPlanWorkflow)
 from gardener.workflows import ApprovalWorkflow
 from tests.helpers import start_plan

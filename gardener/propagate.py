@@ -274,7 +274,7 @@ def find_section_end(text: str, section: str) -> int | None:
     want = section.strip().lstrip("#").strip().lower()
     pos, level, in_fence, end = 0, None, False, None
     for line in text.splitlines(keepends=True):
-        start, pos = pos, pos + len(line)
+        pos += len(line)
         if line.lstrip().startswith(("```", "~~~")):
             in_fence = not in_fence
             if level is not None:

@@ -76,7 +76,7 @@ def check_ollama(url: str, model: str, get=None) -> Check:
     get = get or (lambda u: json.load(urllib.request.urlopen(u, timeout=3)))
     try:
         names = [m["name"] for m in get(url.rstrip("/") + "/api/tags")["models"]]
-    except Exception as e:
+    except Exception:
         return Check("ollama", WARN, f"not reachable at {url}; fine: search is keyword-only and similar-note evidence is off. For semantic search run `ollama serve`")
     if not any(n == model or n.split(":")[0] == model for n in names):
         return Check("ollama", WARN, f"up, but model {model!r} is not pulled (keyword-only search until you run `ollama pull {model}`)")

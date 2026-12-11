@@ -1,4 +1,4 @@
-import asyncio, hashlib, uuid
+import asyncio, hashlib
 from pathlib import Path
 import pytest
 from temporalio.testing import WorkflowEnvironment
@@ -10,7 +10,7 @@ from gardener.vault import parse_note, scan_vault
 from gardener.workflows import SLOW_QUEUE, ApplyBatchesWorkflow, ReorgInput, ReorgPlanWorkflow
 from gardener.workflows import ApprovalWorkflow
 from tests.helpers import requires_vec, start_plan
-from tests.test_links import NOTES, vault
+from tests.test_links import vault
 
 sqlite_vec = pytest.importorskip("sqlite_vec")
 
@@ -204,7 +204,7 @@ def test_archived_notes_are_indexed_and_searchable_but_never_proposed(tmp_path):
     (v / ".git").mkdir()
     (v / ".git/x.md").write_text("system file\n")
     db = str(tmp_path / "i.db")
-    stats = asyncio.run(a.index_vault_activity(str(v), DriftConfig(), db, "", ""))
+    asyncio.run(a.index_vault_activity(str(v), DriftConfig(), db, "", ""))
     idx = SqliteIndex(db, None)
     paths = {r[0] for r in idx.db.execute("select path from notes")}
     assert "archive/Old Plan.md" in paths and ".git/x.md" not in paths

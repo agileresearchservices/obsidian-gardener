@@ -1,5 +1,4 @@
 import uuid
-from datetime import timedelta
 import pytest
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
