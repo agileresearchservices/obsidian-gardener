@@ -62,3 +62,12 @@ def test_rules_note_reaches_every_entry_point(tmp_path):
     assert schedule.build_schedules("/v", "/h", rules_note="Rules.md")["gardener-reorg"].action.args[0].rules_note == "Rules.md"
     w = service.specs(tmp_path, Path("/repo"), vault="/v", rules_note="Rules.md")["watcher"]["ProgramArguments"]
     assert w[-2:] == ["--rules-note", "Rules.md"]
+
+
+def test_every_activity_is_registered_on_a_worker():
+    """A new activity that is not in worker.py's lists fails only in production ("not registered on this worker")."""
+    from temporalio import activity
+    from gardener import activities, worker
+    defined = {f for f in vars(activities).values() if callable(f) and hasattr(f, "__temporal_activity_definition")}
+    registered = set(worker.READ) | set(worker.LLM) | set(worker.WRITE)
+    assert defined and defined <= registered, sorted(f.__name__ for f in defined - registered)
