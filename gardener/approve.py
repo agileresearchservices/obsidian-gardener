@@ -1,7 +1,8 @@
 """CLI approval channel.
-  python -m gardener.approve list <approval_workflow_id> [--full]       grouped view (one decision per group); --full lists every proposal
-  python -m gardener.approve yes|no <workflow_id> <proposal_id>...   (ids may be prefixes ending in '*', e.g. 'move:inbox/*')
-  python -m gardener.approve yes|no <workflow_id> --group <text>     every proposal whose group label contains <text>
+  gardener approve list [<id>-approve] [--full]       grouped view (one decision per group) of one approval, or of every open one; --full lists every proposal
+  gardener approve yes|no [<id>-approve] <proposal_id>...   (ids may be prefixes ending in '*', e.g. 'move:inbox/*')
+  gardener approve yes|no [<id>-approve] --group <text>     every proposal whose group label contains <text>
+  gardener approve yes|no [<id>-approve] --all              everything that is waiting (in that approval, or in all open ones)
   python -m gardener.approve stats [--state ~/.gardener/state.db]    approved/rejected/auto counts per action
   python -m gardener.approve log [--since 7d] [--all] [--state ...]    what automation applied (and dry-run "would" rows), per item
   python -m gardener.approve summary [--since 7d] [--state ...]        counts of everything automatic and of your own decisions
@@ -60,7 +61,47 @@ def pick_ids(pending, patterns: list[str], group: str = "") -> list[str]:
     return list(dict.fromkeys(ids))
 
 
+async def decide_cli(client, argv: list[str]) -> str:
+    """list | yes | no, for one approval workflow (`<id>-approve` as the first argument) or, with no id, for EVERY open approval.
+    yes/no select by proposal id or `prefix*`, by --group <text>, or everything shown with --all."""
+    from .digest import pending_by_wf
+    cmd, rest = argv[0], argv[1:]
+    if rest and rest[0].endswith("-approve"):
+        wf, rest = rest[0], rest[1:]
+        try:
+            pend = {wf: await client.get_workflow_handle(wf).query(ApprovalWorkflow.pending)}
+        except Exception as e:  # noqa: BLE001 - unknown or finished workflow
+            return f"cannot read {wf} ({type(e).__name__}); `gardener approve list` shows the open approvals"
+    else:
+        pend = await pending_by_wf(client)
+    pend = {w: ps for w, ps in pend.items() if ps}
+    if cmd == "list":
+        text = "\n\n".join((f"== {w}\n" if len(pend) > 1 else "") + render_groups(ps, "--full" in rest) for w, ps in pend.items())
+        return text or "nothing pending"
+    group = ""
+    if "--group" in rest:
+        i = rest.index("--group")
+        group = rest[i + 1]
+        rest = rest[:i] + rest[i + 2:]
+    everything = "--all" in rest
+    patterns = [r for r in rest if r != "--all"]
+    if not (everything or patterns or group):
+        return f"say what to {'approve' if cmd == 'yes' else 'reject'}: proposal ids or 'prefix*', --group <text>, or --all (see `gardener approve list`)"
+    sent = approvals = 0
+    for w, ps in pend.items():
+        ids = [p.id for p in ps] if everything else pick_ids(ps, patterns, group)
+        if ids:
+            await client.get_workflow_handle(w).signal(ApprovalWorkflow.decide, Decision(ids, cmd == "yes"))
+            sent += len(ids); approvals += 1
+    if not sent:
+        return "nothing matched; `gardener approve list` shows what is waiting"
+    return f"sent {cmd} for {sent} proposal(s)" + (f" across {approvals} approvals" if approvals > 1 else "")
+
+
 async def main(argv: list[str]) -> None:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return
     if argv[0] == "stats":
         path = argv[argv.index("--state") + 1] if "--state" in argv else paths.STATE
         store = DecisionStore(path)
@@ -154,20 +195,7 @@ async def main(argv: list[str]) -> None:
             id=f"gardener-review-{int(time.time())}", task_queue=SLOW_QUEUE)
         print(f"reviewed {sum(counts.values())} rejection(s): {counts}" if counts else "nothing reviewed (review_rejections is off, or no new rejections)")
         return
-    h = client.get_workflow_handle(argv[1])
-    pending = await h.query(ApprovalWorkflow.pending)
-    if argv[0] == "list":
-        print(render_groups(pending, "--full" in argv) or "nothing pending")
-        return
-    rest = argv[2:]
-    group = ""
-    if "--group" in rest:
-        i = rest.index("--group")
-        group = rest[i + 1]
-        rest = rest[:i] + rest[i + 2:]
-    ids = pick_ids(pending, rest, group)
-    await h.signal(ApprovalWorkflow.decide, Decision(ids, argv[0] == "yes"))
-    print(f"sent {argv[0]} for {len(ids)} proposals")
+    print(await decide_cli(client, argv))
 
 
 if __name__ == "__main__":

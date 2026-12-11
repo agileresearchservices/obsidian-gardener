@@ -78,7 +78,7 @@ async def main(argv: list[str]) -> int:
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     wid = f"gardener-{a.mode}-{uuid.uuid4().hex[:8]}"
     await client.start_workflow(ReorgPlanWorkflow.run, inp, id=wid, task_queue=SLOW_QUEUE)
-    print(f"\nstarted {wid}. Proposals, if any, wait in the approval workflow {wid}-approve:\n  review: python -m gardener.approve list {wid}-approve")
+    print(f"\nstarted {wid}. Proposals, if any, wait in the approval workflow {wid}-approve.\n  review:  gardener approve list\n  decide:  gardener approve yes --all   (or 'prefix*', or --group <text>; `no` rejects)")
     return 0
 
 
