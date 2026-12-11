@@ -189,8 +189,27 @@ def test_taxonomy_note_is_offered_once_and_not_when_it_exists(tmp_path):
     assert apply_write_taxonomy(str(tmp_path), offer[0]) == "applied"
     again = parse_taxonomy((tmp_path / "Tag Taxonomy.md").read_text())
     assert {"common", "tag0"} <= again.canonical
-    assert apply_write_taxonomy(str(tmp_path), offer[0]) == "skipped:destination_exists"
+    assert apply_write_taxonomy(str(tmp_path), offer[0]) == "already_applied"
     assert (tmp_path / "Tag Taxonomy.md").read_text() == offer[0].payload["text"]
+    (tmp_path / "Tag Taxonomy.md").write_text("edited by hand")
+    assert apply_write_taxonomy(str(tmp_path), offer[0]) == "skipped:destination_exists"        # a note the user changed wins
+
+
+def test_taxonomy_note_creates_its_folder_stays_in_the_vault_and_leaves_no_temp_file(tmp_path):
+    from gardener.models import Proposal
+    p = Proposal("tax", "write_taxonomy", "Meta/Tag Taxonomy.md", "r", {"text": "# Tags\n"})
+    assert apply_write_taxonomy(str(tmp_path), p) == "applied" and (tmp_path / "Meta/Tag Taxonomy.md").read_text() == "# Tags\n"
+    assert [f.name for f in (tmp_path / "Meta").iterdir()] == ["Tag Taxonomy.md"]
+    assert apply_write_taxonomy(str(tmp_path), Proposal("t2", "write_taxonomy", "../escape.md", "r", {"text": "x"})) == "skipped:outside_vault"
+    assert not (tmp_path.parent / "escape.md").exists()
+
+
+def test_a_note_whose_tags_yaml_would_coerce_is_skipped_not_rewritten(tmp_path):
+    from gardener.models import Proposal
+    for raw in ("[yes, ai]", "[no, ai]", "[null, ai]", "[007, ai]"):
+        (tmp_path / "n.md").write_text(f"---\ntags: {raw}\n---\nbody\n")
+        r = apply_add_tag(str(tmp_path), Proposal("t", "add_tag", "n.md", "r", {"tag": "kubernetes", "new": False}))
+        assert r == "skipped:non_string_tag" and (tmp_path / "n.md").read_text() == f"---\ntags: {raw}\n---\nbody\n"
 
 
 def test_apply_rename_tag(tmp_path):

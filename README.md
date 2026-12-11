@@ -1,7 +1,7 @@
 # Obsidian Gardener
 
 Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Five jobs plan changes; nothing is written to the vault until you
-approve it (in Slack or the CLI), and every apply is snapshotted first.
+approve it (in Slack or the CLI), unless you opt in to `auto_approve` for specific mechanical actions (see below); every apply is snapshotted first.
 
 | Job | What it proposes | Schedule | Model |
 |---|---|---|---|
@@ -15,7 +15,7 @@ approve it (in Slack or the CLI), and every apply is snapshotted first.
     .venv/bin/pytest -q
     temporal server start-dev --db-filename ~/.gardener/temporal.db
     .venv/bin/python -m gardener.worker
-    .venv/bin/python -m gardener.schedule install --vault ~/Temporal      # all four schedules, created paused
+    .venv/bin/python -m gardener.schedule install --vault ~/Temporal      # all five schedules, created paused
 
 **Reorg (triage, no LLM).** Needs a `Folder Rules.md` note at the vault root. Without it reorg proposes nothing. It lists the allowed
 destinations and may describe them; a `## Never move` section lists folders that are never a source or a destination
@@ -43,8 +43,8 @@ months, weekdays...), bare numbers, and any word that appears in the text of mor
 (`notes`, `misc`, `general`, `todo`, `draft`, `untitled`, `temp`...) is never proposed even if the vault uses it. Listing a tag in
 `Tag Taxonomy.md` overrides all of this for that tag. One proposal per note and tag, grouped as "add #tag", so one decision covers every note that gets it;
 a rejected one is never proposed again. At most `tag_max_notes` (25) notes and `tag_max_per_note` (3) tags per run, most confident
-first, so a backlog drains over several approved runs. Tags are added to frontmatter `tags` only (byte-exact, existing tags kept) and are
-never auto-approved. Notes under `no_llm_folders` are neither sources nor targets. `tag_blocklist` (config.json) lists tags never proposed.
+first, so a backlog drains over several approved runs. Tags are added to frontmatter `tags` only (byte-exact, existing tags kept; a note whose tags YAML would coerce, like `yes` or `null`, is skipped).
+Brand-new tags are never auto-approved; existing ones can be, if you opt in to `add_tag` (see below). In Slack the Tags row does not name the tag; the CLI groups as "add #tag". Notes under `no_llm_folders` are neither sources nor targets. `tag_blocklist` (config.json) lists tags never proposed.
 
 **Tag clean-up and the taxonomy note.** The same job merges duplicate tags: ones that differ only by plural or hyphenation
 (`meeting`/`meetings`, `machine-learning`/`machinelearning`) become `rename_tag` proposals toward the most used one, one per note,
@@ -146,7 +146,8 @@ the approval timeout passes, then come back.
 `python -m gardener.approve list <id>-approve` groups identical changes (one decision for "26 notes get X"; `--group` approves a group);
 rejected proposals are never proposed again; `approve stats` shows approved/rejected/auto counts per action;
 `--auto-approve set_frontmatter` (or `auto_approve` in the config) skips asking for that mechanical action only. Honoured actions:
-`set_frontmatter`, `rename_tag`, `add_tag`, `add_link`, `move` and `add_addendum`, and only at or above a confidence floor (`rename_tag`
+`set_frontmatter`, `rename_tag`, `add_tag`, `add_link`, `move` and `add_addendum`. Never auto-approved whatever you set: brand-new tags, the taxonomy note,
+anything touching a `no_llm_folders` note, and an `add_link` the LLM judge did not keep (a run without the judge never auto-applies links). Only at or above a confidence floor (`rename_tag`
 0.9, `add_tag` 0.85, `add_link` 0.8, `move` 0.9, `add_addendum` 0.9; `set_frontmatter` has none; overridable with
 `auto_approve_min_confidence` in config.json, for example `{"add_link": 0.9}`). Never auto-approved whatever the config says: a brand-new
 tag, a link the LLM judge never saw (`(unjudged)`), and the taxonomy note. Nothing is auto-approved unless listed, for example
@@ -158,19 +159,20 @@ snapshot before every batch makes it reversible. An addendum's confidence is a s
   floor is dropped before anyone is asked. It is logged once as *suppressed* but NOT remembered as rejected, so it comes back if its
   score rises. Pick floors from `python -m gardener.approve stats` (its "min conf" column is the lowest confidence you have approved).
 - `auto_reject_learn_after: N` (recommended 3): a pattern you keep rejecting (the folder of the note, the tag, the link title, the rename,
-  the move destination) with N rejections and no approval stops being proposed; one approval of that pattern lifts it. Only your own
-  rejections count (the automatic private-folder ones and timeouts do not).
+  the move destination) with N rejections and no approval stops being proposed. Only your own rejections count (the automatic
+  private-folder ones and timeouts do not). Caution: each rejected item counts, so one bulk Reject of a group can reach N at once; suppressed
+  proposals are not shown again, so only `release` lifts a pattern in practice.
 - `reject_expired: true` (and `approval_timeout_days`, default 14): a proposal nobody answers in time is rejected for good and remembered,
   instead of expiring and returning at the next run.
 Nothing is silent: when something new is dropped, Slack gets one count-only line ("auto-rejected: 3 add_link (below floor)"),
-`python -m gardener.approve suppressed` lists them with the reason, and `python -m gardener.approve release <key-or-scope-text>` forgets a
-rejection or suppression so it can be proposed again. Auto-reject runs before auto-approve, so a proposal in both ranges is rejected.
+`python -m gardener.approve suppressed` lists them with the reason, and `python -m gardener.approve release <key-or-exact-scope> [--dry-run]` (for example
+`add_tag|tag:ai` or `add_link:Notes/x`; substrings and bare actions are refused) forgets a rejection or suppression so it can be proposed again. Auto-reject runs before auto-approve, so a proposal in both ranges is rejected.
 `sync_check` (default true) waits for a quiet period between apply batches, which is only needed for a vault synced by
 iCloud/Dropbox. Set it to `false` for a local-only vault: the wait is skipped, but a new conflict copy still halts the apply.
 
 ## Slack approvals
 Everything waiting, from every job, is one **digest** message in one Slack channel; a newer digest supersedes the previous one (which
-becomes a one-line note), so only the latest has buttons. Proposals are grouped by kind, not by note: one row for all 18 links, one for
+becomes a one-line note), so normally only the latest has buttons (best effort; a button decides what matches when clicked, across all open approvals). Proposals are grouped by kind, not by note: one row for all 18 links, one for
 tag renames, one for tags, one for frontmatter changes, each with **Approve N / Reject / Details**, and split into "high confidence"
 (`digest_high_confidence`, default 0.8) and "needs a look". Two or more high-confidence rows add a top button, **Approve all
 high-confidence**. Moves and addenda get their own bulk rows (all moves together, all addenda together, each split by confidence) and the taxonomy note

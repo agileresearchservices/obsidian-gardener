@@ -71,7 +71,7 @@ class ApprovalWorkflow:
             # failed they stay pending: nothing is rejected unseen.
             for p in self._props.values():
                 if p.status == "pending" and is_hidden(p, inp.config or DriftConfig()):
-                    p.status = "rejected"
+                    p.status = "private_rejected"  # recorded as rejected, but flagged so it is never learned as the user's choice
         try:
             await workflow.wait_condition(
                 lambda: not any(p.status == "pending" for p in self._props.values()),
@@ -237,7 +237,7 @@ class ReorgPlanWorkflow:
                         task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
         if not props:
             return []
-        auto = [p.id for p in props if auto_ok(p, inp.auto_approve, inp.auto_approve_min_confidence)]
+        auto = [p.id for p in props if not is_hidden(p, inp.config or DriftConfig()) and auto_ok(p, inp.auto_approve, inp.auto_approve_min_confidence)]
         for p in props:
             if p.id in auto:
                 p.status = "approved"

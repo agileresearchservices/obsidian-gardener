@@ -6,7 +6,7 @@
   timeout; permanent like a rejection) and `suppressed` (dropped by a confidence floor or a pattern learned from the user's own
   rejections; NOT permanent, it is re-evaluated every run so a proposal returns when its score rises or the pattern is lifted)."""
 from __future__ import annotations
-import hashlib, json, sqlite3, time
+import hashlib, json, re, sqlite3, time
 from collections import Counter
 from pathlib import PurePosixPath
 from .models import DriftConfig, Proposal
@@ -25,9 +25,12 @@ def is_new_tag(p: Proposal) -> bool:
 
 def auto_ok(p: Proposal, auto_approve: list[str], floors: dict[str, float] | None = None) -> bool:
     """Approved without asking? Only when the user opted in to the action (config `auto_approve`), the confidence reaches the
-    floor, and the proposal is not a brand-new tag or a link the LLM judge never saw ("(unjudged)"): those always need a human."""
+    floor, and the proposal is not a brand-new tag or a link the LLM judge never kept (no `judged` marker): those always need a human.
+    Callers also exclude proposals touching never-send folders (slack_notify.is_hidden)."""
     if p.action not in auto_approve or p.action not in AUTO_SAFE or is_new_tag(p) or p.reason.rstrip().endswith("(unjudged)"):
         return False
+    if p.action == "add_link" and not p.payload.get("judged"):
+        return False  # only a link the LLM judge actually kept (a run without the judge, or one that sent nothing, has no marker)
     return p.confidence >= {**AUTO_FLOOR, **(floors or {})}.get(p.action, 0.0)
 
 
@@ -171,8 +174,9 @@ class DecisionStore:
     def record(self, proposals: list[Proposal], auto: set[str] = frozenset()) -> None:
         now = time.time()
         for p in proposals:
-            if p.status in ("approved", "rejected", "auto_rejected"):
-                self._insert(p, "auto" if p.id in auto else p.status, now, "stale: no decision before the timeout" if p.status == "auto_rejected" else None)
+            if p.status in ("approved", "rejected", "auto_rejected", "private_rejected"):
+                reason = {"auto_rejected": "stale: no decision before the timeout", "private_rejected": "private"}.get(p.status)
+                self._insert(p, "auto" if p.id in auto else ("rejected" if p.status == "private_rejected" else p.status), now, reason)
         self.db.commit()
 
     def scope_counts(self, cfg: DriftConfig) -> dict[str, tuple[int, int]]:
@@ -182,7 +186,8 @@ class DecisionStore:
         rej: Counter = Counter()
         app: Counter = Counter()
         for target, raw, decision in self.db.execute(
-                "select target, scopes, decision from decisions where scopes is not null and decision in ('rejected', 'approved', 'auto')"):
+                "select target, scopes, decision from decisions where scopes is not null and decision in ('rejected', 'approved', 'auto') "
+                "and coalesce(reason, '') != 'private'"):  # 'private': rejected automatically because it touched a never-send folder
             if target and is_private(target, cfg):
                 continue
             for s in json.loads(raw):
@@ -207,13 +212,20 @@ class DecisionStore:
         return list(self.db.execute(
             "select key, action, reason, confidence, ts from decisions where decision='suppressed' order by ts desc limit ?", (limit,)))
 
-    def release(self, prefix: str) -> int:
-        """Forget rejections, stale rejections and suppressions whose key or scope starts with/contains `prefix`, so the
-        planner may propose them again. Returns how many rows were removed."""
-        if len(prefix.strip()) < 3:
-            raise ValueError("release needs at least 3 characters, to avoid forgetting everything")
-        n = self.db.execute("delete from decisions where decision in ('rejected', 'auto_rejected', 'suppressed') "
-                            "and (instr(key, ?) = 1 or instr(coalesce(scopes, ''), ?) > 0)", (prefix, prefix)).rowcount
+    def release(self, prefix: str, dry_run: bool = False) -> int:
+        """Forget rejections, stale rejections and suppressions so the planner may propose them again: rows whose key starts
+        with `prefix`, or that belong to exactly the scope `prefix` (e.g. `add_link|link:ai`, never a substring). It must name
+        something specific (`add_link:Notes/x`, `add_tag|tag:ai`), not just an action. Returns how many rows match (removed
+        unless dry_run)."""
+        prefix = prefix.strip()
+        if len(prefix) < 3 or not re.search(r"[:|]\S", prefix):
+            raise ValueError("release needs at least 3 characters and something specific after the action, "
+                             "like add_link:Notes/x or add_tag|tag:ai, to avoid forgetting everything")
+        where = ("decision in ('rejected', 'auto_rejected', 'suppressed') and (instr(key, ?) = 1 or "
+                 "exists (select 1 from json_each(coalesce(decisions.scopes, '[]')) where value = ?))")
+        if dry_run:
+            return self.db.execute(f"select count(*) from decisions where {where}", (prefix, prefix)).fetchone()[0]
+        n = self.db.execute(f"delete from decisions where {where}", (prefix, prefix)).rowcount
         self.db.commit()
         return n
 

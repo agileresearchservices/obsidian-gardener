@@ -24,7 +24,7 @@ harder to search and to link. Nothing is invented from outside the vault:
   Renames touch frontmatter `tags` only (an inline `#tag` in the body is left alone).
 Pure functions over `Note`s; writes reuse the byte-exact frontmatter writer."""
 from __future__ import annotations
-import re
+import os, re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -325,6 +325,8 @@ def _current_tags(vault: str, p: Proposal):
         if loaded is not None and not isinstance(loaded, dict):
             return "skipped:invalid_frontmatter"
         current = (loaded or {}).get("tags")
+    if isinstance(current, list) and any(not isinstance(t, str) for t in current):
+        return "skipped:non_string_tag"                     # YAML read `yes`/`null`/`007` as True/None/7: writing it back would change the tag
     existing = _fm_tags({"tags": current}) if current is not None else []
     if existing is None:
         return "skipped:invalid_frontmatter"                # tags is a scalar we don't know how to extend
@@ -369,10 +371,19 @@ def apply_rename_tag(vault: str, p: Proposal) -> str:
 
 def apply_write_taxonomy(vault: str, p: Proposal) -> str:
     """Create the taxonomy note. Never overwrites: if a note with that name exists by now, it wins."""
-    path = Path(vault) / p.target
+    root = Path(vault).resolve()
+    path = (root / p.target).resolve()
+    if root not in path.parents:
+        return "skipped:outside_vault"
+    if path.exists():
+        return "already_applied" if path.read_text(encoding="utf-8", errors="replace") == p.payload["text"] else "skipped:destination_exists"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(p.payload["text"], encoding="utf-8", newline="\n")
     try:
-        with open(path, "x", encoding="utf-8", newline="\n") as f:
-            f.write(p.payload["text"])
+        os.link(tmp, path)                                  # atomic and never overwrites: a crash can't leave a truncated note
     except FileExistsError:
         return "skipped:destination_exists"
+    finally:
+        tmp.unlink(missing_ok=True)
     return "applied"

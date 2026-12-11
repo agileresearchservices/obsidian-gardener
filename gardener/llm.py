@@ -228,5 +228,5 @@ def apply_verdicts(notes: list[Note], proposals: list[Proposal], verdicts_by_pat
             if v is None:
                 out.append(replace(p, reason=p.reason + " (unjudged)"))
             elif v.keep and v.value >= min_value:
-                out.append(replace(p, reason=v.reason or p.reason))
+                out.append(replace(p, reason=v.reason or p.reason, payload={**p.payload, "judged": True}))  # the marker auto-approve requires
     return out

@@ -62,7 +62,8 @@ def test_auto_ok_needs_opt_in_a_mechanical_action_the_confidence_floor_and_no_ne
     assert auto_ok(_p("add_tag", 0.85, tag="x"), ["add_tag"]) and not auto_ok(_p("add_tag", 0.84, tag="x"), ["add_tag"])
     assert not auto_ok(_p("add_tag", 0.99, tag="x", new=True), ["add_tag"])                     # a brand-new tag always needs a human
     assert not auto_ok(_p("add_link", 1.0, link="b"), ["rename_tag"])                              # opt-in is per action
-    assert auto_ok(_p("add_link", 0.8, link="b"), ["add_link"]) and not auto_ok(_p("add_link", 0.79, link="b"), ["add_link"])
+    assert auto_ok(_p("add_link", 0.8, link="b", judged=True), ["add_link"]) and not auto_ok(_p("add_link", 0.79, link="b", judged=True), ["add_link"])
+    assert not auto_ok(_p("add_link", 1.0, link="b"), ["add_link"])                              # no judged marker: the LLM judge never kept it
     unjudged = _p("add_link", 1.0, link="b"); unjudged.reason = "B looks related (semantic 0.8) (unjudged)"
     assert not auto_ok(unjudged, ["add_link"])                                                   # the LLM judge never saw it
     assert auto_ok(_p("move", 0.9, to="X/a.md"), ["move"]) and not auto_ok(_p("move", 0.89, to="X/a.md"), ["move"])
@@ -307,3 +308,41 @@ async def test_unanswered_proposals_are_rejected_for_good_when_configured(tmp_pa
 async def test_unanswered_proposals_come_back_by_default(tmp_path):
     state, again = await _stale_run(tmp_path, False)
     assert DecisionStore(state).rejected() == set() and [p.id for p in again] == ["fm:a.md"]
+
+
+def test_a_link_the_judge_kept_carries_the_marker_that_auto_approve_requires():
+    from gardener.llm import Verdict, apply_verdicts
+    from gardener.decisions import auto_ok
+    from gardener.models import Note
+    a, b = Note("a.md", "a"), Note("b.md", "b")
+    prop = Proposal("link:a.md->b", "add_link", "a.md", "r", {"link": "b"}, 0.95)
+    kept = apply_verdicts([a, b], [prop], {"a.md": [Verdict("b", True, "same project", 5)]})
+    assert kept[0].payload["judged"] is True and auto_ok(kept[0], ["add_link"])
+    assert not auto_ok(prop, ["add_link"])                                                   # a link no judge looked at
+
+
+def test_private_rejections_are_remembered_but_never_learned(tmp_path):
+    from gardener.decisions import auto_reject_reason
+    cfg = DriftConfig(no_llm_folders=["Journal"])
+    st = DecisionStore(str(tmp_path / "s.db"))
+    for i in range(3):                                                                       # public note linking to a private one: hidden by link_path
+        p = _prop("add_link", f"Projects/n{i}.md", 0.9, link="Secret diary", link_path="Journal/Secret diary.md")
+        p.status = "private_rejected"; p.id = f"link:{i}"
+        st.record([p])
+    assert len(st.rejected()) == 3                                                           # still never proposed again
+    assert st.scope_counts(cfg) == {}
+    assert auto_reject_reason(_prop("add_link", "Projects/new.md", 0.9, link="Z"), None, st.scope_counts(cfg), 3) == ""
+
+
+def test_release_matches_exact_scopes_and_keys_not_substrings_and_can_dry_run(tmp_path):
+    st = DecisionStore(str(tmp_path / "s.db"))
+    for name, link in (("a", "ai"), ("b", "airflow"), ("c", "café")):
+        p = _prop("add_link", f"A/{name}.md", 0.9, link=link); p.status = "rejected"; p.id = f"link:{name}"
+        st.record([p])
+    for bad in ("add", "add_link", "ai", "  x "):
+        with pytest.raises(ValueError):
+            st.release(bad)
+    assert st.release("add_link|link:ai", dry_run=True) == 1 and len(st.rejected()) == 3      # dry run removes nothing; "airflow" not matched
+    assert st.release("add_link|link:ai") == 1 and len(st.rejected()) == 2
+    assert st.release("add_link|link:café") == 1                                              # non-ASCII scopes match
+    assert st.release("link:b") == 1 and st.rejected() == set()

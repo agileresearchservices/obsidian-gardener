@@ -4,7 +4,7 @@
   python -m gardener.approve yes|no <workflow_id> --group <text>     every proposal whose group label contains <text>
   python -m gardener.approve stats [--state ~/.gardener/state.db]    approved/rejected/auto counts per action
   python -m gardener.approve suppressed [--limit N] [--state ...]    what floors and learned patterns dropped, with the reason
-  python -m gardener.approve release <key-or-scope-text> [--state ...]  forget those rejections/suppressions so they can be proposed again"""
+  python -m gardener.approve release <key-or-exact-scope> [--dry-run] [--state ...]  forget those rejections/suppressions (e.g. add_tag|tag:ai)"""
 import asyncio, os, sys, time
 from collections import defaultdict
 from temporalio.client import Client
@@ -72,8 +72,11 @@ async def main(argv: list[str]) -> None:
             i = rest.index("--state"); path = rest[i + 1]; rest = rest[:i] + rest[i + 2:]
         store = DecisionStore(path)
         if argv[0] == "release":
+            dry = "--dry-run" in rest
+            text = ' '.join(a for a in rest if a != "--dry-run")
             try:
-                print(f"released {store.release(' '.join(rest))} row(s); they may be proposed again")
+                n = store.release(text, dry_run=dry)
+                print(f"would release {n} row(s)" if dry else f"released {n} row(s); they may be proposed again")
             except ValueError as e:
                 print(e)
             return
