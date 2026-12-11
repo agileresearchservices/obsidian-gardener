@@ -6,8 +6,11 @@ from __future__ import annotations
 import hashlib, json, sqlite3, time
 from .models import Proposal
 
-AUTO_SAFE = {"set_frontmatter", "rename_tag", "add_tag"}  # mechanical, byte-exact, snapshot-covered; prose edits (addenda, moves, links) always need a human
-AUTO_FLOOR = {"rename_tag": 0.9, "add_tag": 0.85}  # an action listed in `auto_approve` is still only auto-approved at or above this confidence
+# Actions that CAN be auto-approved, and only when the user lists them in `auto_approve` (config.json / --auto-approve). Everything is
+# snapshotted before it is applied. Not listed: write_taxonomy (creates a note), which always needs a click.
+AUTO_SAFE = {"set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum"}
+# An opted-in action is still only auto-approved at or above this confidence (prose and file moves get the highest bar).
+AUTO_FLOOR = {"rename_tag": 0.9, "add_tag": 0.85, "add_link": 0.8, "move": 0.9, "add_addendum": 0.9}
 
 
 def is_new_tag(p: Proposal) -> bool:
@@ -16,22 +19,25 @@ def is_new_tag(p: Proposal) -> bool:
 
 
 def auto_ok(p: Proposal, auto_approve: list[str], floors: dict[str, float] | None = None) -> bool:
-    """Approved without asking? Only when the user opted in to the action (config `auto_approve`), the action is mechanical,
-    the confidence reaches the floor, and it is not a brand-new tag (those always need a human)."""
-    if p.action not in auto_approve or p.action not in AUTO_SAFE or is_new_tag(p):
+    """Approved without asking? Only when the user opted in to the action (config `auto_approve`), the confidence reaches the
+    floor, and the proposal is not a brand-new tag or a link the LLM judge never saw ("(unjudged)"): those always need a human."""
+    if p.action not in auto_approve or p.action not in AUTO_SAFE or is_new_tag(p) or p.reason.rstrip().endswith("(unjudged)"):
         return False
     return p.confidence >= {**AUTO_FLOOR, **(floors or {})}.get(p.action, 0.0)
 
 
 # --- the Slack digest groups by kind (all links together), not by note ---
-BULK_KINDS = {"add_link": "links", "add_tag": "tags", "rename_tag": "renames", "set_frontmatter": "frontmatter"}
-KIND_ORDER = ["links", "tags", "renames", "frontmatter"]
-KIND_NAMES = {"links": "Links", "tags": "Tags", "renames": "Tag renames", "frontmatter": "Frontmatter changes"}
+BULK_KINDS = {"add_link": "links", "add_tag": "tags", "rename_tag": "renames", "set_frontmatter": "frontmatter", "move": "moves",
+              "add_addendum": "addenda"}
+KIND_ORDER = ["links", "tags", "renames", "frontmatter", "moves", "addenda"]
+KIND_NAMES = {"links": "Links", "tags": "Tags", "renames": "Tag renames", "frontmatter": "Frontmatter changes", "moves": "Moves",
+              "addenda": "Addenda (text not shown in Slack)"}
+HIGH_BUTTON_KINDS = {"links", "tags", "renames", "frontmatter"}  # what "Approve all high-confidence" covers: never file moves or prose
 
 
 def digest_key(p: Proposal, high: float = 0.8) -> str:
     """`links:high`, `renames:low`... for the bulk kinds (a new tag is never "high"); `g:<group label>` for everything
-    else (moves, addenda, taxonomy), which keeps one row per group because it deserves a look."""
+    else (the taxonomy note), which keeps its own row."""
     kind = BULK_KINDS.get(p.action)
     if kind is None:
         return "g:" + group_label(p)
@@ -39,9 +45,9 @@ def digest_key(p: Proposal, high: float = 0.8) -> str:
 
 
 def key_matches(key: str, p: Proposal, high: float = 0.8) -> bool:
-    """`all:high` is every bulk-kind proposal at high confidence (never moves or addenda)."""
+    """`all:high` is every high-confidence proposal of the mechanical kinds (never moves or addenda, which keep their own rows)."""
     k = digest_key(p, high)
-    return (not k.startswith("g:") and k.endswith(":high")) if key == "all:high" else k == key
+    return (k.endswith(":high") and k.split(":")[0] in HIGH_BUTTON_KINDS) if key == "all:high" else k == key
 
 
 def digest_label(key: str) -> str:

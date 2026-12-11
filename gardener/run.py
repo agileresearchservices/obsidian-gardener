@@ -29,7 +29,7 @@ def make_parser() -> argparse.ArgumentParser:
     ap.add_argument("--include-existing", action="store_true", help="propagate: treat every note as changed on the first run")
     ap.add_argument("--no-llm-folder", action="append", default=[], metavar="FOLDER", help="never send notes under FOLDER to the API (repeatable)")
     ap.add_argument("--fm-default", action="append", default=[], metavar="KEY=VALUE", help="frontmatter mode: add KEY: VALUE where a required key is missing (opt-in)")
-    ap.add_argument("--auto-approve", action="append", default=[], metavar="ACTION", help="approve this action without asking; only set_frontmatter, rename_tag and add_tag are honoured")
+    ap.add_argument("--auto-approve", action="append", default=[], metavar="ACTION", help="approve this action without asking; only set_frontmatter, rename_tag, add_tag, add_link, move and add_addendum are honoured")
     ap.add_argument("--slack-channel", default="", help="post proposals/results to this channel id (or member id U... for a DM); default: config.json slack_channel")
     ap.add_argument("--quiet-minutes", type=int, default=10)
     ap.add_argument("--max-notes", type=int, default=20)

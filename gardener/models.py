@@ -85,7 +85,7 @@ class ReorgInput:
     state_path: str = ""  # durable state DB outside the vault: propagation baseline, rejected proposals, decision log ("" = none)
     slack_channel: str = ""  # channel id, or a member id (U...) for a DM; "" = no Slack notifications (tokens come from the environment, never from here)
     auto_approve_min_confidence: dict[str, float] = field(default_factory=dict)  # per-action floors for auto_approve (decisions.AUTO_FLOOR holds the defaults)
-    auto_approve: list[str] = field(default_factory=list)  # action names approved without asking; only mechanical ones are honoured (decisions.AUTO_SAFE)
+    auto_approve: list[str] = field(default_factory=list)  # action names approved without asking; only decisions.AUTO_SAFE ones are honoured, each above its confidence floor
     sync_check: bool = True  # False for a vault that is not on iCloud/Dropbox: skip the quiet-period wait between batches (a conflict-copy check still runs)
     propagate_quiet_minutes: int = 10  # propagate mode: skip notes edited more recently than this (autosave)
     propagate_max_notes: int = 20  # propagate mode: at most this many changed notes (API calls) per run

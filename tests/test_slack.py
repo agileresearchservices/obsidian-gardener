@@ -52,7 +52,7 @@ def test_digest_groups_by_kind_not_by_note_and_offers_one_high_confidence_button
     assert sum(t.startswith("*Links* (18 across 7 notes)") for t in sections) == 1       # one row for 18 links, not 18 rows
     assert any(t.startswith("*Links (needs a look)* (1") for t in sections) and any(t.startswith("*Tags* (1") for t in sections)
     assert any(t.startswith("*Tags (needs a look)* (1") for t in sections)                # a new tag is never high-confidence
-    assert any(t.startswith("*moves to Projects*") for t in sections)                     # moves keep their own row
+    assert any(t.startswith("*Moves* (1)") for t in sections)                             # moves get a bulk row too, outside the top button
     assert len(sections) == 5
     top = blocks[1]["elements"][0]
     assert top["text"]["text"] == "Approve all high-confidence (19)" and json.loads(top["value"]) == {"k": "all:high"}
@@ -92,7 +92,7 @@ def test_private_folder_proposals_are_summarised_not_named_and_have_no_buttons()
 
 
 def test_caps_groups_and_result_message():
-    props = [Proposal(f"move:{i}", "move", f"inbox/n{i}.md", "r", {"to": f"Folder{i}/n{i}.md"}) for i in range(12)]
+    props = [Proposal(f"x:{i}", f"custom{i}", f"inbox/n{i}.md", "r", {}) for i in range(12)]   # twelve groups with distinct labels
     _, blocks = sn.build_digest_message(props, DriftConfig())
     assert sum(1 for b in blocks if b["type"] == "actions") == sn.MAX_GROUPS and "more group(s)" in json.dumps(blocks)
     t, b = sn.build_result_message("wf-4", {"a": "applied", "b": "applied", "c": "skipped:changed_since_plan"}, "")

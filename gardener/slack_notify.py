@@ -7,7 +7,7 @@ from __future__ import annotations
 import json, logging, os
 from collections import Counter
 from pathlib import Path
-from .decisions import KIND_ORDER, digest_key, digest_label, group_label
+from .decisions import HIGH_BUTTON_KINDS, KIND_ORDER, digest_key, digest_label, group_label
 from .models import DriftConfig, Proposal
 from .privacy import is_private
 
@@ -140,7 +140,7 @@ def build_digest_message(pending: list[Proposal], cfg: DriftConfig, note: str = 
     blocks: list[dict] = [{"type": "header", "text": {"type": "plain_text", "text": text[:150]}}]
     if note:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": note[:2900]}]})
-    bulk_high = [k for k in ordered if not k.startswith("g:") and k.endswith(":high")]
+    bulk_high = [k for k in ordered if not k.startswith("g:") and k.endswith(":high") and k.split(":")[0] in HIGH_BUTTON_KINDS]
     n_high = sum(len(groups[k]) for k in bulk_high)
     if len(bulk_high) >= 2:
         blocks.append({"type": "actions", "elements": [_button(f"Approve all high-confidence ({n_high})", "gardener_approve", "all:high", "primary")]})

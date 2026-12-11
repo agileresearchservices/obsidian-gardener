@@ -46,7 +46,7 @@ def test_grouped_list_collapses_identical_changes_and_group_approval():
 
 
 def test_only_mechanical_actions_can_be_auto_approved():
-    assert AUTO_SAFE == {"set_frontmatter", "rename_tag", "add_tag"}
+    assert AUTO_SAFE == {"set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum"}
 
 
 def _p(action, conf, **payload):
@@ -61,7 +61,13 @@ def test_auto_ok_needs_opt_in_a_mechanical_action_the_confidence_floor_and_no_ne
     assert not auto_ok(_p("rename_tag", 0.89, old="a", new="b"), ["rename_tag"])               # below the 0.9 floor
     assert auto_ok(_p("add_tag", 0.85, tag="x"), ["add_tag"]) and not auto_ok(_p("add_tag", 0.84, tag="x"), ["add_tag"])
     assert not auto_ok(_p("add_tag", 0.99, tag="x", new=True), ["add_tag"])                     # a brand-new tag always needs a human
-    assert not auto_ok(_p("add_link", 1.0, link="b"), ["add_link"]) and not auto_ok(_p("move", 1.0, to="X/a.md"), ["move"])
+    assert not auto_ok(_p("add_link", 1.0, link="b"), ["rename_tag"])                              # opt-in is per action
+    assert auto_ok(_p("add_link", 0.8, link="b"), ["add_link"]) and not auto_ok(_p("add_link", 0.79, link="b"), ["add_link"])
+    unjudged = _p("add_link", 1.0, link="b"); unjudged.reason = "B looks related (semantic 0.8) (unjudged)"
+    assert not auto_ok(unjudged, ["add_link"])                                                   # the LLM judge never saw it
+    assert auto_ok(_p("move", 0.9, to="X/a.md"), ["move"]) and not auto_ok(_p("move", 0.89, to="X/a.md"), ["move"])
+    assert auto_ok(_p("add_addendum", 0.9, text="t"), ["add_addendum"]) and not auto_ok(_p("add_addendum", 0.7, text="t"), ["add_addendum"])
+    assert not auto_ok(_p("write_taxonomy", 1.0, text="t"), ["write_taxonomy"])                  # creating a note always needs a click
     assert auto_ok(_p("add_tag", 0.7, tag="x"), ["add_tag"], {"add_tag": 0.6})                  # config can lower a floor
     assert auto_ok(_p("set_frontmatter", 0.8, set={}), ["set_frontmatter"])
     assert digest_key(rn) == "renames:high"                                                      # a rename's payload "new" is the new name, not a new tag
@@ -73,8 +79,10 @@ def test_digest_keys_group_by_kind_and_tier_not_by_note():
     l1.target, l2.target = "a.md", "z.md"
     assert digest_key(l1) == digest_key(_p("add_link", 0.95, link="q")) == "links:high" and digest_key(l2) == "links:low"
     assert digest_key(_p("add_tag", 0.99, tag="x", new=True)) == "tags:low"                    # a new tag is never "high"
-    assert digest_key(_p("move", 1.0, to="Projects/a.md")) == "g:moves to Projects"
-    assert key_matches("all:high", l1) and not key_matches("all:high", l2) and not key_matches("all:high", _p("move", 1.0, to="P/a.md"))
+    assert digest_key(_p("move", 1.0, to="Projects/a.md")) == "moves:high" and digest_key(_p("add_addendum", 0.5, text="t")) == "addenda:low"
+    assert digest_key(_p("write_taxonomy", 1.0, text="t")) == "g:create a.md"
+    assert key_matches("all:high", l1) and not key_matches("all:high", l2)
+    assert not key_matches("all:high", _p("move", 1.0, to="P/a.md")) and not key_matches("all:high", _p("add_addendum", 1.0, text="t"))   # riskier kinds keep their own rows
     assert digest_label("renames:low") == "Tag renames (needs a look)" and digest_label("all:high") == "All high-confidence"
 
 
