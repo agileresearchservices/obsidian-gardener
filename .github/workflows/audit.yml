@@ -1,0 +1,20 @@
+name: audit
+on:
+  push: {branches: [main]}
+  pull_request:
+    paths: [pyproject.toml, .github/workflows/audit.yml]
+  schedule:
+    - cron: "17 6 * * 1"   # weekly, so a newly published advisory turns this red without anyone touching the repo
+permissions:
+  contents: read
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12"}
+      - run: pip install -e . pip-audit
+      - name: Known vulnerabilities in the installed dependencies
+        run: pip-audit
