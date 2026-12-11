@@ -33,6 +33,7 @@ def make_parser() -> argparse.ArgumentParser:
     ap.add_argument("--slack-channel", default="", help="post proposals/results to this channel id (or member id U... for a DM); default: config.json slack_channel")
     ap.add_argument("--quiet-minutes", type=int, default=10)
     ap.add_argument("--max-notes", type=int, default=20)
+    ap.add_argument("--rules-note", default="Folder Rules.md", help="reorg: the note listing allowed folders")
     ap.add_argument("--skip-preflight", action="store_true")
     return ap
 
@@ -42,7 +43,7 @@ def flags_to_input(a: argparse.Namespace) -> ReorgInput:
     config.json is merged in when each run starts, so it is never baked into the schedule."""
     home = Path(a.home).expanduser()
     return ReorgInput(
-        vault_path=str(Path(a.vault).expanduser()), mode=a.mode, home=str(home),
+        vault_path=str(Path(a.vault).expanduser()), mode=a.mode, home=str(home), rules_note=a.rules_note,
         sqlite_path=str(home / "index.db"), ollama_url=a.ollama_url, llm_model=a.llm or "",
         llm_cache_path=str(home / "verdicts.db") if a.llm else "",
         state_path=str(home / "state.db"), auto_approve=list(a.auto_approve), slack_channel=a.slack_channel,

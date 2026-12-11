@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: str | None = None,
-          vault: str = "") -> dict[str, dict]:
+          vault: str = "", rules_note: str = "Folder Rules.md") -> dict[str, dict]:
     py = python or str(repo / ".venv" / "bin" / "python")
     tb = temporal or shutil.which("temporal") or str(Path.home() / ".local/bin/temporal")
     logs = home / "logs"
@@ -29,7 +29,7 @@ def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: st
         "keepawake": (["/usr/bin/caffeinate", "-s"], {}),
     }
     if vault:                           # the watcher needs an explicit vault: never guess one
-        cmds["watcher"] = ([py, "-m", "gardener.watch", "--vault", str(Path(vault).expanduser())], {})
+        cmds["watcher"] = ([py, "-m", "gardener.watch", "--vault", str(Path(vault).expanduser()), "--rules-note", rules_note], {})
     return {name: {
         "Label": f"{PREFIX}.{name}", "ProgramArguments": args, "WorkingDirectory": str(repo),
         "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 10,
@@ -52,8 +52,8 @@ def _port_open(port: int = 7233) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def install(names: list[str], home: Path, vault: str = "") -> int:
-    uid, all_specs = os.getuid(), specs(home, vault=vault)
+def install(names: list[str], home: Path, vault: str = "", rules_note: str = "Folder Rules.md") -> int:
+    uid, all_specs = os.getuid(), specs(home, vault=vault, rules_note=rules_note)
     (home / "logs").mkdir(parents=True, exist_ok=True)
     for n in names:                     # reload cleanly if we already manage it
         _launchctl("bootout", f"gui/{uid}/{PREFIX}.{n}")
@@ -94,6 +94,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--only", action="append", choices=["temporal", "worker", "slack-bot", "watcher", "keepawake", "ollama"])
     ap.add_argument("--home", default="~/.gardener")
     ap.add_argument("--vault", default="", help="vault the watcher service watches (required for the watcher)")
+    ap.add_argument("--rules-note", default="Folder Rules.md", help="the reorg rules note (the watcher never counts it as a loose note)")
     a = ap.parse_args(argv)
     home = Path(a.home).expanduser()
     every = ["temporal", "worker", "slack-bot", "watcher", "keepawake", "ollama"]
@@ -103,9 +104,9 @@ def main(argv: list[str]) -> int:
         return 2
     if a.cmd == "plist":
         for n in names:
-            print(f"# {plist_path(n)}\n{plistlib.dumps(specs(home, vault=a.vault)[n]).decode()}")
+            print(f"# {plist_path(n)}\n{plistlib.dumps(specs(home, vault=a.vault, rules_note=a.rules_note)[n]).decode()}")
         return 0
-    return {"install": lambda: install(names, home, a.vault), "uninstall": lambda: uninstall(names), "status": lambda: status(names)}[a.cmd]()
+    return {"install": lambda: install(names, home, a.vault, a.rules_note), "uninstall": lambda: uninstall(names), "status": lambda: status(names)}[a.cmd]()
 
 
 if __name__ == "__main__":

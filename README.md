@@ -1,12 +1,20 @@
-# Obsidian Gardener (step 3: read-only drift detector)
+# Obsidian Gardener
 
-Plain Temporal (Python). `DriftDetectorWorkflow` scans a vault, writes `drift-<stamp>.md` to a report dir **outside** the vault.
+Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Four jobs plan changes; nothing is written to the vault until you
+approve it (in Slack or the CLI), and every apply is snapshotted first.
+
+| Job | What it proposes | Schedule | Model |
+|---|---|---|---|
+| `propagate` | dated addenda to older notes when a note's decisions change them | every 30 min | Haiku |
+| `frontmatter` | missing required keys (opt-in defaults) and tag clean-up | daily | none |
+| `reorg` | moving loose notes (vault root, inbox folders) into the right folder | daily, and when a new loose note settles | none |
+| `links` | a `## Related` section linking notes that belong together | weekly | Haiku |
 
     python -m venv .venv && .venv/bin/pip install -e . pytest pytest-asyncio
     .venv/bin/pytest -q
-    temporal server start-dev
+    temporal server start-dev --db-filename ~/.gardener/temporal.db
     .venv/bin/python -m gardener.worker
-    .venv/bin/python -m gardener.schedule <vault_path> <report_dir>   # weekly
+    .venv/bin/python -m gardener.schedule install --vault ~/Temporal      # all four schedules, created paused
 
 **Reorg (triage, no LLM).** Needs a `Folder Rules.md` note at the vault root. Without it reorg proposes nothing. It lists the allowed
 destinations and may describe them; a `## Never move` section lists folders that are never a source or a destination
@@ -24,7 +32,7 @@ and the folders of its most similar notes in the local index. A move is proposed
 `reorg_min_confidence` (0.6) of at least `reorg_min_evidence` (1.0), at most `reorg_max_moves` (10) per run, most confident first.
 `reorg_quiet_minutes` skips notes edited recently. All of these can be set in `config.json`. Nothing leaves the machine.
 
-Modes: ReorgInput(mode="reorg"|"links"). Approve with `python -m gardener.approve yes <wf> "link:*"`. Search is always the SQLite backend (below).
+Modes: `ReorgInput(mode="reorg"|"links"|"frontmatter"|"propagate")`. Approve with `python -m gardener.approve yes <wf>-approve "link:*"`. Search is always the SQLite backend (below).
 
 ## Search: SQLite (FTS5 + sqlite-vec), the only backend
 `sqlite-vec` is a core dependency. Gardener builds and refreshes its own index (default `~/.gardener/index.db`, outside the
@@ -33,9 +41,9 @@ vault, incremental by content hash) before planning. Semantic signal: local Olla
 next run. Pre-flight checks all of this. (`search_backend="local"` is an in-memory test double, not a supported mode.)
 
 ## Claude link judging (Phase 2)
-Set `llm_model="claude-haiku-5-5"` on a `mode="links"` `ReorgInput`. Default `llm_mode="batch"`: one Message Batch
+Set `llm_model="claude-haiku-5-5"` on a `mode="links"` `ReorgInput`. Judging always uses one Message Batch
 (50% price, usually done within an hour, 24h max) with a request per source note; the workflow polls on durable timers
-(`batch_poll_minutes`) and gives up after `batch_max_wait_hours`. `llm_mode="sync"` makes one request per note instead.
+(`batch_poll_minutes`) and gives up (and cancels the batch) after `batch_max_wait_hours`.
 Proposals need a judged value >= `llm_min_value` (default 4 of 5) to survive. Run a worker that holds credentials:
 `GARDENER_ROLE=llm python -m gardener.worker` (control also serves the LLM queue). Credentials: `ANTHROPIC_API_KEY`
 or `ant auth login`. Per note, only titles, tags and the first 700 chars of each note are sent; a failed, refused or
@@ -78,8 +86,11 @@ Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is 
 
 ## Durable state and config (`~/.gardener/`)
 `index.db` (search index, disposable), `verdicts.db` (judge cache), `state.db` (propagation baseline, rejected proposals,
-decision log), `snapshots.git`, and `config.json` (read by `gardener.run`; keys `no_llm_folders`, `frontmatter_defaults`,
-`frontmatter_no_default_folders`, `auto_approve`, `slack_channel`, `sync_check`; flags add to it). Run the Temporal dev server with its database here too,
+decision log, proposals waiting for approval), `snapshots.git`, and `config.json`. Keys: `no_llm_folders`, `frontmatter_defaults`,
+`frontmatter_no_default_folders`, `auto_approve`, `slack_channel`, `sync_check`, `inbox_folders` and the reorg tuning keys
+`reorg_min_confidence`, `reorg_min_evidence`, `reorg_max_moves`, `reorg_hub_backlinks`, `reorg_quiet_minutes`, `reorg_neighbors`. It is read
+when each run starts (and by the Slack bot and watcher on each use), so edits apply without reinstalling anything; flags add to it.
+The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. Run the Temporal dev server with its database here too,
 so pending approvals survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
 Changing workflow code while a run is in flight: approvals can wait 14 days, so deploy by pausing the schedules, checking that no workflow is
 running (`temporal workflow count --query 'ExecutionStatus="Running"'`, including `-approve` and `-approve-apply` workflows), restarting the worker,
@@ -122,7 +133,7 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
   re-indexes first, so the new note has embeddings (if the index is locked or broken, reorg plans with the index as it is). The watcher needs an
   explicit vault: `python -m gardener.service install --only watcher --vault ~/Temporal`; without `--vault` it is left out. If an earlier reorg run
   is still planning the trigger is queued (BUFFER_ONE) rather than dropped. A note counts as handled only once Temporal accepted the
-  trigger; failures retry with backoff (30 s doubling to 10 min). An unmounted vault is never baselined. Use `--rules-note` if yours is not named `Folder Rules.md`.
+  trigger; failures retry with backoff (30 s doubling to 10 min). An unmounted vault is never baselined. If your rules note is not `Folder Rules.md`, pass `--rules-note` to `gardener.run`, `gardener.schedule install` and `gardener.service install` alike.
 - **Keep awake:** the `keepawake` service runs `caffeinate -s`, which stops the Mac sleeping on AC power. Schedules only fire while the Mac
   is awake (they catch up after waking). On battery it still sleeps. Remove with `python -m gardener.service uninstall --only keepawake`.
 - **Schedules:** `python -m gardener.schedule install --vault ~/Temporal` creates `gardener-propagate` (30 min), `gardener-frontmatter`

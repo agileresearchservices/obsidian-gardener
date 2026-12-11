@@ -246,8 +246,9 @@ class ApplyResult:
 
 @workflow.defn
 class ApplyBatchesWorkflow:
-    """snapshot -> apply batch -> snapshot -> wait for iCloud to settle -> next batch.
-    Halts (never pushes on) if a new conflict copy appears or iCloud never settles."""
+    """snapshot -> apply batch -> snapshot -> (synced vaults: wait for the sync to settle) -> next batch.
+    Halts (never pushes on) if a new conflict copy appears or a synced vault never settles. `sync_check=False` (a local vault)
+    skips the wait but still halts on a new conflict copy."""
 
     def __init__(self) -> None:
         self.done: dict[str, str] = {}
@@ -281,5 +282,5 @@ class ApplyBatchesWorkflow:
                 if state == "conflict":
                     return ApplyResult(self.done, f"conflict copies after batch {n}: {detail}")
             else:
-                return ApplyResult(self.done, f"iCloud did not settle after batch {n}")
+                return ApplyResult(self.done, f"the vault sync did not settle after batch {n}")
         return ApplyResult(self.done)

@@ -31,7 +31,7 @@ def check_vault(vault: str) -> Check:
 
 
 def check_outside_vault(vault: str, **paths: str) -> list[Check]:
-    """State, index and cache files must be writable and must not live inside the (iCloud-synced) vault."""
+    """State, index and cache files must be writable and must not live inside the vault (a synced vault would copy them around)."""
     out, root = [], Path(vault).expanduser().resolve()
     for name, raw in paths.items():
         if not raw:
@@ -39,7 +39,7 @@ def check_outside_vault(vault: str, **paths: str) -> list[Check]:
             continue
         p = Path(raw).expanduser().resolve()
         if p == root or root in p.parents:
-            out.append(Check(name, FAIL, f"{p} is inside the vault; it would sync via iCloud"))
+            out.append(Check(name, FAIL, f"{p} is inside the vault; keep Gardener's files outside it"))
             continue
         d = p.parent
         try:

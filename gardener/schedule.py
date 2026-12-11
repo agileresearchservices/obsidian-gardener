@@ -27,11 +27,11 @@ PLANS = {
 }
 
 
-def build_schedules(vault: str, home: str = "~/.gardener", *, paused: bool = True) -> dict[str, Schedule]:
+def build_schedules(vault: str, home: str = "~/.gardener", *, paused: bool = True, rules_note: str = "Folder Rules.md") -> dict[str, Schedule]:
     out = {}
     for name, (mode, every, llm) in PLANS.items():
         inp = flags_to_input(make_parser().parse_args(
-            [mode, "--vault", vault, "--home", home, "--apply", *(["--llm", DEFAULT_MODEL] if llm else [])]))  # config.json is merged in at run time
+            [mode, "--vault", vault, "--home", home, "--apply", "--rules-note", rules_note, *(["--llm", DEFAULT_MODEL] if llm else [])]))  # config.json is merged in at run time
         note = "created paused" + (": calls the Anthropic API on vault content once enabled" if llm else "")
         out[name] = Schedule(
             action=ScheduleActionStartWorkflow(ReorgPlanWorkflow.run, inp, id=f"{name}-run", task_queue=SLOW_QUEUE),
@@ -45,9 +45,9 @@ async def _client() -> Client:
     return await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
 
 
-async def install(vault: str, home: str) -> None:
+async def install(vault: str, home: str, rules_note: str = "Folder Rules.md") -> None:
     client = await _client()
-    for name, sched in build_schedules(str(Path(vault).expanduser()), home).items():
+    for name, sched in build_schedules(str(Path(vault).expanduser()), home, rules_note=rules_note).items():
         try:
             await client.create_schedule(name, sched)
             print(f"created {name} (paused)")
@@ -78,12 +78,12 @@ async def list_all() -> None:
 def main(argv: list[str]) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    i = sub.add_parser("install"); i.add_argument("--vault", required=True); i.add_argument("--home", default="~/.gardener")
+    i = sub.add_parser("install"); i.add_argument("--vault", required=True); i.add_argument("--home", default="~/.gardener"); i.add_argument("--rules-note", default="Folder Rules.md")
     sub.add_parser("list")
     for c in ("enable", "disable"):
         sub.add_parser(c).add_argument("names", nargs="+", choices=sorted(PLANS))
     a = ap.parse_args(argv)
-    asyncio.run({"install": lambda: install(a.vault, a.home), "list": list_all,
+    asyncio.run({"install": lambda: install(a.vault, a.home, a.rules_note), "list": list_all,
                  "enable": lambda: set_paused(a.names, False), "disable": lambda: set_paused(a.names, True)}[a.cmd]())
 
 

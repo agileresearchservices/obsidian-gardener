@@ -54,3 +54,11 @@ def test_reorg_without_a_rules_note_proposes_nothing_instead_of_failing(tmp_path
     (tmp_path / "Inbox" / "a.md").write_text("# a\n")
     out = asyncio.run(ActivityEnvironment().run(plan_reorg_activity, str(tmp_path), "Folder Rules.md", DriftConfig()))
     assert out == []
+
+
+def test_rules_note_reaches_every_entry_point(tmp_path):
+    from gardener.run import flags_to_input, make_parser
+    assert flags_to_input(make_parser().parse_args(["reorg", "--vault", "/v", "--rules-note", "Rules.md"])).rules_note == "Rules.md"
+    assert schedule.build_schedules("/v", "/h", rules_note="Rules.md")["gardener-reorg"].action.args[0].rules_note == "Rules.md"
+    w = service.specs(tmp_path, Path("/repo"), vault="/v", rules_note="Rules.md")["watcher"]["ProgramArguments"]
+    assert w[-2:] == ["--rules-note", "Rules.md"]
