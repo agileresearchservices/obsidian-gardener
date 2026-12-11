@@ -81,8 +81,9 @@ Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is 
 decision log), `snapshots.git`, and `config.json` (read by `gardener.run`; keys `no_llm_folders`, `frontmatter_defaults`,
 `frontmatter_no_default_folders`, `auto_approve`, `slack_channel`, `sync_check`; flags add to it). Run the Temporal dev server with its database here too,
 so pending approvals survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
-Workflow code that runs before the approval wait is versioned with `workflow.patched(...)`: approvals can wait 14 days, so
-any new step must not break workflows already in flight.
+Changing workflow code while a run is in flight: approvals can wait 14 days, so deploy by pausing the schedules, checking that no workflow is
+running (`temporal workflow count --query 'ExecutionStatus="Running"'`, including `-apply` children), restarting the worker, then unpausing.
+The old `workflow.patched(...)` guards were retired on that basis; use them again only if a deploy cannot be quiesced.
 `python -m gardener.approve list <id>` groups identical changes (one decision for "26 notes get X"; `--group` approves a group);
 rejected proposals are never proposed again; `approve stats` shows approved/rejected/auto counts per action;
 `--auto-approve set_frontmatter` (or `auto_approve` in the config) skips asking for that mechanical action only.

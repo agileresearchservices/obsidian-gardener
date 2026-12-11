@@ -16,6 +16,9 @@ with workflow.unsafe.imports_passed_through():
 SLOW_QUEUE = "gardener-slow"
 LLM_QUEUE = "gardener-llm"  # served by workers that hold the Anthropic credentials
 WRITE_QUEUE = "gardener-write"  # served only by the control laptop: the single writer
+# No activity retries forever: a stuck one would silently wedge its schedule (overlap SKIP).
+PLAN_RETRY = RetryPolicy(maximum_attempts=3)
+WRITE_RETRY = RetryPolicy(maximum_attempts=5)
 
 
 @dataclass
@@ -130,19 +133,28 @@ class ReorgPlanWorkflow:
             args=[inp.vault_path, cfg, props, handle, inp.llm_min_value, inp.llm_cache_path, inp.llm_model],
             task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=RetryPolicy(maximum_attempts=3))
 
+    async def _index(self, inp: "ReorgInput") -> None:
+        """Re-sync the search index before planning (a brand-new note has no vectors until it is indexed). A locked or broken
+        index must not stop a run: plan with the index as it is."""
+        if inp.search_backend != "sqlite" or not inp.sqlite_path:
+            return
+        try:
+            await workflow.execute_activity(
+                index_vault_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path, inp.ollama_url, inp.embed_model],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=PLAN_RETRY)
+        except ActivityError as e:
+            workflow.logger.warning("re-index failed, planning with the existing index: %s", e)
+
     async def _propagate(self, inp: "ReorgInput") -> list["Proposal"]:
         if not inp.state_path:
             raise ApplicationError("propagate mode needs state_path", non_retryable=True)
         cfg = inp.config or DriftConfig()
         changed = await workflow.execute_activity(
             detect_changes_activity, args=[inp.vault_path, cfg, inp.state_path, inp.propagate_include_existing, inp.propagate_quiet_minutes, inp.propagate_max_notes],
-            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
+            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=PLAN_RETRY)
         if not changed:
             return []
-        if inp.search_backend == "sqlite":
-            await workflow.execute_activity(
-                index_vault_activity, args=[inp.vault_path, cfg, inp.sqlite_path, inp.ollama_url, inp.embed_model],
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=RetryPolicy(maximum_attempts=3))
+        await self._index(inp)
         plan = await workflow.execute_activity(
             plan_propagation_activity,
             args=[inp.vault_path, cfg, changed, inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model,
@@ -150,22 +162,18 @@ class ReorgPlanWorkflow:
             task_queue=LLM_QUEUE, start_to_close_timeout=timedelta(minutes=30), retry_policy=RetryPolicy(maximum_attempts=2))
         await workflow.execute_activity(  # proposals are now durable in this workflow: don't re-propose these changes
             mark_seen_activity, args=[inp.state_path, plan.processed],
-            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=5))
+            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=5), retry_policy=PLAN_RETRY)
         return plan.proposals
 
     @workflow.run
     async def run(self, inp: ReorgInput) -> list["Proposal"]:
         if inp.mode == "links":
-            if inp.search_backend == "sqlite":
-                await workflow.execute_activity(
-                    index_vault_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path,
-                                                inp.ollama_url, inp.embed_model],
-                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=RetryPolicy(maximum_attempts=3))
+            await self._index(inp)
             props = await workflow.execute_activity(
                 plan_links_activity, args=[inp.vault_path, inp.config or DriftConfig(),
                                            inp.min_score, inp.max_links_per_note,
                                            inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model],
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30))
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=30), retry_policy=PLAN_RETRY)
             if inp.llm_model and props:
                 props = await self._judge(inp, props)
         elif inp.mode == "propagate":
@@ -173,42 +181,34 @@ class ReorgPlanWorkflow:
         elif inp.mode == "frontmatter":
             props = await workflow.execute_activity(
                 plan_frontmatter_activity, args=[inp.vault_path, inp.config or DriftConfig()],
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=PLAN_RETRY)
         else:
-            if inp.search_backend == "sqlite" and inp.sqlite_path and workflow.patched("reorg-index-v1"):
-                try:
-                    await workflow.execute_activity(  # a brand-new note has no vectors until it is indexed
-                        index_vault_activity, args=[inp.vault_path, inp.config or DriftConfig(), inp.sqlite_path,
-                                                    inp.ollama_url, inp.embed_model],
-                        task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(hours=1), retry_policy=RetryPolicy(maximum_attempts=3))
-                except ActivityError as e:  # a locked or broken index must not stop reorg: plan with the index as it is
-                    workflow.logger.warning("reorg: re-index failed, planning with the existing index: %s", e)
+            await self._index(inp)
             reorg_args = [inp.vault_path, inp.rules_note, inp.config or DriftConfig()]
-            if inp.sqlite_path and workflow.patched("reorg-neighbors-v1"):  # patched(): in-flight runs replay without the index argument
+            if inp.sqlite_path:  # reorg also uses the index for similar-note evidence
                 reorg_args.append(inp.sqlite_path)
             props = await workflow.execute_activity(
                 plan_reorg_activity, args=reorg_args,
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10))
-        if inp.state_path and props and workflow.patched("filter-rejected-v1"):  # patched(): workflows already in flight replay without this step
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=PLAN_RETRY)
+        if inp.state_path and props:
             props = await workflow.execute_activity(
                 filter_rejected_activity, args=[inp.state_path, props],
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
         auto = [p.id for p in props if p.action in inp.auto_approve and p.action in AUTO_SAFE]
         for p in props:
             if p.id in auto:
                 p.status = "approved"
         self._props = {p.id: p for p in props}
         waiting = [p for p in props if p.status == "pending"]
-        if inp.slack_channel and waiting and workflow.patched("slack-notify-v1"):
-            await workflow.execute_activity(
+        notified = False
+        if inp.slack_channel and waiting:
+            notified = await workflow.execute_activity(
                 notify_proposals_activity, args=[inp.config or DriftConfig(), inp.slack_channel, workflow.info().workflow_id, waiting],
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
-            notified = True
-        else:
-            notified = False
-        if notified and workflow.patched("slack-hidden-v1"):
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+        if notified:
             # Proposals touching never-send folders can't be shown in Slack, so once the post is out they are rejected
-            # (remembered, never re-proposed) instead of leaving the visible ones waiting for a CLI decision.
+            # (remembered, never re-proposed) instead of leaving the visible ones waiting for a CLI decision. If the post
+            # failed they stay pending: nothing is rejected unseen.
             for p in self._props.values():
                 if p.status == "pending" and is_hidden(p, inp.config or DriftConfig()):
                     p.status = "rejected"
@@ -221,18 +221,18 @@ class ReorgPlanWorkflow:
                 if p.status == "pending":
                     p.status = "expired"
         approved = [p for p in self._props.values() if p.status == "approved"]
-        if inp.state_path and workflow.patched("record-decisions-v1"):
+        if inp.state_path:
             await workflow.execute_activity(
                 record_decisions_activity, args=[inp.state_path, list(self._props.values()), auto],
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
         if inp.git_dir and approved:
             applied = await workflow.execute_child_workflow(
                 ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size, sync_check=inp.sync_check),
                 id=f"{workflow.info().workflow_id}-apply")
-            if inp.slack_channel and workflow.patched("slack-result-v1"):
+            if inp.slack_channel:
                 await workflow.execute_activity(
                     notify_result_activity, args=[inp.slack_channel, workflow.info().workflow_id, applied.results, applied.halted],
-                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2))
+                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
         return approved
 
 
@@ -268,7 +268,7 @@ class ApplyBatchesWorkflow:
 
     @workflow.run
     async def run(self, inp: ApplyInput) -> ApplyResult:
-        opts = dict(task_queue=WRITE_QUEUE, start_to_close_timeout=timedelta(minutes=5))
+        opts = dict(task_queue=WRITE_QUEUE, start_to_close_timeout=timedelta(minutes=5), retry_policy=WRITE_RETRY)
         ps = [p for p in inp.proposals if p.status == "approved"]
         for i in range(0, len(ps), inp.batch_size):
             batch = ps[i:i + inp.batch_size]
@@ -277,7 +277,7 @@ class ApplyBatchesWorkflow:
             await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"before batch {n}"], **opts)
             res = await workflow.execute_activity(
                 apply_batch_activity, args=[inp.vault_path, batch],
-                heartbeat_timeout=timedelta(minutes=1), retry_policy=RetryPolicy(maximum_attempts=5), **opts)
+                heartbeat_timeout=timedelta(minutes=1), **opts)
             self.done.update(res)
             await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"after batch {n}"], **opts)
             if not inp.sync_check:  # local-only vault: no sync to wait for, but still catch a conflict copy right away

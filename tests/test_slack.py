@@ -205,3 +205,28 @@ async def test_hidden_proposals_are_auto_rejected_and_sync_check_off_skips_the_w
             approved = await asyncio.wait_for(h.result(), 30)
     assert [p.id for p in approved] == ["fm:a.md"] and notified[-1] == ("result", "")
     assert "status: current" in (v / "a.md").read_text() and "status" not in (v / "Payroll and Tax" / "w4.md").read_text()
+
+
+async def test_failed_slack_post_leaves_hidden_proposals_pending(tmp_path):
+    @activity.defn(name="notify_proposals_activity")
+    async def down(cfg: DriftConfig, channel: str, wf_id: str, proposals: list[Proposal]) -> bool:
+        return False  # Slack outage
+
+    v = tmp_path / "v"; (v / "Payroll and Tax").mkdir(parents=True)
+    (v / "a.md").write_text("---\ntitle: A\n---\nbody\n")
+    (v / "Payroll and Tax" / "w4.md").write_text("---\ntitle: W4\n---\nbody\n")
+    try:
+        env = await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
+    inp = ReorgInput(str(v), mode="frontmatter", slack_channel="C1", approval_timeout_days=1,
+                     config=DriftConfig(frontmatter_defaults={"status": "current"}, no_llm_folders=["Payroll and Tax"]))
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow],
+                          activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.record_decisions_activity, down]):
+            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            async def wait_pending():
+                while not await h.query(ReorgPlanWorkflow.pending): await asyncio.sleep(0.1)
+            await asyncio.wait_for(wait_pending(), 30)
+            await asyncio.sleep(0.5)
+            assert sorted(p.id for p in await h.query(ReorgPlanWorkflow.pending)) == ["fm:Payroll and Tax/w4.md", "fm:a.md"]
