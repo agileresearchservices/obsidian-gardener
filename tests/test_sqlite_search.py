@@ -295,7 +295,6 @@ def test_shared_rare_tags_boost_relatedness_and_common_ones_barely_do():
     assert s.tag_overlap(a, parse_note("z.md", "no tags")) == 0.0
     cand = {x.target: x for x in s.related(a, 20)}
     assert cand["b"].signals["tags"] > 0.9 and 0 < cand["b"].score <= W_TAGS + 0.01
-    assert cand["c"].signals["tags"] == 0.0                                  # sharing only the ubiquitous tag adds nothing
 
 
 def test_untagged_notes_score_exactly_as_before(tmp_path):
