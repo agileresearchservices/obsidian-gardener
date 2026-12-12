@@ -188,3 +188,31 @@ def test_an_abandoned_approval_schedules_nothing(monkeypatch, incremental):
     run.send(None)
     run.close()
     assert calls == ["record_decisions_activity"]
+
+
+async def test_an_abandoned_attempt_does_nothing_once_it_gets_the_lock(tmp_path):
+    """Temporal gave up on this attempt while it was waiting: its thread cannot be killed, so it must check before acting."""
+    v, g = vault(tmp_path, 1)
+    env = ActivityEnvironment()
+    with vault_lock(g):
+        task = asyncio.create_task(env.run(a.apply_snapshotted_batch_activity, g, str(v), 1, [link("n0.md")]))
+        await asyncio.sleep(0.5)
+        env.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    await asyncio.sleep(1)                          # the orphaned thread now gets the lock
+    assert (v / "n0.md").read_text() == "note 0\n" and not (tmp_path / "snapshots.git").exists()
+
+
+def test_a_retry_of_finished_work_adds_nothing_to_undo(tmp_path):
+    """The first attempt finished but its result was lost, and another run's batch went in before the retry."""
+    v, g = vault(tmp_path, 2)
+    env = ActivityEnvironment()
+
+    def attempt(n, proposal):
+        return list(asyncio.run(env.run(a.apply_snapshotted_batch_activity, g, str(v), n, [proposal])).values())
+
+    assert attempt(1, link("n0.md")) == ["applied"]
+    assert attempt(2, link("n1.md")) == ["applied"]                 # another batch in between
+    assert attempt(1, link("n0.md")) == ["already_applied"]         # the retry
+    assert [label.split(" [")[0] for _, _, label in undo.batches(g)] == ["after batch 2", "after batch 1"]

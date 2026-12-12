@@ -27,13 +27,14 @@ def _subject(git_dir: str, rev: str) -> str:
 
 
 def batches(git_dir: str, limit: int = 10) -> list[tuple[str, str, str]]:
-    """(sha, iso time, label) of recent 'after batch N' snapshots, newest first. A retried snapshot can repeat a label;
-    only the first of the run of repeats is the batch."""
+    """(sha, iso time, label) of recent 'after batch N' snapshots that changed something, newest first. A retried attempt can
+    leave a repeat of a label, or a before/after pair with nothing between them: neither is a batch to undo."""
     if not (Path(git_dir) / "HEAD").exists():
         return []   # nothing has been applied yet: there is no snapshot repo
-    out = _git(git_dir, "log", "--format=%H%x09%aI%x09%s", "-n", "400")
-    rows = [tuple(line.split("\t", 2)) for line in str(out).splitlines()]
-    return [r for i, r in enumerate(rows) if r[2].startswith("after batch") and (i + 1 == len(rows) or rows[i + 1][2] != r[2])][:limit]
+    out = _git(git_dir, "log", "--format=%H%x09%aI%x09%s%x09%T", "-n", "400")
+    rows = [tuple(line.split("\t")) for line in str(out).splitlines()]
+    return [(sha, when, label) for i, (sha, when, label, tree) in enumerate(rows)
+            if label.startswith("after batch") and (i + 1 == len(rows) or (rows[i + 1][2] != label and rows[i + 1][3] != tree))][:limit]
 
 
 def _pair(git_dir: str, sha: str) -> tuple[str, str]:
