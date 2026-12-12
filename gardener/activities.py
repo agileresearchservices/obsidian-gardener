@@ -26,17 +26,31 @@ log = logging.getLogger(__name__)
 
 
 _LOOP: contextvars.ContextVar = contextvars.ContextVar("gardener_activity_loop", default=None)
+_ABANDONED: contextvars.ContextVar = contextvars.ContextVar("gardener_activity_abandoned", default=None)
 
 
 def offload(fn):
     """Run a blocking activity body (vault scans, SQLite, Ollama and Anthropic HTTP, git) in a worker thread, so a slow one
     never stalls the event loop that serves the other activities and the Temporal pollers. The activity context (logger,
-    info) is copied into the thread by asyncio.to_thread; heartbeat from the body with `heartbeat()` below."""
+    info) is copied into the thread by asyncio.to_thread; heartbeat from the body with `heartbeat()` below. A thread cannot
+    be cancelled, so a body that waits for something calls `stop_if_abandoned()` before it acts."""
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
         _LOOP.set(asyncio.get_running_loop())
-        return await asyncio.to_thread(fn, *args, **kwargs)
+        abandoned = threading.Event()
+        _ABANDONED.set(abandoned)
+        try:
+            return await asyncio.to_thread(fn, *args, **kwargs)
+        except asyncio.CancelledError:
+            abandoned.set()   # timed out or cancelled: the thread is still running
+            raise
     return wrapper
+
+
+def stop_if_abandoned() -> None:
+    abandoned = _ABANDONED.get()
+    if abandoned is not None and abandoned.is_set():
+        raise RuntimeError("this attempt was abandoned; a retry does the work")
 
 
 def heartbeat(*details) -> None:
@@ -171,7 +185,8 @@ def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number
     batch at a time and each batch can be undone by itself. A retry keeps the first attempt's "before"."""
     wf = activity.info().workflow_id
     before, after = f"before batch {batch_number} [{wf}]", f"after batch {batch_number} [{wf}]"
-    with heartbeating(), vault_lock(git_dir):
+    with heartbeating(), vault_lock(git_dir, stop_if_abandoned):
+        stop_if_abandoned()   # given up on while waiting: running late would apply and snapshot out of turn
         if head_label(git_dir, vault_path) not in (before, after):
             snapshot_or_zip(git_dir, vault_path, before)
         try:
