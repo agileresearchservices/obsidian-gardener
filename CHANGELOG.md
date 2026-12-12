@@ -12,7 +12,8 @@ The first release.
 - One `gardener` command: `init`, `doctor`, `status`, `up`, `run`, `approve`, `undo`, `schedule`, `service`, `demo`.
 - Jobs that only propose: missing frontmatter, tags learned from your own vault, duplicate-tag merges and an optional tag taxonomy, loose-note
   triage into your folders, related-note links, and propagation of changed decisions into affected notes.
-- Approvals from the terminal or Slack: one digest for everything pending, bulk decisions, and rejections that are remembered.
+- Approvals from the terminal or Slack: one digest for everything pending, bulk decisions, and rejections that are remembered. An approval applies
+  as soon as it is made.
 - Optional automation, off by default: auto-approve for mechanical actions, confidence floors, learned rejections, calibration and an audit log.
 - A git snapshot outside the vault around every applied batch (including notes a vault `.gitignore` hides), with `gardener undo`. Runs decided together apply one batch at a time.
 - Local search (SQLite FTS5 and vectors) over the vault; optional Claude judging of link and propagation proposals.

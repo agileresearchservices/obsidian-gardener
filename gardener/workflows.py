@@ -22,6 +22,7 @@ WRITE_QUEUE = "gardener-write"  # served only by the control laptop: the single 
 # No activity retries forever: a stuck one would silently wedge its schedule (overlap SKIP).
 PLAN_RETRY = RetryPolicy(maximum_attempts=3)
 WRITE_RETRY = RetryPolicy(maximum_attempts=5)
+APPLY_QUIET = timedelta(seconds=30)  # no new decision for this long: apply what has been approved
 
 
 @dataclass
@@ -40,12 +41,14 @@ class ApprovalInput:
 @workflow.defn
 class ApprovalWorkflow:
     """Owns one batch of proposals: posts them to Slack, waits (durably, days if needed) for `decide` signals (they can
-    arrive in chunks), records the decisions, applies the approved ones in snapshotted batches, posts the result.
+    arrive in chunks), and applies approvals as they come, in snapshotted batches, posting each result. Decisions are recorded
+    as they are applied, the rest at the end. (Histories started before "apply-on-decision" apply once, when all are decided.)
     Slack buttons, the CLI and the pending dedupe all use this workflow's id (`<plan id>-approve`)."""
 
-    def __init__(self) -> None:
-        self._props: dict[str, "Proposal"] = {}
-        self._cfg = None
+    @workflow.init  # a decision can arrive before run() has started (a slow or restarting worker): it must find the proposals
+    def __init__(self, a: ApprovalInput) -> None:
+        self._props: dict[str, "Proposal"] = {p.id: p for p in a.proposals}
+        self._cfg = a.inp.config
 
     @workflow.signal
     def decide(self, d: Decision) -> None:
@@ -73,8 +76,8 @@ class ApprovalWorkflow:
     @workflow.run
     async def run(self, a: ApprovalInput) -> list["Proposal"]:
         inp, props, auto = a.inp, a.proposals, a.auto_ids
-        self._cfg = inp.config
-        self._props = {p.id: p for p in props}
+        # asked before anything is awaited, so a run already open when this shipped keeps its old behaviour throughout
+        incremental = workflow.patched("apply-on-decision")
         waiting = [p for p in props if p.status == "pending"]
         notified = False
         if inp.slack_channel and waiting:
@@ -88,56 +91,120 @@ class ApprovalWorkflow:
             for p in self._props.values():
                 if p.status == "pending" and is_hidden(p, inp.config or DriftConfig()):
                     p.status = "private_rejected"  # recorded as rejected, but flagged so it is never learned as the user's choice
+        if incremental:
+            return await self._apply_as_decided(inp, auto)
         try:
             await workflow.wait_condition(
                 lambda: not any(p.status == "pending" for p in self._props.values()),
                 timeout=timedelta(days=inp.approval_timeout_days))
         except TimeoutError:
-            stale = inp.reject_expired and workflow.patched("reject-expired") and (  # patched: approvals stay open for days across deploys
-                inp.automation == "on" or not workflow.patched("reject-expired-needs-automation"))
-            gone = 0
-            for p in self._props.values():
-                if p.status == "pending":
-                    p.status = "auto_rejected" if stale else "expired"  # stale: rejected for good (recorded), not proposed again
-                    gone += stale
-            if gone and inp.slack_channel:
-                await workflow.execute_activity(
-                    notify_warning_activity, args=[inp.slack_channel, workflow.info().workflow_id,
-                                                   f"{gone} proposal(s) with no decision for {inp.approval_timeout_days} days were auto-rejected", "info"],
-                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+            await self._expire(inp)
         approved = [p for p in self._props.values() if p.status == "approved"]
-        if inp.search_attributes and workflow.patched("search-attrs"):  # patched: approvals stay open for days across deploys
-            decided = sorted({"approved" if p.status == "approved" else "rejected" if p.status in ("rejected", "private_rejected") else p.status
-                              for p in self._props.values()} - {"pending"})
-            workflow.upsert_search_attributes([attributes.OUTCOMES.value_set(decided)])
+        self._tag_outcomes(inp)
         # Not `finally`: that would also run when Python garbage-collects an abandoned coroutine, and an activity scheduled
         # there can land in whichever workflow happens to be running (seen as a nondeterminism error).
         try:
-            if inp.state_path:
-                await workflow.execute_activity(
-                    record_decisions_activity, args=[inp.state_path, list(self._props.values()), auto],
-                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+            await self._record(inp, list(self._props.values()), auto)
             if inp.git_dir and approved:
-                try:
-                    applied = await workflow.execute_child_workflow(
-                        ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size, sync_check=inp.sync_check),
-                        id=f"{workflow.info().workflow_id}-apply")
-                except ChildWorkflowError:  # say so where the approval was given, then fail as before
-                    if inp.slack_channel and workflow.patched("apply-failed-notice"):
-                        await workflow.execute_activity(
-                            notify_warning_activity, args=[inp.slack_channel, workflow.info().workflow_id,
-                                                           "applying the approved changes failed; some may be applied. See the worker log and `gardener undo --list`."],
-                            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
-                    raise
-                if inp.slack_channel:
-                    await workflow.execute_activity(
-                        notify_result_activity, args=[inp.slack_channel, workflow.info().workflow_id, applied.results, applied.halted],
-                        task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+                await self._apply(inp, approved, f"{workflow.info().workflow_id}-apply")
         except (Exception, asyncio.CancelledError):
             await self._clear_pending(inp)
             raise
         await self._clear_pending(inp)  # decided and applied (or expired): the planner may propose these again
         return approved
+
+    async def _apply_as_decided(self, inp: "ReorgInput", auto: list[str]) -> list["Proposal"]:
+        """Apply what is approved as soon as the decisions pause, until nothing is waiting or the approval times out."""
+        deadline = workflow.now() + timedelta(days=inp.approval_timeout_days)
+        applied: set[str] = set()
+        halted, rounds, expired = "", 0, False
+
+        def fresh() -> list["Proposal"]:
+            return [p for p in self._props.values() if p.status == "approved" and p.id not in applied]
+
+        def waiting() -> int:
+            return sum(p.status == "pending" for p in self._props.values())
+
+        try:
+            while True:
+                if waiting() and not fresh():
+                    try:
+                        await workflow.wait_condition(lambda: bool(fresh()) or not waiting(),
+                                                      timeout=max(deadline - workflow.now(), timedelta(seconds=1)))
+                    except TimeoutError:
+                        await self._expire(inp)
+                        expired = True
+                while waiting():  # a burst of clicks or a group approval lands as one apply
+                    left = waiting()
+                    try:
+                        await workflow.wait_condition(lambda n=left: waiting() != n, timeout=APPLY_QUIET)
+                    except TimeoutError:
+                        break
+                batch = fresh()
+                applied.update(p.id for p in batch)
+                if batch and inp.git_dir and not halted:
+                    rounds += 1
+                    await self._record(inp, batch, auto)
+                    halted = (await self._apply(inp, batch, f"{workflow.info().workflow_id}-apply-{rounds}")).halted
+                elif batch and halted and inp.slack_channel:  # never carry on into a vault that just showed a sync conflict
+                    await self._warn(inp, f"{len(batch)} approved proposal(s) were not applied because applying had halted; "
+                                          "they can be proposed again once the conflict is resolved.")
+                if expired or not (waiting() or fresh()):
+                    break
+            self._tag_outcomes(inp)
+            await self._record(inp, list(self._props.values()), auto)  # in one call: a bulk rejection counts once
+        except (Exception, asyncio.CancelledError):
+            await self._clear_pending(inp)
+            raise
+        await self._clear_pending(inp)
+        return [p for p in self._props.values() if p.status == "approved"]
+
+    async def _expire(self, inp: "ReorgInput") -> None:
+        stale = inp.reject_expired and workflow.patched("reject-expired") and (  # patched: approvals stay open for days across deploys
+            inp.automation == "on" or not workflow.patched("reject-expired-needs-automation"))
+        gone = 0
+        for p in self._props.values():
+            if p.status == "pending":
+                p.status = "auto_rejected" if stale else "expired"  # stale: rejected for good (recorded), not proposed again
+                gone += stale
+        if gone and inp.slack_channel:
+            await workflow.execute_activity(
+                notify_warning_activity, args=[inp.slack_channel, workflow.info().workflow_id,
+                                               f"{gone} proposal(s) with no decision for {inp.approval_timeout_days} days were auto-rejected", "info"],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+
+    def _tag_outcomes(self, inp: "ReorgInput") -> None:
+        if inp.search_attributes and workflow.patched("search-attrs"):  # patched: approvals stay open for days across deploys
+            decided = sorted({"approved" if p.status == "approved" else "rejected" if p.status in ("rejected", "private_rejected") else p.status
+                              for p in self._props.values()} - {"pending"})
+            workflow.upsert_search_attributes([attributes.OUTCOMES.value_set(decided)])
+
+    async def _record(self, inp: "ReorgInput", props: list["Proposal"], auto: list[str]) -> None:
+        if inp.state_path:
+            await workflow.execute_activity(
+                record_decisions_activity, args=[inp.state_path, props, auto],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+
+    async def _warn(self, inp: "ReorgInput", text: str) -> None:
+        await workflow.execute_activity(
+            notify_warning_activity, args=[inp.slack_channel, workflow.info().workflow_id, text],
+            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+
+    async def _apply(self, inp: "ReorgInput", batch: list["Proposal"], child_id: str) -> "ApplyResult":
+        try:
+            result = await workflow.execute_child_workflow(
+                ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, batch, inp.batch_size, sync_check=inp.sync_check),
+                id=child_id)
+        except ChildWorkflowError:  # say so where the approval was given, then fail as before
+            if inp.slack_channel and workflow.patched("apply-failed-notice"):
+                await self._warn(inp, "applying the approved changes failed; some may be applied. See the worker log and `gardener undo --list`.")
+            raise
+        if inp.slack_channel:
+            await workflow.execute_activity(
+                notify_result_activity, args=[inp.slack_channel, workflow.info().workflow_id, result.results, result.halted],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+        return result
+
 
 @workflow.defn
 class ReorgPlanWorkflow:
