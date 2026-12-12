@@ -376,7 +376,9 @@ async def test_approve_without_an_id_works_across_every_open_approval():
     out = await approve.decide_cli(t, ["list"])
     assert "== a-approve" in out and "== b-approve" in out                       # both approvals, labelled
     assert (await approve.decide_cli(t, ["yes"])).startswith("say what to approve")  # never decides blindly
-    assert await approve.decide_cli(t, ["yes", "link:*"]) == "sent yes for 2 proposal(s) across 2 approvals"
+    out = await approve.decide_cli(t, ["yes", "link:*"])
+    assert out.startswith("sent yes for 2 proposal(s) across 2 approvals")
+    assert "1 still waiting in a-approve" in out and "b-approve" not in out    # only the run that is not fully decided
     assert [d.approve for d in w1.signals + w2.signals] == [True, True] and len(w1.signals[0].ids) == 1
     assert await approve.decide_cli(t, ["no", "--all"]) == "sent no for 3 proposal(s) across 2 approvals"
     assert await approve.decide_cli(t, ["yes", "nothing:*"]) == "nothing matched; `gardener approve list` shows what is waiting"

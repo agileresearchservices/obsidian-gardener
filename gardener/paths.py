@@ -3,7 +3,7 @@
   GARDENER_HOME   state directory (index, decisions, snapshots, logs, config.json); default ~/.gardener
   GARDENER_VAULT  the vault; else the `vault` key of <home>/config.json (written by `gardener init`)"""
 from __future__ import annotations
-import json, os
+import argparse, json, os
 from pathlib import Path
 
 HOME = os.environ.get("GARDENER_HOME", "~/.gardener")
@@ -38,10 +38,17 @@ def vault_default() -> str | None:
         return None
 
 
+def _vault(value: str) -> str:
+    if not value:
+        raise argparse.ArgumentTypeError("no vault configured: run `gardener init --vault <path to your vault>`, or pass --vault")
+    return value
+
+
 def vault_arg(ap, name: str = "--vault", **kw) -> None:
-    """Add --vault to an argparse parser: optional when a default vault is known, required (with a hint) otherwise."""
-    d = vault_default()
-    ap.add_argument(name, default=d, required=d is None, help="your vault; default: $GARDENER_VAULT or `vault` in config.json (set by `gardener init`)", **kw)
+    """Add --vault to an argparse parser, defaulting to the configured vault; without one the error says what to do.
+    (argparse runs `type` on a string default, so an empty default is what triggers the message.)"""
+    kw.setdefault("type", _vault)
+    ap.add_argument(name, default=vault_default() or "", help="your vault; default: $GARDENER_VAULT or `vault` in config.json (set by `gardener init`)", **kw)
 
 
 secure_home()   # every command and service imports this module

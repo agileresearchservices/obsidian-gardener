@@ -2,6 +2,7 @@
 
   python -m gardener.service plist [--only NAME]     print the plists (writes nothing)
   python -m gardener.service install [--only NAME]   write ~/Library/LaunchAgents/com.gardener.*.plist and load them
+                                                     (Temporal and the worker; add slack-bot, watcher, keepawake, ollama with --only)
   python -m gardener.service uninstall | status
 
 Stop any copies started by hand first (Temporal holds port 7233, Ollama 11434). `ollama` runs `ollama serve` for the embeddings, so
@@ -97,9 +98,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--vault", default="", help="vault the watcher service watches (required for the watcher)")
     ap.add_argument("--rules-note", default="Folder Rules.md", help="the reorg rules note (the watcher never counts it as a loose note)")
     a = ap.parse_args(argv)
+    if sys.platform != "darwin" and a.cmd != "plist":
+        print("`gardener service` uses macOS launchd. Elsewhere, run `gardener up` under your own service manager.", file=sys.stderr)
+        return 2
     home = Path(a.home).expanduser()
     every = ["temporal", "worker", "slack-bot", "watcher", "keepawake", "ollama"]
-    names = a.only or [n for n in every if n != "watcher" or a.vault or a.cmd in ("uninstall", "status")]
+    # installing adds only what every setup needs; the rest is opt-in with --only. Removing and status cover everything.
+    names = a.only or (every if a.cmd in ("uninstall", "status") else ["temporal", "worker"])
     if "watcher" in names and not a.vault and a.cmd in ("plist", "install"):
         print("the watcher needs --vault <path to your vault>", file=sys.stderr)
         return 2

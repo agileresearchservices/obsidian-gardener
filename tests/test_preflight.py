@@ -56,4 +56,4 @@ async def test_temporal_reports_queues_with_and_without_workers():
 
 async def test_unreachable_server_fails_cleanly():
     got = await pf.check_temporal("127.0.0.1:1", [SLOW_QUEUE])
-    assert len(got) == 1 and got[0].level == pf.FAIL and "temporal server start-dev" in got[0].detail
+    assert len(got) == 1 and got[0].level == pf.FAIL and "gardener up" in got[0].detail

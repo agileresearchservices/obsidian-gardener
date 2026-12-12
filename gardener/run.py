@@ -24,7 +24,8 @@ def make_parser() -> argparse.ArgumentParser:
     vault_arg(ap)
     ap.add_argument("--home", default=HOME)
     ap.add_argument("--ollama-url", default="http://localhost:11434")
-    ap.add_argument("--llm", default="", metavar="MODEL", help="have Claude judge proposals (sends note excerpts to the Anthropic API)")
+    ap.add_argument("--llm", nargs="?", const=DEFAULT_MODEL, default="", metavar="MODEL",
+                    help=f"have Claude judge proposals (sends note excerpts to the Anthropic API); default model {DEFAULT_MODEL}")
     ap.add_argument("--apply", action="store_true", help="apply approved proposals (the default; kept so existing schedules and scripts keep working)")
     ap.add_argument("--preview", action="store_true", help="plan only: an approved proposal is recorded but never written to the vault")
     ap.add_argument("--min-score", type=float, default=None)
@@ -78,7 +79,7 @@ async def main(argv: list[str]) -> int:
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     wid = f"gardener-{a.mode}-{uuid.uuid4().hex[:8]}"
     await client.start_workflow(ReorgPlanWorkflow.run, inp, id=wid, task_queue=SLOW_QUEUE)
-    print(f"\nstarted {wid}. Proposals, if any, wait in the approval workflow {wid}-approve.\n  review:  gardener approve list\n  decide:  gardener approve yes --all   (or 'prefix*', or --group <text>; `no` rejects)")
+    print(f"\nstarted {wid}. Proposals, if any, wait in the approval workflow {wid}-approve.\n  review:  gardener approve list\n  decide:  gardener approve yes --group <text>   (or ids, 'prefix*', --all; `no` rejects)")
     return 0
 
 

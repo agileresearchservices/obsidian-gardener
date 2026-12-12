@@ -439,7 +439,7 @@ def review_rejections_activity(home: str, vault_path: str, limit: int = 20) -> d
                 sc = slack_notify.make_client()
                 msg_text, blocks = slack_notify.build_warning_message(
                     "rejection review", f"reviewed {sum(counts.values())} rejection(s): " + ", ".join(f"{n} {g}" for g, n in sorted(counts.items()))
-                    + " (`python -m gardener.approve why <key>` shows the explanation)", "info")
+                    + " (`gardener approve why <key>` shows the explanation)", "info")
                 sc.chat_postMessage(channel=slack_notify.resolve_channel(sc, conf["slack_channel"]), text=msg_text, blocks=blocks)
             except Exception as e:  # noqa: BLE001
                 log.warning("review summary not posted (%s)", e)

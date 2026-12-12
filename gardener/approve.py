@@ -87,14 +87,20 @@ async def decide_cli(client, argv: list[str]) -> str:
     if not (everything or patterns or group):
         return f"say what to {'approve' if cmd == 'yes' else 'reject'}: proposal ids or 'prefix*', --group <text>, or --all (see `gardener approve list`)"
     sent = approvals = 0
+    left: dict[str, int] = {}
     for w, ps in pend.items():
         ids = [p.id for p in ps] if everything else pick_ids(ps, patterns, group)
         if ids:
             await client.get_workflow_handle(w).signal(ApprovalWorkflow.decide, Decision(ids, cmd == "yes"))
             sent += len(ids); approvals += 1
+            if len(ids) < len(ps):
+                left[w] = len(ps) - len(ids)
     if not sent:
         return "nothing matched; `gardener approve list` shows what is waiting"
-    return f"sent {cmd} for {sent} proposal(s)" + (f" across {approvals} approvals" if approvals > 1 else "")
+    out = f"sent {cmd} for {sent} proposal(s)" + (f" across {approvals} approvals" if approvals > 1 else "")
+    for w, n in left.items():   # a run applies only when all of it is decided, which is not obvious
+        out += f"\n{n} still waiting in {w}: nothing from that run changes until they are decided (`gardener approve no {w} --all` rejects the rest)"
+    return out
 
 
 async def main(argv: list[str]) -> None:
@@ -128,7 +134,8 @@ async def main(argv: list[str]) -> None:
             return
         rows = store.why(" ".join(rest))
         if not rows:
-            print("nothing recorded for that key or note")
+            print("nothing recorded for that key or note (a proposal is recorded once its whole run is decided; "
+                  "`gardener approve list --full` shows what is waiting)")
         for r in rows:
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["ts"]))
             conf = f"{r['confidence']:.2f}" if r["confidence"] is not None else "-"
