@@ -1,5 +1,12 @@
 # Obsidian Gardener
 
+[![test](https://github.com/agileresearchservices/obsidian-gardener/actions/workflows/test.yml/badge.svg)](https://github.com/agileresearchservices/obsidian-gardener/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.11 to 3.13](https://img.shields.io/badge/python-3.11%20to%203.13-blue)
+
+> **Experimental, pre-1.0.** It changes your notes only when you approve, and every change can be undone. Keep your own backup anyway, and read
+> [the version policy](docs/operations.md#versions) before upgrading.
+
 Keeps an [Obsidian](https://obsidian.md) vault tidy without ever changing it behind your back. Small, durable [Temporal](https://temporal.io)
 workflows look through your notes and **propose** changes: missing frontmatter, duplicate or missing tags, loose notes that belong in a folder,
 related-note links. You review each proposal and approve it; every apply is snapshotted first and can be undone. [Claude](https://www.anthropic.com)
@@ -58,4 +65,5 @@ Every proposal carries its evidence (`gardener approve why <id>`), so you can se
 
 ## More
 [docs/reference.md](docs/reference.md) (every setting and command) · [docs/architecture.md](docs/architecture.md) (how it works) ·
+[docs/operations.md](docs/operations.md) (upgrade, rollback, releases) · [CHANGELOG.md](CHANGELOG.md) · [AGENTS.md](AGENTS.md) (for coding agents) ·
 [SECURITY.md](SECURITY.md) (what leaves your machine) · [CONTRIBUTING.md](CONTRIBUTING.md) · MIT licensed.
