@@ -140,26 +140,23 @@ def conflicts_activity(vault_path: str) -> list[str]:
 @activity.defn
 @offload
 def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
+    """One result per proposal. A proposal that raises is reported and the rest of the batch still applies, so the batch
+    always gets its "after" snapshot and can be undone. Results reach Slack: only the error's type goes in them."""
     out: dict[str, str] = {}
     for p in batch:
         heartbeat(p.id)
-        if p.action == "move":
-            out[p.id] = apply_move(vault_path, p)
-        elif p.action == "add_link":
-            out[p.id] = apply_add_link(vault_path, p)
-        elif p.action == "set_frontmatter":
-            out[p.id] = apply_set_frontmatter(vault_path, p)
-        elif p.action == "add_tag":
-            out[p.id] = apply_add_tag(vault_path, p)
-        elif p.action == "rename_tag":
-            out[p.id] = apply_rename_tag(vault_path, p)
-        elif p.action == "write_taxonomy":
-            out[p.id] = apply_write_taxonomy(vault_path, p)
-        elif p.action == "add_addendum":
-            out[p.id] = apply_add_addendum(vault_path, p)
-        else:
-            out[p.id] = "skipped:unsupported_action"
+        try:
+            out[p.id] = _apply_one(vault_path, p)
+        except Exception as e:  # noqa: BLE001
+            activity.logger.exception("applying %s failed", p.id)
+            out[p.id] = f"skipped:error:{type(e).__name__}"
     return out
+
+
+def _apply_one(vault_path: str, p: Proposal) -> str:
+    appliers = {"move": apply_move, "add_link": apply_add_link, "set_frontmatter": apply_set_frontmatter, "add_tag": apply_add_tag,
+                "rename_tag": apply_rename_tag, "write_taxonomy": apply_write_taxonomy, "add_addendum": apply_add_addendum}
+    return appliers[p.action](vault_path, p) if p.action in appliers else "skipped:unsupported_action"
 
 
 @activity.defn
