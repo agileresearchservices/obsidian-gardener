@@ -257,7 +257,7 @@ def _proposal(src: Note, target: Note, score: float, im: Impact, today: str) -> 
     return Proposal(
         id=f"addendum:{target.path}<-{src.path}:{marker}", action="add_addendum", target=target.path,
         reason=f"{src.title}: {im.reason}", confidence=round(score, 2),
-        payload={"source": src.title, "date": today, "text": im.addendum, "impact": im.impact, "marker": marker, "section": section,
+        payload={"source": src.title, "date": today, "text": safe_addendum(im.addendum), "impact": im.impact, "marker": marker, "section": section,
                  "target_hash": change_hash(target), "frontmatter": {"set": setv, "expect": expect}})
 
 
@@ -296,9 +296,27 @@ def find_section_end(text: str, section: str) -> int | None:
     return end
 
 
+MAX_ADDENDUM = 1500
+
+
+def safe_addendum(text: str) -> str:
+    """Model-written text, made inert before it enters a note: it may repeat instructions from any note the model read. No line that can
+    leave the callout, no embeds or HTML, no live links or URLs, no code (plugins can run it). Idempotent."""
+    text = re.sub(r"\r\n|[\r\x0b\x0c\x85\u2028\u2029]", "\n", text)
+    text = "".join(c for c in text if c in "\n\t" or c.isprintable())
+    for marker in ("<!--", "-->", "gardener:addendum:", "`", "~~~"):
+        text = text.replace(marker, "")
+    text = text.replace("<", "&lt;")
+    while "![" in text:
+        text = text.replace("![", "[")
+    text = text.replace("](", "] (")
+    text = re.sub(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s)\]]+", lambda m: f"`{m.group(0)}`", text).strip()
+    return text if len(text) <= MAX_ADDENDUM else text[:MAX_ADDENDUM].rstrip() + "…"
+
+
 def _callout(p: Proposal) -> str:
     d = p.payload
-    text = d["text"].replace("<!--", "").replace("-->", "").replace("gardener:addendum:", "").strip()  # nothing in the text may alter the marker comment
+    text = safe_addendum(d["text"])   # again at write time: the payload may predate the planner's pass
     lines = [f"> [!update] Update {d['date']}", *(f"> {ln}" for ln in f"{text} See [[{d['source']}]].".split("\n"))]
     return "\n".join(lines) + f"\n<!-- gardener:addendum:{d['marker']} -->"
 

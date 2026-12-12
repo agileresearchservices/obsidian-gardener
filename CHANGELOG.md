@@ -21,6 +21,7 @@ The first release.
 
 ### Security
 - Folders listed as private are never sent to the Anthropic API, never shown in Slack and never planned for change.
+- Addenda are never auto-approved or approved from Slack, and model-written text is made inert before it enters a note.
 - Text shown in Slack is escaped (no injected links or mentions); a halted apply never names files there.
 - A private-folder entry is matched forgivingly and checked against the vault; symlinks are not followed; writes cannot leave the vault.
 - Writes are atomic and byte-exact, and refuse files that changed since they were proposed.

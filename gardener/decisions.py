@@ -13,9 +13,9 @@ from .models import DriftConfig, Proposal
 
 # Actions that CAN be auto-approved, and only when the user lists them in `auto_approve` (config.json / --auto-approve). Everything is
 # snapshotted before it is applied. Not listed: write_taxonomy (creates a note), which always needs a click.
-AUTO_SAFE = {"set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum"}
+AUTO_SAFE = {"set_frontmatter", "rename_tag", "add_tag", "add_link", "move"}   # never model-written prose (add_addendum): a person reads that
 # An opted-in action is still only auto-approved at or above this confidence (prose and file moves get the highest bar).
-AUTO_FLOOR = {"rename_tag": 0.9, "add_tag": 0.85, "add_link": 0.8, "move": 0.9, "add_addendum": 0.9}
+AUTO_FLOOR = {"rename_tag": 0.9, "add_tag": 0.85, "add_link": 0.8, "move": 0.9}
 
 
 def is_new_tag(p: Proposal) -> bool:
@@ -96,6 +96,11 @@ def digest_label(key: str) -> str:
     if kind == "newtag":
         return f"New tag #{tier}"
     return KIND_NAMES.get(kind, kind) + ("" if tier == "high" else " (needs a look)")
+
+
+def cli_only(key: str) -> bool:
+    """Rows Slack can reject but never approve: addendum text is not posted there, so it cannot be read before approving."""
+    return key.startswith("addenda:")
 
 
 def needs_review_first(key: str) -> bool:
