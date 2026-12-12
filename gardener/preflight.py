@@ -72,6 +72,12 @@ def check_git() -> Check:
     return Check("git", OK, v)
 
 
+def check_config(conf: dict) -> list[Check]:
+    from .settings import REMOVED_KEYS
+    old = [k for k in REMOVED_KEYS if conf.get(k)]
+    return [Check("config", WARN, f"no longer used, remove from config.json: {', '.join(old)}")] if old else []
+
+
 def check_temporal_cli() -> Check:
     if shutil.which("temporal"):
         return Check("temporal-cli", OK, "installed")
@@ -210,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     checks = asyncio.run(run(a.vault, a.sqlite_path, a.ollama_url, a.embed_model, a.llm, a.llm_model, a.write,
                              a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal, slack=a.slack,
                              private=load_settings(HOME).get("no_llm_folders", [])))
+    checks += check_config(load_settings(HOME))
     print(render(checks))
     bad = [c for c in checks if c.level == FAIL]
     print(f"\n{'NOT READY: ' + str(len(bad)) + ' check(s) failed' if bad else 'ready'}")

@@ -1,14 +1,12 @@
-"""The rejection reviewer (stubbed model), reset points and search attributes."""
+"""The rejection reviewer (stubbed model), search attributes."""
 import json, uuid
 from types import SimpleNamespace as NS
 import pytest
-from temporalio.api.enums.v1 import EventType
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from gardener import activities as a, attributes, review
 from gardener.decisions import DecisionStore
 from gardener.models import DriftConfig, Proposal
-from gardener.reset import reset_point
 from gardener.vault import parse_note
 from gardener.workflows import SLOW_QUEUE, ApprovalWorkflow, ReorgInput, ReorgPlanWorkflow
 
@@ -90,13 +88,6 @@ def _ev(kind, name=None, wtc=0, eid=1):
     return e
 
 
-def test_reset_point_is_the_workflow_task_before_the_first_planning_activity():
-    S = EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
-    events = [_ev(EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED), _ev(S, "resolve_input_activity", 4), _ev(S, "index_vault_activity", 9), _ev(S, "plan_links_activity", 14)]
-    assert reset_point(events) == 9                                                                # resolve_input is not planning; indexing is
-    assert reset_point(events[:2]) is None
-
-
 async def test_search_attributes_register_once_and_tag_a_run(tmp_path):
     try:
         env = await WorkflowEnvironment.start_time_skipping()
@@ -112,7 +103,7 @@ async def test_search_attributes_register_once_and_tag_a_run(tmp_path):
         inp = ReorgInput(str(v), mode="frontmatter", state_path=str(tmp_path / "s.db"), approval_timeout_days=1, search_attributes=True,
                          config=DriftConfig(frontmatter_defaults={"status": "current"}))
         acts = [a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity,
-                a.clear_pending_activity, a.record_decisions_activity, a.auto_reject_activity, a.log_would_auto_activity, a.calibrated_floors_activity]
+                a.clear_pending_activity, a.record_decisions_activity, a.auto_reject_activity, a.log_would_auto_activity]
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow], activities=acts):
             wid = str(uuid.uuid4())
             h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=wid, task_queue=SLOW_QUEUE)

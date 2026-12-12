@@ -8,8 +8,6 @@
   python -m gardener.approve summary [--since 7d] [--state ...]        counts of everything automatic and of your own decisions
   python -m gardener.approve why <key-or-note-path> [--state ...]      everything recorded about a proposal: evidence, score, scopes, rule
   python -m gardener.approve review [--vault ~/Vault] [--limit 20]  have the LLM annotate your rejections (needs review_rejections: true; advice only)
-  python -m gardener.approve reset <planning-workflow-id> [--dry-run]  re-run a finished planning run from just before its first planning step
-  python -m gardener.approve calibrate [--state ...]                   how well each action's confidence predicts your decisions
   python -m gardener.approve suppressed [--limit N] [--state ...]    what floors and learned patterns dropped, with the reason
   python -m gardener.approve release <key-or-exact-scope> [--dry-run] [--state ...]  forget those rejections/suppressions (e.g. add_tag|tag:ai)"""
 import asyncio, json, os, sys, time
@@ -121,19 +119,12 @@ async def main(argv: list[str]) -> None:
             print(f"{action:<16}{a or 0:>9}{r or 0:>9}{au or 0:>6}{(f'{(a or 0) / human:.0%}' if human else '-'):>15}"
                   f"{e.get('suppressed', 0):>12}{e.get('auto_rejected', 0):>7}{lo:>10}")
         return
-    if argv[0] in ("why", "calibrate"):
+    if argv[0] == "why":
         rest = argv[1:]
         path = paths.STATE
         if "--state" in rest:
             i = rest.index("--state"); path = rest[i + 1]; rest = rest[:i] + rest[i + 2:]
         store = DecisionStore(path)
-        if argv[0] == "calibrate":
-            for action, *_ in store.stats():
-                table, best = store.calibration(action)
-                print(f"{action}: " + (f"safe to auto-approve from confidence {best:.2f}" if best is not None else "not enough of your decisions yet (needs 20+ with a 95% lower bound)"))
-                for t, n, k, lb in table[-6:]:
-                    print(f"    >= {t:.2f}: {k}/{n} approved, lower bound {lb:.0%}")
-            return
         rows = store.why(" ".join(rest))
         if not rows:
             print("nothing recorded for that key or note (a proposal is recorded when it is applied, or when its run is fully decided; "
@@ -190,10 +181,6 @@ async def main(argv: list[str]) -> None:
         print(f"{len(rows)} suppressed" if rows else "nothing suppressed")
         return
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
-    if argv[0] == "reset":
-        from .reset import reset
-        print(await reset(client, argv[1], "--dry-run" in argv))
-        return
     if argv[0] == "review":
         from .workflows import SLOW_QUEUE, ReviewInput, ReviewRejectionsWorkflow
         vault = argv[argv.index("--vault") + 1] if "--vault" in argv else (paths.vault_default() or sys.exit("no vault: pass --vault or run `gardener init`"))

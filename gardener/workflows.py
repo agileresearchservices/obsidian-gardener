@@ -8,9 +8,9 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, ChildWorkflowError
 
 with workflow.unsafe.imports_passed_through():
-    from .decisions import AUTO_FLOOR, auto_ok, reject_key, spot_check
+    from .decisions import auto_ok, reject_key, spot_check
     from .slack_notify import is_hidden
-    from .activities import (apply_batch_activity, apply_snapshotted_batch_activity, auto_reject_activity, review_rejections_activity, calibrated_floors_activity, log_would_auto_activity, weekly_summary_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
+    from .activities import (apply_batch_activity, apply_snapshotted_batch_activity, auto_reject_activity, review_rejections_activity, log_would_auto_activity, weekly_summary_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
                              plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, plan_tags_activity,
                              settle_activity, snapshot_activity, submit_judge_batch_activity,)
     from .models import DriftConfig, Proposal, ReorgInput
@@ -338,15 +338,8 @@ class ReorgPlanWorkflow:
         if not props:
             return []
         floors = dict(inp.auto_approve_min_confidence)
-        allowed_actions = list(inp.auto_approve)
-        if inp.auto_calibrate and inp.state_path and inp.automation != "off":  # only actions your own decisions have proven, at least at their proven confidence
-            proven = await workflow.execute_activity(
-                calibrated_floors_activity, args=[inp.state_path, list(inp.auto_approve)],
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
-            allowed_actions = [a for a in inp.auto_approve if a in proven]
-            floors = {**{a: max(proven[a], floors.get(a, AUTO_FLOOR.get(a, 0.0))) for a in proven}}
         auto_all = [] if inp.automation == "off" else [
-            p for p in props if not is_hidden(p, inp.config or DriftConfig()) and auto_ok(p, allowed_actions, floors)
+            p for p in props if not is_hidden(p, inp.config or DriftConfig()) and auto_ok(p, inp.auto_approve, floors)
             and not spot_check(reject_key(p), inp.auto_spot_check_percent)]
         taken: dict[str, int] = {}
         capped: list[Proposal] = []

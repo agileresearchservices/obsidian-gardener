@@ -23,14 +23,6 @@ def is_new_tag(p: Proposal) -> bool:
     return p.action == "add_tag" and bool(p.payload.get("new"))
 
 
-def wilson_lower(k: int, n: int, z: float = 1.96) -> float:
-    """Lower bound of the 95% Wilson interval for a success rate k/n: how sure we are the true approval rate is at least this high."""
-    if n <= 0:
-        return 0.0
-    ph = k / n
-    return max(0.0, (ph + z * z / (2 * n) - z * ((ph * (1 - ph) + z * z / (4 * n)) / n) ** 0.5) / (1 + z * z / n))
-
-
 def spot_check(key: str, percent: int) -> bool:
     """A deterministic share of otherwise auto-approvable proposals goes to a human anyway, so precision above the floor keeps
     being measured (otherwise automation blinds the very data that justifies it)."""
@@ -350,22 +342,6 @@ class DecisionStore:
         n = self.db.execute(f"delete from decisions where {where}", (prefix, prefix)).rowcount
         self.db.commit()
         return n
-
-    def calibration(self, action: str, min_n: int = 20, lower: float = 0.95) -> tuple[list[tuple[float, int, int, float]], float | None]:
-        """How well confidence predicts YOUR decisions. For each confidence threshold seen: (threshold, N, approved, Wilson lower
-        bound of the approval rate among your human decisions at or above it). And the lowest threshold whose lower bound reaches
-        `lower` with at least `min_n` decisions (None: not enough evidence yet). Auto-approvals are not counted: nobody judged them."""
-        rows = list(self.db.execute(
-            "select confidence, decision from decisions where action=? and confidence is not null and decision in ('approved', 'rejected')", (action,)))
-        out, best = [], None
-        for t in sorted({round(c, 2) for c, _ in rows}):
-            sel = [d for c, d in rows if c >= t - 1e-9]
-            k = sum(d == "approved" for d in sel)
-            lb = wilson_lower(k, len(sel))
-            out.append((t, len(sel), k, lb))
-            if best is None and len(sel) >= min_n and lb >= lower:
-                best = t
-        return out, best
 
     def stats(self) -> list[tuple[str, int, int, int]]:
         """(action, approved, rejected, auto) per action."""

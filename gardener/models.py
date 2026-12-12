@@ -95,12 +95,11 @@ class ReorgInput:
     slack_channel: str = ""  # channel id, or a member id (U...) for a DM; "" = no Slack notifications (tokens come from the environment, never from here)
     search_attributes: bool = False  # True: tag runs with GardenerJob/GardenerAction/GardenerOutcome (the worker registers them first)
     automation: str = "on"  # "on" | "dry-run" (log what auto-approve/auto-reject would do, act on nothing) | "off" (all automation disabled)
-    auto_calibrate: bool = False  # True: an action auto-approves only once your own decisions show its confidence is reliable (Wilson lower bound >= 0.95, N >= 20); see `approve calibrate`
     auto_spot_check_percent: int = 10  # this share of otherwise auto-approvable proposals still goes to a human, to keep measuring precision
     auto_max_per_run: int = 20  # most proposals one planning run may auto-approve per action; the rest wait for a human
     auto_reject_below: dict[str, float] = field(default_factory=dict)  # per-action confidence floors: below it a proposal is dropped before anyone is asked (not remembered as rejected)
     auto_reject_learn_after: int = 0  # >0: a pattern (folder/tag/link/destination) rejected this many times and never approved stops being proposed
-    reject_expired: bool = False  # True: a proposal nobody answers within approval_timeout_days is rejected for good instead of coming back
+    reject_expired: bool = False  # no longer settable; kept so approvals recorded with it still replay
     auto_approve_min_confidence: dict[str, float] = field(default_factory=dict)  # per-action floors for auto_approve (decisions.AUTO_FLOOR holds the defaults)
     auto_approve: list[str] = field(default_factory=list)  # action names approved without asking; only decisions.AUTO_SAFE ones are honoured, each above its confidence floor
     sync_check: bool = True  # False for a vault that is not on iCloud/Dropbox: skip the quiet-period wait between batches (a conflict-copy check still runs)
