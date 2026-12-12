@@ -240,6 +240,8 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
   are in the snapshots but `gardener undo` will not reverse them; restore those notes with `git --git-dir ~/.gardener/snapshots.git`.
 - A decision (approve/reject) is written to the decision log when its approval workflow finishes, not when you click, so `summary`, `stats`,
   learning and the reviewer can lag behind a click for as long as proposals in that approval stay undecided (up to `approval_timeout_days`).
+- Two newer notes can each propose an addendum to the same older note. Approve both and both are added. If they disagree about its
+  status, the frontmatter from the first one applied stays and the second is reported as `applied+skipped:changed_since_plan`.
 - A plural/singular tag merge (`rails` to `rail`) is a guess: it scores 0.7 and always asks, even with `rename_tag` auto-approved.
 - A move's confidence is the share of evidence pointing at the destination, not a probability. One wikilink to one folder is 1.00, so moves
   also need 3+ evidence units from 2+ kinds before they can ever auto-approve.

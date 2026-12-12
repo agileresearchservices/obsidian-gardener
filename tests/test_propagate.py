@@ -238,3 +238,23 @@ def test_proposal_drops_a_section_the_note_does_not_have():
     j = FakeJudge(["d"], [Impact("Ops Process", "updates", "A.", "r", section="Related")])
     props, _ = plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process"]), j, "d", 0.3)
     assert props[0].payload["section"] == "Related"
+
+
+def test_two_approved_addenda_on_one_note_stack_and_the_first_lifecycle_wins(tmp_path):
+    """Each was read and approved on its own, so both are written; the second may not silently overrule the first's frontmatter."""
+    from gardener.models import Note
+    from gardener.propagate import Impact, _proposal, apply_add_addendum
+    from gardener.vault import parse_note
+    (tmp_path / "Old.md").write_text("The old plan.\n")
+    old = parse_note("Old.md", "The old plan.\n")
+
+    def propose(source, impact):
+        src = Note(path=f"{source}.md", title=source, body="decided", frontmatter={}, links=[], tags=[])
+        return _proposal(src, old, 0.9, Impact(target="Old", impact=impact, addendum=f"{source} changed it.", reason="r", section=""), "2026-01-02")
+
+    first, second = propose("A", "outdated"), propose("B", "superseded")   # both planned against the untouched note
+    assert apply_add_addendum(str(tmp_path), first) == "applied"
+    assert apply_add_addendum(str(tmp_path), second) == "applied+skipped:changed_since_plan"
+    text = (tmp_path / "Old.md").read_text()
+    assert "A changed it." in text and "B changed it." in text
+    assert "lifecycle: stale" in text and "superseded_by" not in text
