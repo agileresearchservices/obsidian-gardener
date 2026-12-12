@@ -9,7 +9,10 @@ Gardener edits a folder of your notes, so it is built to be conservative.
 - By default, nothing. Search runs on a local SQLite index; embeddings come from a local Ollama if you run one.
 - If you set `ANTHROPIC_API_KEY`, the jobs that use a model (`links` judging, `propagate`, and the optional rejection reviewer) send titles, tags and
   short excerpts of the notes involved to the Anthropic API.
-- If you configure Slack, messages carry note titles, tag names and counts. Note content is never posted.
+- If you configure Slack, messages carry note names (and, under Details, their paths), folder and tag names, the frontmatter values proposed,
+  section headings, counts and a one-line reason per proposal. When Claude judged a link or drafted an addendum, that reason is written by the model
+  and can restate something from a non-private note. Note bodies and addendum text are never posted, and nothing about private folders is: if an
+  apply halts, Slack says why without naming files.
 - Notes under any folder listed in `no_llm_folders` are never sent to the Anthropic API, never shown in Slack and never proposed for change. List
   your sensitive folders there before enabling a key or Slack.
   Entries are folder paths inside the vault; letter case, Unicode form, stray spaces or slashes and absolute paths do not matter. `init` refuses

@@ -52,13 +52,18 @@ def split_visible(proposals: list[Proposal], cfg: DriftConfig) -> tuple[list[Pro
     return vis, len(proposals) - len(vis)
 
 
+def esc(s: object) -> str:
+    """Slack reads <...> as links and mentions. Note names, values and model-written reasons must show as plain characters."""
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _title(path: str) -> str:
-    return path.rsplit("/", 1)[-1].removesuffix(".md")
+    return esc(path.rsplit("/", 1)[-1].removesuffix(".md"))
 
 
 def _short(s: str) -> str:
     s = " ".join(s.split())
-    return s if len(s) <= MAX_REASON else s[:MAX_REASON - 1] + "…"
+    return esc(s if len(s) <= MAX_REASON else s[:MAX_REASON - 1] + "…")
 
 
 def _value_parts(ps: list[Proposal]) -> list[str] | None:
@@ -67,11 +72,11 @@ def _value_parts(ps: list[Proposal]) -> list[str] | None:
     for p in ps:
         d = p.payload
         if p.action == "add_tag":
-            by[f"#{d.get('tag', '?')}"].append(_title(p.target))
+            by[f"#{esc(d.get('tag', '?'))}"].append(_title(p.target))
         elif p.action == "rename_tag":
-            by[f"#{d.get('old', '?')} → #{d.get('new', '?')}"].append(_title(p.target))
+            by[f"#{esc(d.get('old', '?'))} → #{esc(d.get('new', '?'))}"].append(_title(p.target))
         elif p.action == "move":
-            by["→ " + (d.get("to", "?").rsplit("/", 1)[0] + "/" if "/" in d.get("to", "") else "vault root")].append(_title(p.target))
+            by["→ " + (esc(d.get("to", "?").rsplit("/", 1)[0]) + "/" if "/" in d.get("to", "") else "vault root")].append(_title(p.target))
         else:
             return None
     return [f"• *{v}* ({len(ts)} note{'s' * (len(ts) != 1)}): " + ", ".join(ts[:12]) + (f", …+{len(ts) - 12}" if len(ts) > 12 else "")
@@ -117,13 +122,13 @@ def detail_line(p: Proposal) -> str:
     elif p.action == "add_addendum":
         bits.append(f"addendum from {pl.get('source', '?')}" + (f", section '{pl['section']}'" if pl.get("section") else "")
                     + (f", impact {pl['impact']}" if pl.get("impact") else "") + " (text not shown in Slack)")
-    return "• " + " | ".join(bits) + f"\n   {_short(p.reason)}"
+    return "• " + " | ".join(map(esc, bits)) + f"\n   {_short(p.reason)}"
 
 
 def build_details_messages(label: str, ps: list[Proposal], chunk: int = 600, per_message: int = 40) -> list[tuple[str, list[dict]]]:
     """The full list for one group. Slack collapses any text block over ~700 characters behind "Show more", so the list is
     split into short blocks (each fully visible) and into as many thread replies as needed (Slack allows 50 blocks each)."""
-    texts, cur = [], f"*{label}* ({len(ps)} proposals)\n"
+    texts, cur = [], f"*{esc(label)}* ({len(ps)} proposals)\n"
     for p in ps:
         line = detail_line(p)[:500]
         if len(cur) + len(line) + 1 > chunk:
@@ -131,7 +136,7 @@ def build_details_messages(label: str, ps: list[Proposal], chunk: int = 600, per
         cur += line + "\n"
     texts.append(cur)
     blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": t}} for t in texts]
-    return [(f"Details: {label}", blocks[i:i + per_message]) for i in range(0, len(blocks), per_message)]
+    return [(f"Details: {esc(label)}", blocks[i:i + per_message]) for i in range(0, len(blocks), per_message)]
 
 
 def _button(text: str, action_id: str, key: str, style: str = "") -> dict:
@@ -191,7 +196,7 @@ def build_digest_message(pending: list[Proposal], cfg: DriftConfig, note: str = 
         ps = groups[k]
         notes_n = len({p.target for p in ps})
         label = digest_label(k)
-        head = f"*{label}* ({len(ps)}" + (f" across {notes_n} notes)" if k[:2] != "g:" and notes_n < len(ps) else ")")
+        head = f"*{esc(label)}* ({len(ps)}" + (f" across {notes_n} notes)" if k[:2] != "g:" and notes_n < len(ps) else ")")
         guarded = needs_review_first(k) and k not in opened
         buttons = ([_button(f"Approve {len(ps)}", "gardener_approve", k, "primary")] if not guarded else []) + \
             [_button("Reject", "gardener_reject", k, "danger"), _button("Details" + (" (to approve)" if guarded else ""), "gardener_details", k)]
@@ -219,6 +224,9 @@ def build_result_message(wf_id: str, results: dict[str, str], halted: str) -> tu
         counts[k] = counts.get(k, 0) + 1
     summary = ", ".join(f"{v} {k}" for k, v in sorted(counts.items())) or "nothing to apply"
     if halted:
+        if ": " in halted:   # what follows names files, which may be in a private folder
+            halted = halted.split(": ", 1)[0] + " (file names are not sent to Slack)"
+        halted = esc(halted)
         text = f"Gardener HALTED: {halted}"
         body = f":warning: *Apply halted* ({summary}).\n{halted}\nNothing further was applied; the snapshot before the batch is in the snapshots repo."
     else:

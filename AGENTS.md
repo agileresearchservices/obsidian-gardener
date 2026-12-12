@@ -16,7 +16,7 @@ user can understand over a clever one.
 - **Private folders** (`no_llm_folders`): their notes are never sent to the Anthropic API, never shown in Slack and never planned for change.
 - **Nothing is written without approval**, unless the user opted a specific mechanical action into `auto_approve`.
 - **An LLM only annotates or proposes.** It never decides an approval or applies a change.
-- **Slack gets no note text** beyond titles, tags and short reasons; only the configured user's clicks count.
+- **Slack gets no note bodies or addendum text** (names, paths, tags, proposed values and one short reason only; see SECURITY.md); only the configured user's clicks count.
 - **Writes** are atomic and byte-exact, refuse files changed since the proposal, and are snapshotted before and after.
 - **Temporal replay:** a change to what a running workflow does must be guarded with `workflow.patched` (approval workflows stay open for days).
   New `Proposal` fields need defaults.
