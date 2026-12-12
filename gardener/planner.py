@@ -126,4 +126,7 @@ def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_not
                                 confidence=c.score,
                                 evidence={"signals": {k: round(v, 3) for k, v in c.signals.items()}, "score": round(c.score, 3), "min_score": min_score}))
             picked += 1
+    cap = (cfg or DriftConfig()).link_max_proposals   # a large vault would otherwise get thousands at once
+    if len(out) > cap:
+        out = sorted(out, key=lambda p: (-p.confidence, p.id))[:cap]
     return out

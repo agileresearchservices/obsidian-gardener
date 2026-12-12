@@ -48,3 +48,38 @@ def test_services_are_macos_only(monkeypatch, capsys):
 def test_obsidians_own_writes_do_not_hold_a_batch_back(tmp_path):
     (tmp_path / ".obsidian").mkdir(); (tmp_path / ".obsidian/workspace.json").write_text("{}")
     assert check_settled(str(tmp_path), [], 30)[0] == "settled"
+
+
+def test_a_run_says_why_it_found_nothing(tmp_path):
+    from gardener.models import DriftConfig, Proposal, ReorgInput
+    from gardener.run import outcome
+    say = lambda mode, **cfg: outcome(ReorgInput(str(tmp_path), mode=mode, config=DriftConfig(**cfg)), [])
+    assert "frontmatter_defaults" in say("frontmatter")
+    assert "gardener init --create-rules" in say("reorg")
+    assert "fewer than 2 tags" in say("tags")
+    assert "--include-existing" in say("propagate")
+    p = Proposal("tag:a.md#x", "add_tag", "a.md", "r", {"tag": "x"}, status="pending")
+    out = outcome(ReorgInput(str(tmp_path), mode="tags"), [p])
+    assert "1 proposal(s) waiting: 1 add_tag" in out and "nothing to propose" not in out
+
+
+def test_links_are_capped_per_run():
+    from gardener.models import DriftConfig, Note
+    from gardener.planner import plan_links
+
+    class Everything:
+        def related(self, note, limit):
+            from types import SimpleNamespace as NS
+            return [NS(target=f"T{i}", score=0.5 + i / 100, signals={}) for i in range(5)]
+
+    notes = [Note(path=f"n{i}.md", title=f"n{i}", frontmatter={}, body="", links=[], tags=[]) for i in range(20)]
+    got = plan_links(notes, Everything(), cfg=DriftConfig())
+    assert len(got) == 30 and min(p.confidence for p in got) >= 0.53
+
+
+def test_a_default_for_any_frontmatter_key_is_used():
+    from gardener.frontmatter import plan_frontmatter
+    from gardener.models import DriftConfig, Note
+    n = Note(path="a.md", title="a", frontmatter={}, body="", links=[], tags=[])
+    got = plan_frontmatter([n], DriftConfig(frontmatter_defaults={"type": "note"}))
+    assert got[0].payload["set"] == {"type": "note"}

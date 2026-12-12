@@ -15,6 +15,7 @@ from .privacy import relative_entry
 REORG_KEYS = ("inbox_folders", "reorg_min_confidence", "reorg_min_evidence", "reorg_max_moves", "reorg_hub_backlinks",
               "reorg_quiet_minutes", "reorg_neighbors")
 DIGEST_KEYS = ("digest_high_confidence",)
+LINK_KEYS = ("link_max_proposals",)
 TAG_KEYS = ("tag_min_tags", "tag_min_uses", "tag_min_confidence", "tag_max_per_note", "tag_max_notes", "tag_neighbors",
             "tag_new_min_notes", "tag_max_new_tags", "tag_max_renames", "tag_taxonomy_note")
 
@@ -44,7 +45,7 @@ def drift_config(conf: dict, base: DriftConfig | None = None) -> DriftConfig:
         frontmatter_no_default_folders=_union(conf.get("frontmatter_no_default_folders", []), base.frontmatter_no_default_folders),
         tag_blocklist=_union(conf.get("tag_blocklist", []), base.tag_blocklist),
         system_notes=_union(conf.get("system_notes", []), base.system_notes),
-        **{k: conf[k] for k in (*REORG_KEYS, *TAG_KEYS, *DIGEST_KEYS) if k in conf})
+        **{k: conf[k] for k in (*REORG_KEYS, *TAG_KEYS, *DIGEST_KEYS, *LINK_KEYS) if k in conf})
 
 
 def _vault_relative(cfg: DriftConfig, vault: str) -> DriftConfig:

@@ -128,7 +128,7 @@ Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is 
 `index.db` (search index, disposable), `verdicts.db` (judge cache), `state.db` (propagation baseline, rejected proposals,
 decision log, proposals waiting for approval), `snapshots.git`, and `config.json`. Keys: `no_llm_folders`, `frontmatter_defaults`,
 `frontmatter_no_default_folders`, `auto_approve`, `slack_channel`, `sync_check`, `inbox_folders` and the reorg tuning keys
-`reorg_min_confidence`, `reorg_min_evidence`, `reorg_max_moves`, `reorg_hub_backlinks`, `reorg_quiet_minutes`, `reorg_neighbors`, and the tag keys
+`link_max_proposals` (30 per run), `reorg_min_confidence`, `reorg_min_evidence`, `reorg_max_moves`, `reorg_hub_backlinks`, `reorg_quiet_minutes`, `reorg_neighbors`, and the tag keys
 `tag_min_tags`, `tag_min_uses`, `tag_min_confidence`, `tag_max_per_note`, `tag_max_notes`, `tag_neighbors`, `tag_new_min_notes`, `tag_max_new_tags`, `tag_max_renames`, `tag_taxonomy_note`, `tag_blocklist`. It is read
 when each run starts (and by the Slack bot and watcher on each use), so edits apply without reinstalling anything; flags add to it.
 The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. Run the Temporal dev server with its database here too,

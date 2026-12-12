@@ -8,14 +8,18 @@ Then review with `python -m gardener.approve list <id>-approve` and approve with
 Nothing is written to the vault unless a proposal is approved (and never with --preview)."""
 from __future__ import annotations
 import argparse, asyncio, os, sys, uuid
+from collections import Counter
 from pathlib import Path
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowFailureError
 from . import preflight
 from .llm import DEFAULT_MODEL
 from .models import DriftConfig, ReorgInput
 from .settings import apply_settings, load_settings
 from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
 from .paths import HOME, vault_arg
+
+
+PLAN_WAIT_SECONDS = 90   # planning takes seconds; judged links and propagation can take longer
 
 
 def make_parser() -> argparse.ArgumentParser:
@@ -78,9 +82,49 @@ async def main(argv: list[str]) -> int:
             return 1
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     wid = f"gardener-{a.mode}-{uuid.uuid4().hex[:8]}"
-    await client.start_workflow(ReorgPlanWorkflow.run, inp, id=wid, task_queue=SLOW_QUEUE)
-    print(f"\nstarted {wid}. Proposals, if any, wait in the approval workflow {wid}-approve.\n  review:  gardener approve list\n  decide:  gardener approve yes --group <text>   (or ids, 'prefix*', --all; `no` rejects)")
+    handle = await client.start_workflow(ReorgPlanWorkflow.run, inp, id=wid, task_queue=SLOW_QUEUE)
+    print(f"\nstarted {wid}; planning...", flush=True)
+    try:
+        props = await asyncio.wait_for(handle.result(), PLAN_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        print(f"still planning. Proposals, if any, will wait in {wid}-approve: `gardener approve list` shows them.")
+        return 0
+    except WorkflowFailureError:
+        print("planning failed; the worker's log says why (`gardener up` terminal, or ~/.gardener/logs/worker.log)")
+        return 1
+    print(outcome(inp, props))
     return 0
+
+
+def outcome(inp: ReorgInput, props: list) -> str:
+    """What a planning run came to, in words a first-time user can act on."""
+    waiting = Counter(p.action for p in props if p.status == "pending")
+    auto = sum(p.status == "approved" for p in props)
+    lines = [f"{auto} approved automatically (`gardener approve log`)"] if auto else []
+    if waiting:
+        lines.append(f"{sum(waiting.values())} proposal(s) waiting: " + ", ".join(f"{n} {a}" for a, n in sorted(waiting.items())))
+        lines.append("  review:  gardener approve list\n  decide:  gardener approve yes --group <text>   (or ids, 'prefix*', --all; `no` rejects)")
+    elif not auto:
+        lines.append(f"nothing to propose. {why_nothing(inp)}\n(What you rejected, or what is already waiting, is not proposed again.)")
+    return "\n".join(lines)
+
+
+def why_nothing(inp: ReorgInput) -> str:
+    cfg = inp.config or DriftConfig()
+    if inp.mode == "frontmatter":
+        if not cfg.frontmatter_defaults:
+            return ("No `frontmatter_defaults` are set, so no keys are added and only untidy tags are fixed. To add one, put\n"
+                    '  "frontmatter_defaults": {"status": "current"}  in config.json.')
+        return f"Every note already has {', '.join(cfg.frontmatter_defaults)} and tidy tags."
+    if inp.mode == "reorg":
+        if not (Path(inp.vault_path) / inp.rules_note).is_file():
+            return f"Moving notes needs {inp.rules_note}: create one with `gardener init --create-rules`."
+        return "No loose note (vault root or inbox) has enough evidence for one of your folders."
+    if inp.mode == "tags":
+        return (f"Only notes with fewer than {cfg.tag_min_tags} tags get suggestions, from tags already on {cfg.tag_min_uses} or more notes.")
+    if inp.mode == "links":
+        return "No pair of unlinked notes looked related enough."
+    return "No note changed since the last run (the first run only records where to start; `--include-existing` checks everything)."
 
 
 if __name__ == "__main__":

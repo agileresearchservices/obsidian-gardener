@@ -48,7 +48,7 @@ def plan_frontmatter(notes: list[Note], cfg: DriftConfig) -> list[Proposal]:
         why: list[str] = []
         top = n.path.split("/")[0].lower() if "/" in n.path else ""
         no_defaults = top in {f.lower() for f in cfg.frontmatter_no_default_folders}
-        for key in cfg.required_frontmatter:
+        for key in dict.fromkeys([*cfg.required_frontmatter, *cfg.frontmatter_defaults]):
             if key not in fm and key in cfg.frontmatter_defaults and not no_defaults:
                 setv[key] = cfg.frontmatter_defaults[key]
                 expect[key] = None
