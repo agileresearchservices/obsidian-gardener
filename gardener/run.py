@@ -1,6 +1,6 @@
 """Start a Gardener run (after a pre-flight check) and print its workflow id.
 
-  python -m gardener.run propagate --vault ~/Temporal --llm claude-haiku-5-5 --apply
+  python -m gardener.run propagate --vault ~/Vault --llm claude-haiku-5-5 --apply
   python -m gardener.run links|frontmatter|reorg ...        --home ~/.gardener holds index, state, cache and snapshots
 
 Then review with `python -m gardener.approve list <id>-approve` and approve with `... yes <id>-approve <proposal-id>...`

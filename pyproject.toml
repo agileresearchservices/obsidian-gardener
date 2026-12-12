@@ -4,9 +4,15 @@ version = "0.1.0"
 description = "Durable Temporal workflows that keep an Obsidian vault tidy: you approve every change, Claude and Slack are optional"
 readme = "README.md"
 license = {text = "MIT"}
+authors = [{name = "Kevin M. Butler"}]
+keywords = ["obsidian", "temporal", "claude", "markdown", "knowledge-management"]
 classifiers = ["License :: OSI Approved :: MIT License", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3.11", "Programming Language :: Python :: 3.12", "Programming Language :: Python :: 3.13", "Topic :: Text Processing :: Markup"]
 requires-python = ">=3.11"
 dependencies = ["temporalio>=1.38", "pyyaml>=6.0.1", "anthropic>=2.19", "sqlite-vec>=0.1.6", "slack-bolt>=1.21", "aiohttp>=3.10"]
+[project.urls]
+Repository = "https://github.com/agileresearchservices/obsidian-gardener"
+Issues = "https://github.com/agileresearchservices/obsidian-gardener/issues"
+Changelog = "https://github.com/agileresearchservices/obsidian-gardener/blob/main/CHANGELOG.md"
 [project.scripts]
 gardener = "gardener.cli:main"
 [project.optional-dependencies]

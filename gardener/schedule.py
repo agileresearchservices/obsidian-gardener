@@ -1,6 +1,6 @@
 """Temporal Schedules for Gardener.
 
-  python -m gardener.schedule install --vault ~/Temporal     create/update the schedules below (all PAUSED)
+  python -m gardener.schedule install --vault ~/Vault     create/update the schedules below (all PAUSED)
   python -m gardener.schedule list
   python -m gardener.schedule enable gardener-propagate       start one (the LLM ones call the Anthropic API on vault content)
   python -m gardener.schedule disable gardener-propagate

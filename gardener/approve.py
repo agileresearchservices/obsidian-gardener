@@ -7,7 +7,7 @@
   python -m gardener.approve log [--since 7d] [--all] [--state ...]    what automation applied (and dry-run "would" rows), per item
   python -m gardener.approve summary [--since 7d] [--state ...]        counts of everything automatic and of your own decisions
   python -m gardener.approve why <key-or-note-path> [--state ...]      everything recorded about a proposal: evidence, score, scopes, rule
-  python -m gardener.approve review [--vault ~/Temporal] [--limit 20]  have the LLM annotate your rejections (needs review_rejections: true; advice only)
+  python -m gardener.approve review [--vault ~/Vault] [--limit 20]  have the LLM annotate your rejections (needs review_rejections: true; advice only)
   python -m gardener.approve reset <planning-workflow-id> [--dry-run]  re-run a finished planning run from just before its first planning step
   python -m gardener.approve calibrate [--state ...]                   how well each action's confidence predicts your decisions
   python -m gardener.approve suppressed [--limit N] [--state ...]    what floors and learned patterns dropped, with the reason

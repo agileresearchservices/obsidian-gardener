@@ -5,7 +5,7 @@
   gardener status                                        one screen: running? anything waiting? what happened last?
   gardener up                                            run Temporal (dev server) and the worker in this terminal
   gardener run tags|frontmatter|reorg|links|propagate    plan changes; approved ones are applied (add --preview to plan only)
-  gardener approve list|show|...                         review and decide proposals (see `gardener approve`)
+  gardener approve list|yes|no|...                       review and decide proposals (see `gardener approve`)
   gardener demo                                          try everything on a throwaway sample vault; touches nothing of yours
   gardener undo --list | <sha> [--apply]                 reverse an applied batch
   gardener schedule | service | slack | watch | worker   unattended running, Slack approvals, the file watcher

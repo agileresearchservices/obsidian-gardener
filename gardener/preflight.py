@@ -1,6 +1,6 @@
 """Pre-flight: confirm every service a run needs is actually up BEFORE starting it.
 
-    python -m gardener.preflight --vault ~/Temporal --sqlite-path ~/.gardener/index.db --llm --write
+    python -m gardener.preflight --vault ~/Vault --sqlite-path ~/.gardener/index.db --llm --write
 
 Exit code 0 when nothing failed (warnings allowed), 1 otherwise. Each check returns (level, message) with level
 ok | warn | fail; checks never raise and never send vault content anywhere (the Anthropic check only retrieves model
