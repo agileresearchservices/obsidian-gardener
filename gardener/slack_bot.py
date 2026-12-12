@@ -81,7 +81,7 @@ def build_app(env: dict[str, str], temporal, cfg):
                 return
             cfg_now = get_cfg()
             decided, unseen = await decide(temporal, key, approve, cfg_now, st.get("shown", {}).get(key, []))
-            verdict = (f"{':white_check_mark: Approved' if approve else ':x: Rejected'} {len(decided)} ({digest_label(key)}) by <@{user}>"
+            verdict = (f"{':white_check_mark: Approved' if approve else ':x: Rejected'} {len(decided)} ({slack_notify.esc(digest_label(key))}) by <@{user}>"
                        if decided else "Nothing pending in that group any more")
             if unseen:
                 verdict += f"\n{unseen} similar proposal(s) arrived after this digest and were left for the next one."

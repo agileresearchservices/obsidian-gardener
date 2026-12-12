@@ -3,7 +3,7 @@ from __future__ import annotations
 import re, time
 from pathlib import Path
 
-_CONFLICT = re.compile(r"^(?P<base>.+) \d+\.md$")
+_CONFLICT = re.compile(r"^(?P<base>.+) (?:[2-9]|[1-9]\d)\.md$")   # sync copies count from 2; "Report 2025.md" is just a note
 
 
 def find_conflicts(vault: str) -> list[str]:
