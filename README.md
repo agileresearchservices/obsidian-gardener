@@ -39,7 +39,7 @@ The demo builds a sample vault in a temp folder, proposes changes, approves some
 ## Your first week
 Run `tags` and `frontmatter` first; they need nothing else. Expect a handful of proposals, not hundreds: it only proposes what the vault itself already
 suggests (tags you already use, folders your links point to). Approve what looks right, reject what does not; a rejected proposal is never made again.
-A run's changes are applied once every proposal in it has a decision (`--all` answers for the rest).
+An approval is applied right away (after a short pause, so several clicks go together); the rest stay waiting.
 `gardener status` shows what is running and waiting; `gardener approve log` and `gardener approve why <note>` show what was done automatically and why;
 `gardener undo --list` reverses a batch. Leave `auto_approve` off until you trust it.
 

@@ -1,5 +1,9 @@
 """Approvals decided together apply one batch at a time, and a failure is retried, recorded and reported sanely."""
 import asyncio, subprocess, threading, time, uuid
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
 
 from temporalio import activity
 from temporalio.testing import ActivityEnvironment
@@ -148,7 +152,8 @@ async def test_a_failed_apply_is_reported_and_clears_the_queue(tmp_path):
     assert len(said) == 1 and "failed" in said[0] and "n0" not in said[0]
 
 
-def test_an_abandoned_approval_schedules_nothing(monkeypatch):
+@pytest.mark.parametrize("incremental", [False, True])
+def test_an_abandoned_approval_schedules_nothing(monkeypatch, incremental):
     """Closing a suspended workflow coroutine (what garbage collection does) must not issue commands."""
     from gardener import workflows as w
     calls = []
@@ -166,7 +171,13 @@ def test_an_abandoned_approval_schedules_nothing(monkeypatch):
             return None
 
         def patched(self, name):
-            return True
+            return incremental if name == "apply-on-decision" else True
+
+        def now(self):
+            return datetime(2026, 1, 1)
+
+        def info(self):
+            return SimpleNamespace(workflow_id="w")
 
     monkeypatch.setattr(w, "workflow", Fake())
     p = link("n.md")

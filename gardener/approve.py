@@ -98,8 +98,10 @@ async def decide_cli(client, argv: list[str]) -> str:
     if not sent:
         return "nothing matched; `gardener approve list` shows what is waiting"
     out = f"sent {cmd} for {sent} proposal(s)" + (f" across {approvals} approvals" if approvals > 1 else "")
-    for w, n in left.items():   # a run applies only when all of it is decided, which is not obvious
-        out += f"\n{n} still waiting in {w}: nothing from that run changes until they are decided (`gardener approve no {w} --all` rejects the rest)"
+    if cmd == "yes":
+        out += "\napplying now; `gardener status` shows what is left"
+    for w, n in left.items():
+        out += f"\n{n} still waiting in {w}"
     return out
 
 
@@ -134,7 +136,7 @@ async def main(argv: list[str]) -> None:
             return
         rows = store.why(" ".join(rest))
         if not rows:
-            print("nothing recorded for that key or note (a proposal is recorded once its whole run is decided; "
+            print("nothing recorded for that key or note (a proposal is recorded when it is applied, or when its run is fully decided; "
                   "`gardener approve list --full` shows what is waiting)")
         for r in rows:
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["ts"]))

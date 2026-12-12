@@ -7,6 +7,7 @@
             │             drop proposals you already rejected or that are still waiting; private notes never planned
             ▼
     ApprovalWorkflow ──── waits (durably, for days) for your decision: CLI `gardener approve`, or Slack buttons
+                          and applies approvals as they come (a short quiet period groups a burst)
             │             decisions are logged to ~/.gardener/state.db
             ▼
     ApplyBatchesWorkflow ─ snapshot → apply a batch of approved changes → snapshot (git, outside the vault)
