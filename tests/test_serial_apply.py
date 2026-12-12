@@ -170,6 +170,9 @@ def test_an_abandoned_approval_schedules_nothing(monkeypatch, incremental):
         async def wait_condition(self, *a, **kw):
             return None
 
+        def init(self, fn):
+            return fn
+
         def patched(self, name):
             return incremental if name == "apply-on-decision" else True
 
@@ -181,7 +184,7 @@ def test_an_abandoned_approval_schedules_nothing(monkeypatch, incremental):
 
     monkeypatch.setattr(w, "workflow", Fake())
     p = link("n.md")
-    run = w.ApprovalWorkflow().run(w.ApprovalInput(w.ReorgInput("/v", state_path="/s", git_dir="/g"), [p]))
+    run = w.ApprovalWorkflow(arg := w.ApprovalInput(w.ReorgInput("/v", state_path="/s", git_dir="/g"), [p])).run(arg)
     run.send(None)
     run.close()
     assert calls == ["record_decisions_activity"]

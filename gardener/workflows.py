@@ -45,9 +45,10 @@ class ApprovalWorkflow:
     as they are applied, the rest at the end. (Histories started before "apply-on-decision" apply once, when all are decided.)
     Slack buttons, the CLI and the pending dedupe all use this workflow's id (`<plan id>-approve`)."""
 
-    def __init__(self) -> None:
-        self._props: dict[str, "Proposal"] = {}
-        self._cfg = None
+    @workflow.init  # a decision can arrive before run() has started (a slow or restarting worker): it must find the proposals
+    def __init__(self, a: ApprovalInput) -> None:
+        self._props: dict[str, "Proposal"] = {p.id: p for p in a.proposals}
+        self._cfg = a.inp.config
 
     @workflow.signal
     def decide(self, d: Decision) -> None:
@@ -75,8 +76,6 @@ class ApprovalWorkflow:
     @workflow.run
     async def run(self, a: ApprovalInput) -> list["Proposal"]:
         inp, props, auto = a.inp, a.proposals, a.auto_ids
-        self._cfg = inp.config
-        self._props = {p.id: p for p in props}
         # asked before anything is awaited, so a run already open when this shipped keeps its old behaviour throughout
         incremental = workflow.patched("apply-on-decision")
         waiting = [p for p in props if p.status == "pending"]

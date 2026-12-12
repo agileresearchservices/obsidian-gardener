@@ -135,3 +135,14 @@ async def test_the_timeout_ends_a_run_after_what_was_approved(tmp_path):
         await run.env.sleep(2 * 86400)
         approved = await run.h.result()
     assert [p.id for p in approved] == [run.ps[0].id] and run.tagged() == [0]
+
+
+async def test_a_decision_that_arrives_before_the_first_step_is_not_lost(tmp_path):
+    env = await env_or_skip()
+    async with env:
+        p = tag("n0.md")
+        h = await env.client.start_workflow(ApprovalWorkflow.run, ApprovalInput(ReorgInput(str(tmp_path)), [p]),
+                                            id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+        await h.signal(ApprovalWorkflow.decide, Decision([p.id], False))        # no worker yet
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ApprovalWorkflow]):
+            assert await h.result() == []
