@@ -7,7 +7,7 @@ from __future__ import annotations
 import contextlib, fcntl, json, logging, os
 from collections import Counter, defaultdict
 from pathlib import Path
-from .decisions import HIGH_BUTTON_KINDS, KIND_ORDER, RISKY_KINDS, digest_key, digest_label, needs_review_first
+from .decisions import HIGH_BUTTON_KINDS, KIND_ORDER, RISKY_KINDS, digest_key, digest_label, needs_review_first, cli_only
 from .models import DriftConfig, Proposal
 from .privacy import is_private
 from .paths import HOME
@@ -198,9 +198,10 @@ def build_digest_message(pending: list[Proposal], cfg: DriftConfig, note: str = 
         label = digest_label(k)
         head = f"*{esc(label)}* ({len(ps)}" + (f" across {notes_n} notes)" if k[:2] != "g:" and notes_n < len(ps) else ")")
         guarded = needs_review_first(k) and k not in opened
-        buttons = ([_button(f"Approve {len(ps)}", "gardener_approve", k, "primary")] if not guarded else []) + \
-            [_button("Reject", "gardener_reject", k, "danger"), _button("Details" + (" (to approve)" if guarded else ""), "gardener_details", k)]
-        blocks += [{"type": "section", "text": {"type": "mrkdwn", "text": (head + "\n" + _group_body(ps))[:2900]}},
+        buttons = ([_button(f"Approve {len(ps)}", "gardener_approve", k, "primary")] if not guarded and not cli_only(k) else []) + \
+            [_button("Reject", "gardener_reject", k, "danger"), _button("Details" + (" (to approve)" if guarded and not cli_only(k) else ""), "gardener_details", k)]
+        body = _group_body(ps, TEXT_BUDGET - 120 if cli_only(k) else TEXT_BUDGET) + ("\n_The text is not sent to Slack: read and approve with `gardener approve list`._" if cli_only(k) else "")
+        blocks += [{"type": "section", "text": {"type": "mrkdwn", "text": (head + "\n" + body)[:2900]}},
                    {"type": "actions", "elements": buttons}]
     notes = []
     left = len(groups) - len(rows)

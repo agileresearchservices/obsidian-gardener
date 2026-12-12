@@ -147,14 +147,13 @@ the approval timeout passes, then come back.
 `python -m gardener.approve list <id>-approve` groups identical changes (one decision for "26 notes get X"; `--group` approves a group);
 rejected proposals are never proposed again; `approve stats` shows approved/rejected/auto counts per action;
 `--auto-approve set_frontmatter` (or `auto_approve` in the config) skips asking for that mechanical action only. Honoured actions:
-`set_frontmatter`, `rename_tag`, `add_tag`, `add_link`, `move` and `add_addendum`. Never auto-approved whatever you set: brand-new tags, the taxonomy note,
+`set_frontmatter`, `rename_tag`, `add_tag`, `add_link` and `move`. Addenda are model-written prose and are never auto-approved. Never auto-approved whatever you set: brand-new tags, the taxonomy note,
 anything touching a `no_llm_folders` note, and an `add_link` the LLM judge did not keep (a run without the judge never auto-applies links). Only at or above a confidence floor (`rename_tag`
-0.9, `add_tag` 0.85, `add_link` 0.8, `move` 0.9, `add_addendum` 0.9; `set_frontmatter` has none; overridable with
+0.9, `add_tag` 0.85, `add_link` 0.8, `move` 0.9; `set_frontmatter` has none; overridable with
 `auto_approve_min_confidence` in config.json, for example `{"add_link": 0.9}`). Never auto-approved whatever the config says: a brand-new
 tag, a link the LLM judge never saw (`(unjudged)`), and the taxonomy note. Nothing is auto-approved unless listed, for example
 `"auto_approve": ["rename_tag", "add_tag", "add_link"]`; the apply result in Slack says how many of each kind were applied, and the
-snapshot before every batch makes it reversible. An addendum's confidence is a search score, not a judgment of the change: give
-`add_addendum` a higher floor, or leave it off, if you want to read prose before it lands.
+snapshot before every batch makes it reversible.
 **Auto-reject** is the mirror image, three opt-in mechanisms in config.json (all off by default):
 - `auto_reject_below`, per-action confidence floors, e.g. `{"add_link": 0.5, "add_addendum": 0.5, "move": 0.65}`: a proposal below its
   floor is dropped before anyone is asked. It is logged once as *suppressed* but NOT remembered as rejected, so it comes back if its
@@ -203,7 +202,8 @@ becomes a one-line note), so normally only the latest has buttons (best effort; 
 tag renames, one for tags, one for frontmatter changes, each with **Approve N / Reject / Details**, and split into "high confidence"
 (`digest_high_confidence`, default 0.8) and "needs a look". Two or more high-confidence rows add a top button, **Approve all
 high-confidence**. Moves and addenda get their own bulk rows (all moves together, all addenda together, each split by confidence) and the taxonomy note
-its own row; none of them is part of the top button, so file moves and prose are always a deliberate click. A click decides the
+its own row; none of them is part of the top button, so file moves are always a deliberate click. Addenda rows offer only Reject and Details:
+their text is not sent to Slack, so read and approve them in the CLI, where the text is shown. A click decides the
 kind in every open approval workflow and refreshes the digest in place. Only titles, short reasons and the metadata change
 (for example `set status=current`) are shown, never addendum text or note content. Proposals touching `no_llm_folders` are not shown
 at all and are rejected automatically once the post is out.

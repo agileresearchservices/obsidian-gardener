@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio, json, logging, os, sys
 from temporalio.client import Client
 from . import digest, slack_notify
-from .decisions import digest_label, key_matches, needs_review_first
+from .decisions import cli_only, digest_label, key_matches, needs_review_first
 from .models import DriftConfig
 from .settings import drift_config, load_settings
 from .slack_notify import build_details_messages, is_hidden, slack_env
@@ -75,6 +75,9 @@ def build_app(env: dict[str, str], temporal, cfg):
             st = slack_notify.digest_state()
             if st.get("ts") != msg.get("ts"):  # a stale message: its buttons decide nothing (the live digest is the newest one)
                 await client.chat_postMessage(channel=channel, thread_ts=msg.get("ts"), text=":information_source: That digest is out of date; use the newest one.")
+                return
+            if approve and cli_only(key):   # e.g. a button on a digest posted before this rule
+                await client.chat_postMessage(channel=channel, thread_ts=msg.get("ts"), text=":mag: Read and approve addenda with `gardener approve list`; Slack does not show their text.")
                 return
             if approve and needs_review_first(key) and key not in st.get("opened", []):
                 await client.chat_postMessage(channel=channel, thread_ts=msg.get("ts"), text=":mag: Open Details for that row first; Approve appears after you have looked.")

@@ -47,7 +47,7 @@ def test_grouped_list_collapses_identical_changes_and_group_approval():
 
 
 def test_only_mechanical_actions_can_be_auto_approved():
-    assert AUTO_SAFE == {"set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum"}
+    assert AUTO_SAFE == {"set_frontmatter", "rename_tag", "add_tag", "add_link", "move"}
 
 
 def _p(action, conf, **payload):
@@ -72,7 +72,7 @@ def test_auto_ok_needs_opt_in_a_mechanical_action_the_confidence_floor_and_no_ne
     assert not auto_ok(_p("move", 1.0, to="X/a.md"), ["move"])                                   # no evidence recorded
     assert not auto_ok(_p("move", 1.0, to="X/a.md", evidence={"links": 1, "tags": 0, "similar": 0}), ["move"])      # one wikilink is not enough
     assert not auto_ok(_p("move", 1.0, to="X/a.md", evidence={"links": 4, "tags": 0, "similar": 0}), ["move"])      # nor is one kind of evidence
-    assert auto_ok(_p("add_addendum", 0.9, text="t"), ["add_addendum"]) and not auto_ok(_p("add_addendum", 0.7, text="t"), ["add_addendum"])
+    assert not auto_ok(_p("add_addendum", 1.0, text="t"), ["add_addendum"])   # model-written prose always needs a person
     assert not auto_ok(_p("write_taxonomy", 1.0, text="t"), ["write_taxonomy"])                  # creating a note always needs a click
     assert auto_ok(_p("add_tag", 0.7, tag="x"), ["add_tag"], {"add_tag": 0.6})                  # config can lower a floor
     assert auto_ok(_p("set_frontmatter", 0.8, set={}), ["set_frontmatter"])
