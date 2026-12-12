@@ -17,10 +17,10 @@ def test_vault_and_paths(tmp_path):
 
 def test_ollama_states():
     up = lambda u: {"models": [{"name": "nomic-embed-text:latest"}]}
-    assert pf.check_ollama("http://x", "nomic-embed-text", up).level == pf.OK
-    assert "ollama pull" in pf.check_ollama("http://x", "other-model", up).detail
+    assert pf.check_ollama("http://localhost:11434", "nomic-embed-text", up).level == pf.OK
+    assert "ollama pull" in pf.check_ollama("http://localhost:11434", "other-model", up).detail
     def down(u): raise ConnectionRefusedError("refused")
-    assert "ollama serve" in pf.check_ollama("http://x", "m", down).detail
+    assert "ollama serve" in pf.check_ollama("http://localhost:11434", "m", down).detail
 
 
 def test_anthropic_states():

@@ -13,7 +13,7 @@ related-note links. You review each proposal and approve it; every apply is snap
 and Slack are optional extras, not requirements.
 
 - **You decide.** Nothing is written until you approve (or explicitly opt in to auto-approve a specific mechanical action).
-- **Private stays private.** Folders you list never reach an API, Slack, or a proposal. By default nothing leaves your machine at all.
+- **Private stays private.** Folders you list never reach the Anthropic API, Slack, or a proposal. By default nothing leaves your machine at all.
 - **Reversible.** A git snapshot (outside your vault) before and after every batch; `gardener undo` reverses one.
 - **Boring to run.** Plain Temporal workflows and a SQLite index; a worker you can leave running, or schedule.
 

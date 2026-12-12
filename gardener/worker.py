@@ -4,6 +4,7 @@ import asyncio, os
 from temporalio.client import Client
 from temporalio.worker import Worker
 from . import activities as a, attributes
+from .paths import secure_home
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ApprovalWorkflow, ReorgPlanWorkflow, ReviewRejectionsWorkflow, WeeklySummaryWorkflow
 
 READ = [a.resolve_input_activity, a.plan_reorg_activity, a.plan_links_activity, a.index_vault_activity, a.plan_frontmatter_activity, a.plan_tags_activity, a.auto_reject_activity, a.log_would_auto_activity, a.calibrated_floors_activity, a.weekly_summary_activity, a.detect_changes_activity, a.mark_seen_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity, a.notify_proposals_activity, a.notify_result_activity, a.notify_warning_activity]
@@ -12,6 +13,7 @@ WRITE = [a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.se
 
 
 async def main() -> None:
+    secure_home(create=True)
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     role = os.getenv("GARDENER_ROLE", "control")
     if role == "control":                                   # before polling: a workflow that upserts an unregistered attribute fails

@@ -6,7 +6,7 @@ Exit code 0 when nothing failed (warnings allowed), 1 otherwise. Each check retu
 ok | warn | fail; checks never raise and never send vault content anywhere (the Anthropic check only retrieves model
 metadata, which is free)."""
 from __future__ import annotations
-import argparse, asyncio, json, os, shutil, subprocess, sys, urllib.request
+import argparse, asyncio, json, os, shutil, stat, subprocess, sys, urllib.parse, urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from .llm import DEFAULT_MODEL
@@ -85,6 +85,9 @@ def check_sqlite_vec() -> Check:
 
 def check_ollama(url: str, model: str, get=None) -> Check:
     get = get or (lambda u: json.load(urllib.request.urlopen(u, timeout=3)))
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if host not in ("localhost", "::1") and not host.startswith("127."):
+        return Check("ollama", WARN, f"{host} is not this machine: the text of every note, private folders included, is sent to it for indexing")
     try:
         names = [m["name"] for m in get(url.rstrip("/") + "/api/tags")["models"]]
     except Exception:
@@ -96,7 +99,9 @@ def check_ollama(url: str, model: str, get=None) -> Check:
 
 def check_slack(env: dict[str, str] | None = None, client_factory=None) -> list[Check]:
     """Slack env vars present, bot token valid (auth.test is free), app-level token valid (Socket Mode)."""
-    from .slack_notify import slack_env
+    from .slack_notify import ENV_FILE, slack_env
+    token_file = Path(ENV_FILE).expanduser()
+    exposed = token_file.is_file() and stat.S_IMODE(token_file.stat().st_mode) & 0o077
     env = env if env is not None else slack_env()
     need = [k for k in ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_ALLOWED_USER") if not env.get(k)]
     if need:
@@ -115,6 +120,8 @@ def check_slack(env: dict[str, str] | None = None, client_factory=None) -> list[
         out.append(Check("slack-socket", OK, "app-level token accepted (Socket Mode)"))
     except Exception as e:
         out.append(Check("slack-socket", FAIL, f"app token rejected; enable Socket Mode with connections:write ({type(e).__name__})"))
+    if exposed:
+        out.append(Check("slack-env-mode", WARN, f"other accounts can read the Slack tokens: chmod 600 {token_file}"))
     return out
 
 

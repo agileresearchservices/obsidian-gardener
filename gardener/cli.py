@@ -58,7 +58,7 @@ def init(argv: list[str]) -> int:
         print(f"{vault} is not a folder", file=sys.stderr)
         return 1
     home = paths.home()
-    home.mkdir(parents=True, exist_ok=True)
+    paths.secure_home(create=True)
     f = home / "config.json"
     conf = json.loads(f.read_text()) if f.exists() else {}
     conf["vault"] = str(vault)
