@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from pathlib import PurePosixPath
 from .models import DriftConfig, Note, Proposal
+from .propagate import change_hash
 
 
 def _bullets(text: str, heading: str) -> list[str]:
@@ -121,7 +122,8 @@ def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_not
                 continue
             why = ", ".join(f"{k} {v:g}" for k, v in c.signals.items() if v)
             out.append(Proposal(id=f"link:{n.path}->{c.target}", action="add_link", target=n.path,
-                                reason=f"{c.target} looks related ({why})", payload={"link": c.target, "link_path": by_title.get(c.target.lower(), "")}, confidence=c.score,
+                                reason=f"{c.target} looks related ({why})", payload={"link": c.target, "link_path": by_title.get(c.target.lower(), ""), "target_hash": change_hash(n)},
+                                confidence=c.score,
                                 evidence={"signals": {k: round(v, 3) for k, v in c.signals.items()}, "score": round(c.score, 3), "min_score": min_score}))
             picked += 1
     return out

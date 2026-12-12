@@ -84,7 +84,7 @@ def test_move_rewrites_links_but_never_corrupts_other_notes(tmp_path):
     crlf = tmp_path / "a.md"; crlf.write_bytes(b"\xef\xbb\xbfsee [[inbox/mv]]\r\nmore\r\n")
     bad = tmp_path / "b.md"; bad.write_bytes(b"[[inbox/mv]] \xff\xfe not utf8\n")
     mixed = tmp_path / "c.md"; mixed.write_bytes(b"[[inbox/mv]]\r\nx\ny\n")
-    assert apply_move(str(tmp_path), Proposal("m", "move", "inbox/mv.md", "r", {"to": "notes/mv.md"})) == "applied"
+    assert apply_move(str(tmp_path), Proposal("m", "move", "inbox/mv.md", "r", {"to": "notes/mv.md"})) == "applied+skipped:links_not_rewritten:2"
     assert crlf.read_bytes() == b"\xef\xbb\xbfsee [[notes/mv]]\r\nmore\r\n"
     assert bad.read_bytes() == b"[[inbox/mv]] \xff\xfe not utf8\n" and mixed.read_bytes() == b"[[inbox/mv]]\r\nx\ny\n"  # skipped, untouched
 

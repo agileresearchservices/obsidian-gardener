@@ -221,7 +221,8 @@ KIND_BY_PREFIX = {"fm": "frontmatter", "tag": "tags", "rename": "tag renames", "
 def build_result_message(wf_id: str, results: dict[str, str], halted: str) -> tuple[str, list[dict]]:
     counts: dict[str, int] = {}
     for s in results.values():
-        k = "applied" if s == "applied" else "already applied" if s == "already_applied" else "skipped"
+        k = ("applied" if s == "applied" else "already applied" if s == "already_applied"
+             else "partly applied" if s.startswith(("applied+", "already_applied+")) else "skipped")
         counts[k] = counts.get(k, 0) + 1
     summary = ", ".join(f"{v} {k}" for k, v in sorted(counts.items())) or "nothing to apply"
     if halted:
