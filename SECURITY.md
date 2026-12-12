@@ -29,5 +29,5 @@ at another machine sends it the text of every note, private ones included.
 updates weekly, and a weekly `pip-audit` job fails when an advisory is published against anything installed. Supported: Python 3.11 to 3.13 (all in CI).
 Tested with Temporal CLI 1.10 (server 1.32); CI installs the latest CLI.
 
-**Reporting a vulnerability.** Open a private security advisory on the GitHub repository (Security tab), or email the maintainer listed on the
-GitHub profile. Please do not file a public issue for a vulnerability.
+**Reporting a vulnerability.** Open a private security advisory on the GitHub repository (Security tab), or contact the maintainer,
+[agileresearchservices](https://github.com/agileresearchservices). Please do not file a public issue for a vulnerability.
