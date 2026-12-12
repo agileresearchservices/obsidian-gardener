@@ -15,6 +15,7 @@ The first release.
 - Approvals from the terminal or Slack: one digest for everything pending, bulk decisions, and rejections that are remembered. An approval applies
   as soon as it is made.
 - Optional automation, off by default: auto-approve for mechanical actions, confidence floors, learned rejections and an audit log.
+- `gardener run` waits for planning and says what is waiting, or why there is nothing.
 - A git snapshot outside the vault around every applied batch (including notes a vault `.gitignore` hides), with `gardener undo`. Runs decided together apply one batch at a time.
 - Local search (SQLite FTS5 and vectors) over the vault; optional Claude judging of link and propagation proposals.
 - Scheduled and event-driven runs, and launchd services on macOS.

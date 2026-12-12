@@ -48,6 +48,7 @@ class DriftConfig:
     tag_min_uses: int = 3  # tags mode: a tag is vocabulary once this many notes use it
     tag_min_confidence: float = 0.6  # tags mode: combined score of the agreeing signals (at least two are always required)
     tag_max_per_note: int = 3  # tags mode: at most this many tags proposed per note
+    link_max_proposals: int = 30  # links mode: at most this many per run, most confident first (the rest come later)
     tag_max_notes: int = 25  # tags mode: at most this many notes per run, most confident first (a backlog drains over runs)
     tag_neighbors: int = 8  # tags mode: how many nearest notes (embedding index) vote for a tag
     tag_new_min_notes: int = 3  # tags mode: a word in this many note titles may become a new tag
