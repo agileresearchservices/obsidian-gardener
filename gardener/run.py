@@ -70,7 +70,7 @@ async def main(argv: list[str]) -> int:
     if not a.skip_preflight:
         checks = await preflight.run(inp.vault_path, inp.sqlite_path, a.ollama_url, "nomic-embed-text", uses_llm,
                                      a.llm or DEFAULT_MODEL, not a.preview, inp.state_path, inp.llm_cache_path, inp.git_dir,
-                                     slack=bool(inp.slack_channel))
+                                     slack=bool(inp.slack_channel), private=inp.config.no_llm_folders)
         print(preflight.render(checks))
         if any(c.level == preflight.FAIL for c in checks):
             print("\nNOT READY; nothing started.")

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse, asyncio, inspect, json, os, shutil, socket, subprocess, sys, time
 from pathlib import Path
 from . import paths
+from .privacy import find_entry, unmatched
 
 
 QUICKSTART = """next:
@@ -61,7 +62,14 @@ def init(argv: list[str]) -> int:
     f = home / "config.json"
     conf = json.loads(f.read_text()) if f.exists() else {}
     conf["vault"] = str(vault)
-    conf["no_llm_folders"] = sorted({*conf.get("no_llm_folders", []), *a.private})
+    named = [(entry, find_entry(str(vault), entry)) for entry in a.private]
+    missing = [entry for entry, found in named if found is None]
+    if missing:   # a typo here would silently protect nothing
+        print(f"no such folder in the vault: {', '.join(map(repr, missing))}\ntop-level folders: {', '.join(sorted(p.name for p in vault.iterdir() if p.is_dir() and not p.name.startswith('.'))) or 'none'}\nnothing was written", file=sys.stderr)
+        return 1
+    conf["no_llm_folders"] = sorted({*conf.get("no_llm_folders", []), *(found for _, found in named)})
+    for entry in unmatched(str(vault), conf["no_llm_folders"]):
+        print(f"warning: private folder {entry!r} (already in config.json) matches nothing in the vault, so it protects nothing")
     f.write_text(json.dumps(conf, indent=2) + "\n")
     print(f"wrote {f}\n  vault: {vault}\n  private folders (never sent to an API or shown in Slack): {conf['no_llm_folders'] or 'none yet'}")
     if not conf["no_llm_folders"]:

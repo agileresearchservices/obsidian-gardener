@@ -12,6 +12,9 @@ Gardener edits a folder of your notes, so it is built to be conservative.
 - If you configure Slack, messages carry note titles, tag names and counts. Note content is never posted.
 - Notes under any folder listed in `no_llm_folders` are never sent to the Anthropic API, never shown in Slack and never proposed for change. List
   your sensitive folders there before enabling a key or Slack.
+  Entries are folder paths inside the vault; letter case, Unicode form, stray spaces or slashes and absolute paths do not matter. `init` refuses
+  an entry that matches no folder and `doctor` fails on one (a renamed folder is no longer protected until you update the list). Symlinks inside
+  the vault are never read or written, because one could show a private note under a public path.
 
 **Secrets.** Slack tokens live in `~/.gardener/slack.env`, outside the repo. Do not commit them. Only the Slack user you configure can click buttons.
 

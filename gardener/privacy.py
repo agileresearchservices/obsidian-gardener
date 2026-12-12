@@ -1,11 +1,53 @@
-"""Per-folder 'never send to the Anthropic API' rules. Search and indexing stay fully local and unaffected."""
+"""Per-folder 'never send to the Anthropic API' rules. Search and indexing stay fully local and unaffected.
+
+A private folder that fails to match protects nothing, so matching is forgiving (Unicode form, letter case, `./`, stray spaces and
+slashes, backslashes, absolute or `~` paths) and `init` and `doctor` reject an entry that matches nothing in the vault."""
 from __future__ import annotations
+import os, unicodedata
+from pathlib import Path
 from .models import DriftConfig, Note, Proposal
 
 
+def normalize(path: str) -> str:
+    s = unicodedata.normalize("NFC", path.replace("\\", "/")).casefold()
+    return "/".join(p for p in (part.strip() for part in s.split("/")) if p not in ("", "."))
+
+
+def relative_entry(entry: str, vault: str) -> str:
+    """A configured folder written as an absolute or `~` path, made relative to the vault. Anything else is returned unchanged."""
+    e = entry.strip()
+    if not vault or not (e.startswith("~") or os.path.isabs(e)):
+        return entry
+    try:
+        return Path(e).expanduser().resolve().relative_to(Path(vault).expanduser().resolve()).as_posix()
+    except ValueError:
+        return entry   # outside the vault: matches nothing, and the checks say so
+
+
+def find_entry(vault: str, entry: str) -> str | None:
+    """The vault path (as spelled on disk) that a configured entry names, or None."""
+    parts = normalize(relative_entry(entry, vault)).split("/")
+    if not parts[0]:
+        return None
+    here, found = Path(vault).expanduser(), []
+    for part in parts:
+        try:
+            match = next((n for n in sorted(os.listdir(here)) if normalize(n) == part), None)
+        except OSError:
+            return None
+        if match is None:
+            return None
+        here, found = here / match, [*found, match]
+    return "/".join(found)
+
+
+def unmatched(vault: str, entries: list[str]) -> list[str]:
+    return [e for e in entries if find_entry(vault, e) is None]
+
+
 def is_private(path: str, cfg: DriftConfig) -> bool:
-    p = path.lower()
-    return any(p == f.strip("/").lower() or p.startswith(f.strip("/").lower() + "/") for f in cfg.no_llm_folders if f.strip("/"))
+    p = normalize(path)
+    return any(p == f or p.startswith(f + "/") for f in map(normalize, cfg.no_llm_folders) if f)
 
 
 def sendable_links(notes: list[Note], proposals: list[Proposal], cfg: DriftConfig) -> list[Proposal]:

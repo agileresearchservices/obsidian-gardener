@@ -21,4 +21,5 @@ The first release.
 
 ### Security
 - Folders listed as private are never sent to the Anthropic API, never shown in Slack and never planned for change.
+- A private-folder entry is matched forgivingly and checked against the vault; symlinks are not followed; writes cannot leave the vault.
 - Writes are atomic and byte-exact, and refuse files that changed since they were proposed.

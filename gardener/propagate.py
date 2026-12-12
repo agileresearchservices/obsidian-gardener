@@ -8,10 +8,10 @@ from __future__ import annotations
 import hashlib, json, logging, math, re, sqlite3
 from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
 from .frontmatter import apply_set_frontmatter
 from .llm import DEFAULT_MODEL, _digest
 from .models import Note, Proposal
+from .paths_guard import safe_path
 from .rawio import SkipFile, load, save
 from .search import tokens
 from .vault import parse_note
@@ -307,7 +307,9 @@ def apply_add_addendum(vault: str, p: Proposal) -> str:
     """Append the dated callout (before a trailing '## Related' section, if any) and update lifecycle frontmatter.
     Idempotent: the marker comment makes a retry a no-op. Returns applied | already_applied | skipped:<reason> |
     <addendum status>+skipped:<reason> when only the frontmatter half was refused."""
-    path = Path(vault) / p.target
+    path = safe_path(vault, p.target)
+    if path is None:
+        return "skipped:outside_vault"
     if not path.exists():
         return "skipped:source_missing"
     try:

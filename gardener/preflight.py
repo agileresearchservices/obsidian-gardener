@@ -13,6 +13,10 @@ from .llm import DEFAULT_MODEL
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
 from .paths import vault_arg
 
+from .paths import HOME
+from .privacy import unmatched
+from .settings import load_settings
+
 OK, WARN, FAIL = "ok", "warn", "fail"
 
 
@@ -52,6 +56,13 @@ def check_outside_vault(vault: str, **paths: str) -> list[Check]:
         except OSError as e:
             out.append(Check(name, FAIL, f"{d} not writable ({e})"))
     return out
+
+
+def check_private(vault: str, entries: list[str]) -> Check:
+    bad = unmatched(vault, entries)
+    if bad:
+        return Check("private-folders", FAIL, f"{bad} match nothing in the vault, so they protect nothing; fix no_llm_folders in config.json")
+    return Check("private-folders", OK, f"{len(entries)} found in the vault")
 
 
 def check_git() -> Check:
@@ -145,8 +156,10 @@ async def check_temporal(address: str, queues: list[str], namespace: str = "defa
 async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://localhost:11434",
               embed_model: str = "nomic-embed-text", llm: bool = False, llm_model: str = DEFAULT_MODEL,
               write: bool = False, state_path: str = "", cache_path: str = "", git_dir: str = "",
-              address: str = "", temporal: bool = True, slack: bool = False) -> list[Check]:
+              address: str = "", temporal: bool = True, slack: bool = False, private: list[str] | None = None) -> list[Check]:
     checks = [check_vault(vault), check_git()]
+    if private:
+        checks.append(check_private(vault, private))
     paths = {k: v for k, v in {"state": state_path, "llm-cache": cache_path, "snapshots": git_dir}.items() if v}
     paths["index"] = sqlite_path
     checks += [check_sqlite_vec(), check_ollama(ollama_url, embed_model)]
@@ -182,7 +195,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-temporal", action="store_true")
     a = ap.parse_args(argv)
     checks = asyncio.run(run(a.vault, a.sqlite_path, a.ollama_url, a.embed_model, a.llm, a.llm_model, a.write,
-                             a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal, slack=a.slack))
+                             a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal, slack=a.slack,
+                             private=load_settings(HOME).get("no_llm_folders", [])))
     print(render(checks))
     bad = [c for c in checks if c.level == FAIL]
     print(f"\n{'NOT READY: ' + str(len(bad)) + ' check(s) failed' if bad else 'ready'}")
