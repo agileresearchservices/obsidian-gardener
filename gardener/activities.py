@@ -405,18 +405,6 @@ def auto_reject_activity(state_path: str, cfg: DriftConfig, proposals: list[Prop
 
 @activity.defn
 @offload
-def calibrated_floors_activity(state_path: str, actions: list[str]) -> dict[str, float]:
-    """{action: lowest confidence at which your own past decisions show auto-approval is safe}; an action with too little
-    evidence is absent (and so never auto-approves while `auto_calibrate` is on)."""
-    store = DecisionStore(state_path)
-    try:
-        return {a: best for a in actions if (best := store.calibration(a)[1]) is not None}
-    finally:
-        store.close()
-
-
-@activity.defn
-@offload
 def review_rejections_activity(home: str, vault_path: str, limit: int = 20) -> dict[str, int]:
     """Annotate your rejections with a likely gap (opt-in: `review_rejections` in config.json). Runs where the Anthropic key is.
     Returns counts by gap, never note names. Rejections touching private notes are skipped (never sent)."""

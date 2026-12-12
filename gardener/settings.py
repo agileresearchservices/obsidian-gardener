@@ -19,6 +19,9 @@ TAG_KEYS = ("tag_min_tags", "tag_min_uses", "tag_min_confidence", "tag_max_per_n
             "tag_new_min_notes", "tag_max_new_tags", "tag_max_renames", "tag_taxonomy_note")
 
 
+REMOVED_KEYS = ("auto_calibrate", "reject_expired")   # ignored if config.json still has them; `doctor` says so
+
+
 def load_settings(home: str | Path) -> dict:
     f = Path(home).expanduser() / "config.json"
     conf = json.loads(f.read_text()) if f.exists() else {}
@@ -58,11 +61,9 @@ def apply_settings(inp, conf: dict):
         search_attributes=bool(conf.get("search_attributes", inp.search_attributes)),
         automation=conf.get("automation", inp.automation),  # config.json wins: one switch that cannot be overridden by a schedule's flags
         auto_max_per_run=int(conf.get("auto_max_per_run", inp.auto_max_per_run)),
-        auto_calibrate=bool(conf.get("auto_calibrate", inp.auto_calibrate)),
         auto_spot_check_percent=int(conf.get("auto_spot_check_percent", inp.auto_spot_check_percent)),
         auto_reject_below={**conf.get("auto_reject_below", {}), **inp.auto_reject_below},
         auto_reject_learn_after=inp.auto_reject_learn_after or int(conf.get("auto_reject_learn_after", 0)),
-        reject_expired=inp.reject_expired or bool(conf.get("reject_expired", False)),
         approval_timeout_days=int(conf.get("approval_timeout_days", inp.approval_timeout_days)),
         slack_channel=inp.slack_channel or conf.get("slack_channel", ""),
         sync_check=conf.get("sync_check", inp.sync_check))

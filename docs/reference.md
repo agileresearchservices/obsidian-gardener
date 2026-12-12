@@ -162,8 +162,6 @@ snapshot before every batch makes it reversible.
   the move destination) with N rejections and no approval stops being proposed. Only your own rejections count (the automatic
   private-folder ones and timeouts do not). A rejection counts once per approval run, so one bulk Reject is one rejection; suppressed
   proposals are not shown again, so only `release` lifts a pattern in practice.
-- `reject_expired: true` (and `approval_timeout_days`, default 14): a proposal nobody answers in time is rejected for good and remembered,
-  instead of expiring and returning at the next run.
 Nothing is silent: when something new is dropped, Slack gets one count-only line ("auto-rejected: 3 add_link (below floor)"),
 `python -m gardener.approve suppressed` lists them with the reason, and `python -m gardener.approve release <key-or-exact-scope> [--dry-run]` (for example
 `add_tag|tag:ai` or `add_link:Notes/x`; substrings and bare actions are refused) forgets a rejection or suppression so it can be proposed again. Auto-reject runs before auto-approve, so a proposal in both ranges is rejected.
@@ -173,8 +171,7 @@ Nothing is silent: when something new is dropped, Slack gets one count-only line
   It wins over any schedule flag, so editing config.json is always enough to stop it.
 - `auto_max_per_run` (20): most proposals one run may auto-approve per action; the rest wait for you.
 - `auto_spot_check_percent` (10): this share of otherwise auto-approvable proposals still asks you, so precision above the floor keeps being measured.
-- `auto_calibrate` (off): an action auto-approves only once YOUR decisions prove it (95% Wilson lower bound on your approval rate, 20+ decisions),
-  at no lower than that confidence. `python -m gardener.approve calibrate` shows the table. Moves also need evidence: 3+ units from 2+ kinds.
+- A move is auto-approved only with 3 or more units of evidence from at least 2 kinds (links, tags, similar notes).
 - Audit: `approve log [--since 7d] [--all]` lists every automatic action (path, confidence); `approve summary` counts them; the weekly
   `gardener-summary` schedule posts one count-only Slack line. `approve why <key-or-note>` shows the evidence, score, scopes and review
   behind any proposal. Planner evidence is numbers only, never note text.
@@ -185,8 +182,6 @@ Nothing is silent: when something new is dropped, Slack gets one count-only line
   It sends titles, tags and short excerpts of notes involved, never anything under `no_llm_folders`.
 - `search_attributes` (off): runs get `GardenerJob`, `GardenerAction`, `GardenerOutcome` search attributes (the worker registers them),
   so `temporal workflow list --query 'GardenerOutcome="suppressed-floor"'` works.
-- `python -m gardener.approve reset <planning-workflow-id>` re-runs a finished planning run from just before its first planning step.
-  It refuses while the run or its approval is still open. Usually `python -m gardener.run <mode>` is simpler.
 
 Digest buttons decide exactly the proposals the message displayed (a later arrival is left for the next digest and the reply says so).
 Low-confidence rows and brand-new tags show Approve only after you open their Details; brand-new tags have one row each, rows name the

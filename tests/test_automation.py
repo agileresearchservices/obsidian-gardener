@@ -86,7 +86,7 @@ async def _plan(tmp_path, **kw):
     inp = ReorgInput(str(v), mode="frontmatter", state_path=state, approval_timeout_days=1, auto_approve=["set_frontmatter"],
                      config=DriftConfig(frontmatter_defaults={"status": "current"}), **kw)
     acts = [a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity,
-            a.clear_pending_activity, a.record_decisions_activity, a.auto_reject_activity, a.log_would_auto_activity, a.calibrated_floors_activity]
+            a.clear_pending_activity, a.record_decisions_activity, a.auto_reject_activity, a.log_would_auto_activity]
     async with env:
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow], activities=acts):
             h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
@@ -107,46 +107,15 @@ async def test_off_approves_nothing_and_dry_run_logs_what_would_have_been(tmp_pa
     assert len(DecisionStore(state).audit(0, ("would_auto",))) == 3
 
 
-def test_wilson_bound_and_spot_check():
-    from gardener.decisions import spot_check, wilson_lower
-    assert wilson_lower(0, 0) == 0 and wilson_lower(20, 20) > 0.83 and wilson_lower(20, 20) < 1
-    assert wilson_lower(100, 100) > 0.96 and wilson_lower(90, 100) < 0.9                          # more evidence, tighter bound
+def test_spot_check():
+    from gardener.decisions import spot_check
     keys = [f"link:n{i}.md->T" for i in range(1000)]
     share = sum(spot_check(k, 10) for k in keys) / 1000
     assert 0.06 < share < 0.14 and not any(spot_check(k, 0) for k in keys)                       # about 10%, and 0 turns it off
     assert [spot_check(k, 10) for k in keys[:20]] == [spot_check(k, 10) for k in keys[:20]]     # deterministic per proposal
 
 
-def test_calibration_finds_the_lowest_confidence_you_reliably_approve(tmp_path):
-    st = DecisionStore(str(tmp_path / "s.db"))
-    batch = []
-    for i in range(80):                                                                           # 0.9+ is always approved; 0.6 is a coin flip
-        hi = _p("add_link", f"A/h{i}.md", 0.9, link=f"H{i}"); hi.status = "approved"; hi.id = f"h{i}"
-        lo = _p("add_link", f"A/l{i}.md", 0.6, link=f"L{i}"); lo.status = "approved" if i % 2 else "rejected"; lo.id = f"l{i}"
-        batch += [hi, lo]
-    st.record(batch)
-    table, best = st.calibration("add_link")
-    assert best == 0.9 and [t for t, *_ in table] == [0.6, 0.9]
-    assert table[0][1] == 160 and table[0][3] < 0.95 < table[1][3]
-    assert st.calibration("move") == ([], None)                                                  # no data: no floor, nothing auto-approves
-    assert DecisionStore(str(tmp_path / "t.db")).calibration("add_link", min_n=1)[1] is None
-
-
-async def test_calibrate_mode_auto_approves_only_proven_actions(tmp_path):
-    state = str(tmp_path / "state.db")
-    st = DecisionStore(state)
-    rows = []
-    for i in range(80):                                                                           # you have approved 80 frontmatter changes in a row
-        p = _p("set_frontmatter", f"Z/z{i}.md", 0.8, set={"status": "done"}); p.status = "approved"; p.id = f"z{i}"
-        rows.append(p)
-    st.record(rows); st.close()
-    props, _ = await _plan(tmp_path / "proven", auto_calibrate=True, state_path_override=state)
-    assert sorted(p.status for p in props) == ["approved"] * 3
-    props, _ = await _plan(tmp_path / "unproven", auto_calibrate=True)                             # an empty history proves nothing
-    assert [p.status for p in props] == ["pending"] * 3
-
-
-async def test_why_shows_evidence_and_calibrate_prints_a_table(tmp_path, capsys):
+async def test_why_shows_evidence(tmp_path, capsys):
     path = str(tmp_path / "s.db")
     st = DecisionStore(path)
     p = Proposal("link:A/x.md->B", "add_link", "A/x.md", "B looks related", {"link": "B"}, 0.7,
@@ -160,8 +129,6 @@ async def test_why_shows_evidence_and_calibrate_prints_a_table(tmp_path, capsys)
     assert "link:A/x.md->B" in capsys.readouterr().out
     await approve.main(["why", "nothing", "--state", path])
     assert "nothing recorded" in capsys.readouterr().out
-    await approve.main(["calibrate", "--state", path])
-    assert "add_link: not enough of your decisions yet" in capsys.readouterr().out
 
 
 def test_planners_record_their_evidence():
