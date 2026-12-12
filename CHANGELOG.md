@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes are recorded here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
+[the pre-1.0 policy](docs/operations.md#versions).
+
+## [Unreleased]
+
+## [0.1.0] - not yet released
+The first release.
+
+### Added
+- One `gardener` command: `init`, `doctor`, `status`, `up`, `run`, `approve`, `undo`, `schedule`, `service`, `demo`.
+- Jobs that only propose: missing frontmatter, tags learned from your own vault, duplicate-tag merges and an optional tag taxonomy, loose-note
+  triage into your folders, related-note links, and propagation of changed decisions into affected notes.
+- Approvals from the terminal or Slack: one digest for everything pending, bulk decisions, and rejections that are remembered.
+- Optional automation, off by default: auto-approve for mechanical actions, confidence floors, learned rejections, calibration and an audit log.
+- A git snapshot outside the vault around every applied batch, with `gardener undo`.
+- Local search (SQLite FTS5 and vectors) over the vault; optional Claude judging of link and propagation proposals.
+- Scheduled and event-driven runs, and launchd services on macOS.
+- A demo on a throwaway sample vault that touches nothing of yours.
+
+### Security
+- Folders listed as private are never sent to the Anthropic API, never shown in Slack and never planned for change.
+- Writes are atomic and byte-exact, and refuse files that changed since they were proposed.
