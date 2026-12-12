@@ -10,9 +10,11 @@ The user decides what changes in their vault. You help them see and understand; 
 - `gardener --version`, `gardener doctor`, `gardener status`
 - `gardener demo` (builds its own sample vault and deletes it)
 - `gardener approve list`, `gardener approve why <id or note>`, `gardener approve log`, `gardener undo --list`
-- `gardener run <job> --preview` (plans only; needs `gardener up` running)
+- `gardener run tags|frontmatter|reorg|links --preview` (writes nothing to the vault; needs `gardener up` running). Without `--llm` it calls no
+  API. It does leave proposals waiting for a decision, and posts a Slack digest if Slack is set up.
 
 ## Only when the user explicitly asks for that exact step
+- Anything that sends note excerpts to the Anthropic API: `gardener run propagate` (always, even with `--preview`) and any run with `--llm`.
 - `gardener init` (writes their config): ask for the vault path and which folders are private first.
 - `gardener run <job>` without `--preview`, and `gardener approve yes` or `no`: show what is waiting, then let them choose. Never pick for them.
 - `gardener undo <sha> --apply`, `gardener schedule enable`, `gardener service install`.
