@@ -29,6 +29,8 @@ def _subject(git_dir: str, rev: str) -> str:
 def batches(git_dir: str, limit: int = 10) -> list[tuple[str, str, str]]:
     """(sha, iso time, label) of recent 'after batch N' snapshots, newest first. A retried snapshot can repeat a label;
     only the first of the run of repeats is the batch."""
+    if not (Path(git_dir) / "HEAD").exists():
+        return []   # nothing has been applied yet: there is no snapshot repo
     out = _git(git_dir, "log", "--format=%H%x09%aI%x09%s", "-n", "400")
     rows = [tuple(line.split("\t", 2)) for line in str(out).splitlines()]
     return [r for i, r in enumerate(rows) if r[2].startswith("after batch") and (i + 1 == len(rows) or rows[i + 1][2] != r[2])][:limit]
@@ -150,16 +152,26 @@ def main(argv: list[str]) -> None:
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--limit", type=int, default=10)
     ap.add_argument("--apply", action="store_true")
-    vault_arg(ap)
+    vault_arg(ap, type=str)   # only undoing needs one, not --list
     ap.add_argument("--home", default=HOME)
     a = ap.parse_args(argv)
     git_dir = str(Path(a.home).expanduser() / "snapshots.git")
     if a.list or not a.sha:
-        for sha, when, label in batches(git_dir, a.limit):
+        found = batches(git_dir, a.limit)
+        if not found:
+            print("no batches applied yet: nothing to undo")
+        for sha, when, label in found:
             files = changes(git_dir, sha)
             print(f"{sha[:10]}  {when}  {label}  {len(files)} file(s): " + ", ".join(p for _, p in files[:3]) + (" ..." if len(files) > 3 else ""))
         return
-    lines = undo(str(Path(a.vault).expanduser()), git_dir, a.sha, a.apply)
+    if not a.vault:
+        ap.error("no vault configured: run `gardener init --vault <path to your vault>`, or pass --vault")
+    try:
+        lines = undo(str(Path(a.vault).expanduser()), git_dir, a.sha, a.apply)
+    except ValueError as e:
+        sys.exit(str(e))
+    except subprocess.CalledProcessError:
+        sys.exit(f"no snapshot {a.sha!r}: `gardener undo --list` shows the batches")
     print("\n".join(lines) or "nothing to undo")
     if lines and not a.apply:
         print("(dry run: add --apply to do it)")

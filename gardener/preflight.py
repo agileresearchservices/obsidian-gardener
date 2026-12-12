@@ -72,6 +72,12 @@ def check_git() -> Check:
     return Check("git", OK, v)
 
 
+def check_temporal_cli() -> Check:
+    if shutil.which("temporal"):
+        return Check("temporal-cli", OK, "installed")
+    return Check("temporal-cli", WARN, "Temporal CLI not found (`gardener up` needs it): https://docs.temporal.io/cli")
+
+
 def check_sqlite_vec() -> Check:
     try:
         import sqlite3, sqlite_vec
@@ -145,7 +151,7 @@ async def check_temporal(address: str, queues: list[str], namespace: str = "defa
             from temporalio.client import Client
             client = await asyncio.wait_for(Client.connect(address), 8)
     except Exception as e:
-        return [Check("temporal", FAIL, f"server not reachable at {address} ({type(e).__name__}); start it with `temporal server start-dev`")]
+        return [Check("temporal", FAIL, f"server not reachable at {address} ({type(e).__name__}); start it with `gardener up`")]
     out = [Check("temporal", OK, f"server up at {address}")]
     for q in queues:
         try:
@@ -154,7 +160,7 @@ async def check_temporal(address: str, queues: list[str], namespace: str = "defa
             w = await client.workflow_service.describe_task_queue(DescribeTaskQueueRequest(
                 namespace=namespace, task_queue=TaskQueue(name=q), task_queue_type=TaskQueueType.TASK_QUEUE_TYPE_WORKFLOW))
             n = len(r.pollers) + len(w.pollers)
-            out.append(Check(f"worker:{q}", OK if n else FAIL, f"{n} pollers" if n else f"no worker polling {q}; start one with GARDENER_ROLE set accordingly"))
+            out.append(Check(f"worker:{q}", OK if n else FAIL, f"{n} pollers" if n else f"no worker polling {q}; start it with `gardener up`"))
         except Exception as e:
             out.append(Check(f"worker:{q}", FAIL, f"cannot inspect queue ({e})"))
     return out
@@ -164,7 +170,7 @@ async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://local
               embed_model: str = "nomic-embed-text", llm: bool = False, llm_model: str = DEFAULT_MODEL,
               write: bool = False, state_path: str = "", cache_path: str = "", git_dir: str = "",
               address: str = "", temporal: bool = True, slack: bool = False, private: list[str] | None = None) -> list[Check]:
-    checks = [check_vault(vault), check_git()]
+    checks = [check_vault(vault), check_git(), check_temporal_cli()]
     if private:
         checks.append(check_private(vault, private))
     paths = {k: v for k, v in {"state": state_path, "llm-cache": cache_path, "snapshots": git_dir}.items() if v}

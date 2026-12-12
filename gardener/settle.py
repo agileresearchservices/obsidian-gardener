@@ -24,7 +24,7 @@ def check_settled(vault: str, baseline_conflicts: list[str], quiet_seconds: floa
         return "conflict", new_conf
     pending = [p.relative_to(root).as_posix() for p in root.rglob("*.icloud")]
     recent = [p.relative_to(root).as_posix() for p in root.rglob("*")
-              if p.is_file() and ".trash" not in p.parts and now - p.stat().st_mtime < quiet_seconds]
+              if p.is_file() and not {".trash", ".obsidian", ".git"} & set(p.relative_to(root).parts) and now - p.stat().st_mtime < quiet_seconds]
     if pending or recent:
         return "unsettled", pending + recent
     return "settled", []

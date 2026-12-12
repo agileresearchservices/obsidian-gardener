@@ -30,7 +30,7 @@ The demo builds a sample vault in a temp folder, proposes changes, approves some
     gardener up                 # terminal 1: Temporal and the worker
     gardener run tags           # terminal 2: plan (also: frontmatter, reorg, links)
     gardener approve list       # review what it proposes
-    gardener approve yes --all  # approve it all, or pick: 'prefix*' ids, or --group <text>; `no` rejects
+    gardener approve yes --group <text>   # approve a group from the list (or ids, 'prefix*'); `no` rejects
     gardener status             # is it running? what is waiting?
     gardener undo --list        # changed your mind? reverse a batch
 
@@ -39,7 +39,8 @@ The demo builds a sample vault in a temp folder, proposes changes, approves some
 ## Your first week
 Run `tags` and `frontmatter` first; they need nothing else. Expect a handful of proposals, not hundreds: it only proposes what the vault itself already
 suggests (tags you already use, folders your links point to). Approve what looks right, reject what does not; a rejected proposal is never made again.
-`gardener status` shows what is running and waiting; `gardener approve log` and `gardener approve why <note>` show what happened and why;
+A run's changes are applied once every proposal in it has a decision (`--all` answers for the rest).
+`gardener status` shows what is running and waiting; `gardener approve log` and `gardener approve why <note>` show what was done automatically and why;
 `gardener undo --list` reverses a batch. Leave `auto_approve` off until you trust it.
 
 ## What it does
@@ -52,7 +53,7 @@ suggests (tags you already use, folders your links point to). Approve what looks
 | `links` | a `## Related` section linking notes that belong together | optional Claude judging |
 | `propagate` | dated addenda to older notes when a newer note changes their facts | an Anthropic API key |
 
-Every proposal carries its evidence (`gardener approve why <id>`), so you can see why it was made.
+Every proposal carries its reason (`gardener approve list --full`); once decided, `gardener approve why <note>` shows the evidence.
 
 ## Optional extras
 - **Slack approvals:** one digest message with bulk Approve/Reject buttons, only you can click. See [docs/reference.md](docs/reference.md#slack-approvals).
@@ -61,7 +62,7 @@ Every proposal carries its evidence (`gardener approve why <id>`), so you can se
 - **Semantic search:** run [Ollama](https://ollama.com) (`ollama pull nomic-embed-text`) and similar-note evidence turns on. Without it, search is keyword-only.
 - **Automation:** `auto_approve` for mechanical actions (renames, tags, frontmatter), with confidence floors, per-run caps, a dry-run mode,
   an audit log (`gardener approve log`) and `gardener undo`. Off by default.
-- **Unattended:** `gardener schedule install` creates paused schedules; `gardener service install` keeps it running across reboots (macOS launchd).
+- **Unattended:** `gardener schedule install` creates paused schedules; `gardener service install` keeps Temporal and the worker running across reboots (macOS launchd).
 
 ## More
 [docs/reference.md](docs/reference.md) (every setting and command) · [docs/architecture.md](docs/architecture.md) (how it works) ·

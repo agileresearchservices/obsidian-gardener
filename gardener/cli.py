@@ -8,7 +8,7 @@
   gardener approve list|yes|no|...                       review and decide proposals (see `gardener approve`)
   gardener demo                                          try everything on a throwaway sample vault; touches nothing of yours
   gardener undo --list | <sha> [--apply]                 reverse an applied batch
-  gardener schedule | service | slack | watch | worker   unattended running, Slack approvals, the file watcher
+  gardener schedule | service | slack | watch | worker   unattended running (service: macOS), Slack approvals, the file watcher
   gardener --version
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ QUICKSTART = """next:
   gardener up                 # terminal 1: Temporal and the worker
   gardener run tags           # terminal 2: plan (also: frontmatter, reorg, links)
   gardener approve list       # review what it proposes
-  gardener approve yes --all  # approve it all, or pick: 'prefix*' ids, or --group <text>; `no` rejects
+  gardener approve yes --group <text>   # approve a group from the list (or ids, 'prefix*'); `no` rejects
   gardener status             # is it running? what is waiting?
   gardener undo --list        # changed your mind? reverse a batch"""
 
@@ -215,6 +215,18 @@ COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(s
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}
 
 
+def _run(command: str, argv: list[str]) -> int:
+    """Run a subcommand; a Temporal server that is not there is an ordinary situation, not a traceback."""
+    sys.argv[0] = f"gardener {command}"   # what argparse shows in usage and errors
+    try:
+        return COMMANDS[command](argv)
+    except RuntimeError as e:
+        if "Failed client connect" not in str(e):
+            raise
+        print(f"Temporal is not reachable at {os.getenv('TEMPORAL_ADDRESS', 'localhost:7233')}. Start it with `gardener up`.", file=sys.stderr)
+        return 1
+
+
 def version() -> str:
     from importlib import metadata   # pyproject.toml is the single source of the version; this reads what was installed from it
     try:
@@ -231,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or argv[0] in ("-h", "--help", "help") or argv[0] not in COMMANDS:
         print(__doc__.strip())
         return 0 if not argv or argv[0] in ("-h", "--help", "help") else 2
-    return COMMANDS[argv[0]](argv[1:])
+    return _run(argv[0], argv[1:])
 
 
 if __name__ == "__main__":
