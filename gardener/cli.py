@@ -9,6 +9,7 @@
   gardener demo                                          try everything on a throwaway sample vault; touches nothing of yours
   gardener undo --list | <sha> [--apply]                 reverse an applied batch
   gardener schedule | service | slack | watch | worker   unattended running, Slack approvals, the file watcher
+  gardener --version
 """
 from __future__ import annotations
 import argparse, asyncio, inspect, json, os, shutil, socket, subprocess, sys, time
@@ -206,8 +207,19 @@ COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(s
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}
 
 
+def version() -> str:
+    from importlib import metadata   # pyproject.toml is the single source of the version; this reads what was installed from it
+    try:
+        return metadata.version("obsidian-gardener")
+    except metadata.PackageNotFoundError:
+        return "unknown (reinstall with `pip install -e .`)"
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("--version", "-V"):
+        print(f"gardener {version()}")
+        return 0
     if not argv or argv[0] in ("-h", "--help", "help") or argv[0] not in COMMANDS:
         print(__doc__.strip())
         return 0 if not argv or argv[0] in ("-h", "--help", "help") else 2
