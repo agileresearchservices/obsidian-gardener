@@ -79,7 +79,7 @@ def workers(env):
     return (Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ApplyBatchesWorkflow, ReorgPlanWorkflow, ApprovalWorkflow],
                    activities=[a.plan_reorg_activity]),
             Worker(env.client, task_queue=WRITE_QUEUE, workflows=[ApplyBatchesWorkflow],
-                   activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]))
+                   activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]))
 
 
 async def test_apply_workflow_batches(tmp_path):
@@ -103,8 +103,8 @@ async def test_apply_halts_on_conflict(tmp_path):
     from temporalio import activity
     (tmp_path / "v").mkdir(); v = mkvault(tmp_path / "v")
 
-    @activity.defn(name="apply_batch_activity")
-    async def apply_with_conflict(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
+    @activity.defn(name="apply_snapshotted_batch_activity")
+    async def apply_with_conflict(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal]) -> dict[str, str]:
         out = {p.id: apply_move(vault_path, p) for p in batch}
         (Path(vault_path) / "projects/a 2.md").write_text("icloud conflict copy")  # iCloud misbehaves mid-batch
         return out
@@ -128,8 +128,8 @@ async def test_apply_halts_on_conflict_without_the_icloud_wait(tmp_path):
     from temporalio import activity
     (tmp_path / "v").mkdir(); v = mkvault(tmp_path / "v")
 
-    @activity.defn(name="apply_batch_activity")
-    async def apply_with_conflict(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
+    @activity.defn(name="apply_snapshotted_batch_activity")
+    async def apply_with_conflict(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal]) -> dict[str, str]:
         out = {p.id: apply_move(vault_path, p) for p in batch}
         (Path(vault_path) / "projects/a 2.md").write_text("conflict copy")
         return out

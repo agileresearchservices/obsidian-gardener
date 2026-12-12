@@ -108,7 +108,7 @@ async def test_workflow_auto_approves_frontmatter_only_remembers_rejections_and_
     async with env:
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity]), \
-                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]):
             # run 1: manual; reject a.md, approve b.md
             h = await start_plan(env, mk([]))
             for _ in range(100):
@@ -144,7 +144,7 @@ async def test_workflow_auto_approves_opted_in_renames_but_leaves_other_proposal
     async with env:
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_tags_activity]), \
-                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]):
             h = await start_plan(env, inp)
             pend = await h.query(ApprovalWorkflow.pending)
             assert sorted((p.action, p.payload.get("tag") or p.payload["old"]) for p in pend) == [("add_tag", "acme"), ("rename_tag", "teams")]   # the hyphen rename was approved without asking; the plural guess waits

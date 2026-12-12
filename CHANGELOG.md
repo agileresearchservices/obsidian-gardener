@@ -14,7 +14,7 @@ The first release.
   triage into your folders, related-note links, and propagation of changed decisions into affected notes.
 - Approvals from the terminal or Slack: one digest for everything pending, bulk decisions, and rejections that are remembered.
 - Optional automation, off by default: auto-approve for mechanical actions, confidence floors, learned rejections, calibration and an audit log.
-- A git snapshot outside the vault around every applied batch (including notes a vault `.gitignore` hides), with `gardener undo`.
+- A git snapshot outside the vault around every applied batch (including notes a vault `.gitignore` hides), with `gardener undo`. Runs decided together apply one batch at a time.
 - Local search (SQLite FTS5 and vectors) over the vault; optional Claude judging of link and propagation proposals.
 - Scheduled and event-driven runs, and launchd services on macOS.
 - A demo on a throwaway sample vault that touches nothing of yours.

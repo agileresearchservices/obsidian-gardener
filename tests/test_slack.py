@@ -255,7 +255,7 @@ async def test_workflow_notifies_when_proposals_wait_and_after_apply(tmp_path):
     async with env:
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity, fake_prop, fake_result]), \
-                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, fake_settle]):
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, fake_settle]):
             h = await start_plan(env, inp)
             async def wait_pending():
                 while not await h.query(ApprovalWorkflow.pending): await asyncio.sleep(0.05)
@@ -289,7 +289,7 @@ async def test_hidden_proposals_are_auto_rejected_and_sync_check_off_skips_the_w
     async with env:
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity, fake_prop, fake_result]), \
-                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]):
             h = await start_plan(env, inp)
             async def wait_pending():
                 while not await h.query(ApprovalWorkflow.pending): await asyncio.sleep(0.1)
@@ -344,7 +344,7 @@ async def test_without_slack_private_notes_are_never_proposed_and_approval_compl
     async with env:
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_frontmatter_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity]), \
-                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]):
             h = await start_plan(env, inp)
             pend = await h.query(ApprovalWorkflow.pending)
             assert [p.id for p in pend] == ["fm:a.md"]

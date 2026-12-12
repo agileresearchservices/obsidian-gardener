@@ -18,7 +18,8 @@ user can understand over a clever one.
 - **An LLM only annotates or proposes.** It never decides an approval or applies a change.
 - **Slack gets no note bodies or addendum text** (names, paths, tags, proposed values and one short reason only; see SECURITY.md); only the configured user's clicks count.
 - **Writes** are atomic and byte-exact, refuse files changed since the proposal, and are snapshotted before and after.
-- **Temporal replay:** a change to what a running workflow does must be guarded with `workflow.patched` (approval workflows stay open for days).
+- **Temporal replay:** a change to what a running workflow does must be guarded with `workflow.patched` (approval workflows stay open for days); `tests/test_replay.py` replays recorded histories.
+- **One writer:** anything that changes the vault does it while holding `snapshot.vault_lock`.
   New `Proposal` fields need defaults.
 - Do not test against a person's real vault, `~/.gardener` or running Temporal server. Tests use temp folders and throwaway servers.
 

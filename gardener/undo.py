@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 from .applier import relink, rewrite_links
 from .paths_guard import safe_path
 from .rawio import SkipFile, decode, encode, write_atomic
-from .snapshot import snapshot_or_zip
+from .snapshot import snapshot_or_zip, vault_lock
 from .paths import HOME, vault_arg
 
 
@@ -73,6 +73,20 @@ def _keep_links(data: bytes, stayed: list[tuple[str, str]]) -> bytes:
 
 def undo(vault: str, git_dir: str, sha: str, apply: bool = False) -> list[str]:
     """Report (and with apply=True perform) the reversal. Returns one line per file or move."""
+    if not apply:
+        return _undo(vault, git_dir, sha, apply)
+    told: list[bool] = []
+
+    def waiting() -> None:
+        if not told:
+            told.append(True)
+            print("waiting for an apply in progress to finish...", flush=True)
+
+    with vault_lock(git_dir, waiting):   # never while a batch is being applied
+        return _undo(vault, git_dir, sha, apply)
+
+
+def _undo(vault: str, git_dir: str, sha: str, apply: bool) -> list[str]:
     sha = str(_git(git_dir, "rev-parse", sha))
     before, after = _pair(git_dir, sha)
     root = Path(vault).resolve()

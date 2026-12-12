@@ -241,6 +241,9 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
 
 
 ## Known behaviours
+- **One batch at a time:** applies and `gardener undo` take a lock next to the snapshot repo, so runs decided together queue up.
+  If the worker dies in the middle of a batch *and* another run's batch goes in before the retry, the changes made before the crash
+  are in the snapshots but `gardener undo` will not reverse them; restore those notes with `git --git-dir ~/.gardener/snapshots.git`.
 - A decision (approve/reject) is written to the decision log when its approval workflow finishes, not when you click, so `summary`, `stats`,
   learning and the reviewer can lag behind a click for as long as proposals in that approval stay undecided (up to `approval_timeout_days`).
 - A plural/singular tag merge (`rails` to `rail`) is a guess: it scores 0.7 and always asks, even with `rename_tag` auto-approved.

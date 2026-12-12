@@ -151,7 +151,7 @@ async def test_propagate_workflow_baseline_then_edit_then_apply(tmp_path, monkey
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.detect_changes_activity, a.mark_seen_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity]), \
                    Worker(env.client, task_queue=LLM_QUEUE, activities=[a.plan_propagation_activity]), \
-                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.settle_activity]):
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]):
             first = await env.client.execute_workflow(ReorgPlanWorkflow.run, inp(), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
             assert first == []  # baseline run proposes nothing
             (v / "Meetings/Ops Review.md").write_text("---\ntitle: Ops Review\n---\nDecision: approvals now go through Bob's team instead of Alice.\n")

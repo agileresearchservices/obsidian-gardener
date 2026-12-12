@@ -1,6 +1,6 @@
 """Local-only git snapshots. Repo lives outside the vault (separate git-dir), no remote."""
 from __future__ import annotations
-import subprocess, time, zipfile
+import contextlib, fcntl, subprocess, time, zipfile
 from pathlib import Path
 
 
@@ -9,6 +9,31 @@ def _git(git_dir: str, vault: str, *args: str) -> str:
            "-c", "user.email=gardener@localhost", "-c", "core.quotepath=off",
            "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.eol=lf", *args]  # byte-exact snapshots
     return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@contextlib.contextmanager
+def vault_lock(git_dir: str, waiting=lambda: None):
+    """One writer at a time: a batch's "before", its changes and its "after" must not interleave with another batch or an
+    undo. `waiting` is called while someone else holds it."""
+    path = Path(git_dir + ".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as f:
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                waiting()
+                time.sleep(0.2)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def head_label(git_dir: str, vault: str) -> str:
+    """Label of the newest snapshot, or "" when there is none."""
+    return _head(git_dir, vault)[0]
 
 
 def snapshot(git_dir: str, vault: str, label: str) -> str:
@@ -35,7 +60,7 @@ def _head(git_dir: str, vault: str) -> tuple[str, str]:
     """(subject, tree) of HEAD, or blanks before the first commit."""
     try:
         subject, _, tree = _git(git_dir, vault, "log", "-1", "--format=%s%x00%T").partition("\0")
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, OSError):
         return "", ""
     return subject, tree
 
