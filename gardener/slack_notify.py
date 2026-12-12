@@ -10,6 +10,7 @@ from pathlib import Path
 from .decisions import HIGH_BUTTON_KINDS, KIND_ORDER, RISKY_KINDS, digest_key, digest_label, needs_review_first, cli_only
 from .models import DriftConfig, Proposal
 from .privacy import is_private
+from .rawio import write_atomic
 from .paths import HOME
 
 log = logging.getLogger(__name__)
@@ -280,7 +281,7 @@ def update_digest(ts: str, shown: dict[str, list[str]] | None = None, open_key: 
         if open_key and open_key not in st.get("opened", []):
             st["opened"] = [*st.get("opened", []), open_key]
         try:
-            f.write_text(json.dumps(st))
+            write_atomic(f, json.dumps(st).encode())
         except OSError as e:
             log.warning("could not update the digest record (%s)", e)
         return st
@@ -293,7 +294,7 @@ def remember_digest(client, channel_id: str, ts: str, path: str = "", shown: dic
     with _locked(f):
         prev = digest_state(path) or None
         try:
-            f.write_text(json.dumps({"channel": channel_id, "ts": ts, "shown": shown or {}, "opened": []}))
+            write_atomic(f, json.dumps({"channel": channel_id, "ts": ts, "shown": shown or {}, "opened": []}).encode())
         except OSError as e:
             log.warning("could not record the digest message (%s)", e)
     if prev and prev.get("ts") and prev["ts"] != ts:

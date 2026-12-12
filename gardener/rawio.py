@@ -60,17 +60,22 @@ def load(path: Path) -> TextFile:
     return decode(path.read_bytes())
 
 
-def save(path: Path, tf: TextFile, new_text: str) -> None:
-    """Atomic: write a sibling temp file, fsync, copy permissions, os.replace. A crash leaves the old note or the new
+def write_atomic(path: Path, data: bytes) -> None:
+    """Write a sibling temp file, fsync, keep the old file's permissions, os.replace. A crash leaves the old file or the new
     one, never a truncated one."""
     tmp = path.with_name(f".{path.name}.gardener-tmp")
     try:
         with open(tmp, "wb") as f:
-            f.write(encode(tf, new_text))
+            f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        shutil.copymode(path, tmp)
+        if path.exists():
+            shutil.copymode(path, tmp)
         os.replace(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+def save(path: Path, tf: TextFile, new_text: str) -> None:
+    write_atomic(path, encode(tf, new_text))

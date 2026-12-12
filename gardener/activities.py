@@ -128,7 +128,8 @@ def plan_tags_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str = "",
 @activity.defn
 @offload
 def snapshot_activity(git_dir: str, vault_path: str, label: str) -> str:
-    return snapshot_or_zip(git_dir, vault_path, label)
+    # the workflow id tells one run's "batch 1" from another's when undo pairs "before" with "after"
+    return snapshot_or_zip(git_dir, vault_path, f"{label} [{activity.info().workflow_id}]")
 
 
 @activity.defn

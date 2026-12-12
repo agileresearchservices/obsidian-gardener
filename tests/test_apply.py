@@ -96,7 +96,7 @@ async def test_apply_workflow_batches(tmp_path):
                 id=str(uuid.uuid4()), task_queue=WRITE_QUEUE)
     assert res.halted == "" and set(res.results.values()) == {"applied"}
     log = subprocess.run(["git", "--git-dir", str(tmp_path / "s.git"), "log", "--format=%s"], capture_output=True, text=True).stdout.split("\n")
-    assert [l for l in log if l] == ["after batch 2", "before batch 2", "after batch 1", "before batch 1"]
+    assert [l.split(" [")[0] for l in log if l] == ["after batch 2", "before batch 2", "after batch 1", "before batch 1"]
 
 
 async def test_apply_halts_on_conflict(tmp_path):
