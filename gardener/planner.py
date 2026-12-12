@@ -19,7 +19,7 @@ def _folder_name(bullet: str) -> str:
 
 def parse_rules(text: str) -> list[str]:
     """Allowed top-level folders: bullets under a '## Folders' heading of the rules note."""
-    return [_folder_name(b) for b in _bullets(text, "Folders")]
+    return [f for f in (_folder_name(b) for b in _bullets(text, "Folders")) if f not in ("", ".", "..")]
 
 
 def parse_never_move(text: str) -> list[str]:
@@ -51,6 +51,9 @@ def plan_reorg(notes: list[Note], cfg: DriftConfig, allowed: list[str], neighbor
         loose_root = len(parts) == 1 and backlinks[n.title.lower()] < cfg.reorg_hub_backlinks
         if not (loose_root or (len(parts) > 1 and parts[0].lower() in inbox)):
             continue
+        by_path = "[[" + n.path.removesuffix(".md")
+        if any(by_path + end in other.body for other in notes if is_private(other.path, cfg) for end in ("]]", "|", "#", ".md")):
+            continue   # moving would mean rewriting a link inside a private note, or breaking it
         votes: Counter[str] = Counter()
         counts = {"links": 0, "tags": 0}
         for t in n.links:

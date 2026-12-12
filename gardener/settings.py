@@ -10,6 +10,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from .models import DriftConfig
+from .privacy import relative_entry
 
 REORG_KEYS = ("inbox_folders", "reorg_min_confidence", "reorg_min_evidence", "reorg_max_moves", "reorg_hub_backlinks",
               "reorg_quiet_minutes", "reorg_neighbors")
@@ -20,7 +21,10 @@ TAG_KEYS = ("tag_min_tags", "tag_min_uses", "tag_min_confidence", "tag_max_per_n
 
 def load_settings(home: str | Path) -> dict:
     f = Path(home).expanduser() / "config.json"
-    return json.loads(f.read_text()) if f.exists() else {}
+    conf = json.loads(f.read_text()) if f.exists() else {}
+    if conf.get("no_llm_folders") and conf.get("vault"):   # an absolute or ~ path in the file still protects the folder
+        conf["no_llm_folders"] = [relative_entry(e, conf["vault"]) for e in conf["no_llm_folders"]]
+    return conf
 
 
 def _union(*lists) -> list:
@@ -40,11 +44,15 @@ def drift_config(conf: dict, base: DriftConfig | None = None) -> DriftConfig:
         **{k: conf[k] for k in (*REORG_KEYS, *TAG_KEYS, *DIGEST_KEYS) if k in conf})
 
 
+def _vault_relative(cfg: DriftConfig, vault: str) -> DriftConfig:
+    return replace(cfg, no_llm_folders=[relative_entry(e, vault) for e in cfg.no_llm_folders])
+
+
 def apply_settings(inp, conf: dict):
     """A ReorgInput with config.json merged in. Idempotent."""
     return replace(
         inp,
-        config=drift_config(conf, inp.config),
+        config=_vault_relative(drift_config(conf, inp.config), inp.vault_path),
         auto_approve=_union(conf.get("auto_approve", []), inp.auto_approve),
         auto_approve_min_confidence={**conf.get("auto_approve_min_confidence", {}), **inp.auto_approve_min_confidence},
         search_attributes=bool(conf.get("search_attributes", inp.search_attributes)),

@@ -55,6 +55,8 @@ def encode(tf: TextFile, text: str) -> bytes:
 
 
 def load(path: Path) -> TextFile:
+    if path.is_symlink():
+        raise SkipFile("symlink")   # saving would replace the link with a copy of its target
     return decode(path.read_bytes())
 
 

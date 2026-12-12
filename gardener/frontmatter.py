@@ -3,10 +3,10 @@ The applier edits only the keys it was asked to change, line by line, so comment
 everything else in the note's frontmatter (and the whole body) are left byte-for-byte alone."""
 from __future__ import annotations
 import re
-from pathlib import Path
 import yaml
 from .models import DriftConfig, Note, Proposal
 from .privacy import is_private
+from .paths_guard import safe_path
 from .rawio import SkipFile, load, save
 
 _FM = re.compile(r"\A---\n(.*?)\n---\n?", re.S)
@@ -92,7 +92,9 @@ def _set_key(lines: list[str], key: str, value) -> list[str]:
 
 def apply_set_frontmatter(vault: str, p: Proposal) -> str:
     """Returns applied | already_applied | skipped:<reason>. Safe to retry; refuses to touch a note that changed since planning."""
-    path = Path(vault) / p.target
+    path = safe_path(vault, p.target)
+    if path is None:
+        return "skipped:outside_vault"
     if not path.exists():
         return "skipped:source_missing"
     try:

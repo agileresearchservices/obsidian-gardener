@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging, re
 from pathlib import Path
 from .models import Proposal
+from .paths_guard import safe_path
 from .rawio import SkipFile, load, save
 
 log = logging.getLogger(__name__)
@@ -23,7 +24,9 @@ def rewrite_links(text: str, old_rel: str, new_rel: str) -> str:
 def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", ".git", ".trash")) -> str:
     """Returns applied | already_applied | skipped:<reason>."""
     root = Path(vault)
-    src, dst = root / p.target, root / p.payload["to"]
+    src, dst = safe_path(vault, p.target), safe_path(vault, p.payload["to"])
+    if src is None or dst is None:
+        return "skipped:outside_vault"
     if not src.exists():
         return "already_applied" if dst.exists() else "skipped:source_missing"
     if dst.exists():
@@ -34,7 +37,7 @@ def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", 
         return "skipped:stem_collision"
     dst.parent.mkdir(parents=True, exist_ok=True)
     src.rename(dst)
-    for md in (dst if m == src else m for m in mds):
+    for md in (dst if m == src else m for m in mds if not m.is_symlink()):
         try:
             tf = load(md)
         except SkipFile as e:
@@ -51,7 +54,9 @@ _REL = re.compile(r"^## Related\s*\n", re.M)
 
 def apply_add_link(vault: str, p: Proposal) -> str:
     """Add [[link]] to a '## Related' section at the end of the note. Idempotent."""
-    path = Path(vault) / p.target
+    path = safe_path(vault, p.target)
+    if path is None:
+        return "skipped:outside_vault"
     if not path.exists():
         return "skipped:source_missing"
     link = f"[[{p.payload['link']}]]"

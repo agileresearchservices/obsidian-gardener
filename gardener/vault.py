@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 import yaml
+from .paths_guard import safe_path
 from .models import Note
 
 _WIKI = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
@@ -33,6 +34,8 @@ def scan_vault(root: str, ignore_dirs: list[str]) -> list[Note]:
     notes: list[Note] = []
     for p in sorted(base.rglob("*.md")):
         rel = p.relative_to(base)
+        if safe_path(root, rel.as_posix()) is None:
+            continue   # a symlink can show a private or outside note under a public path: never read through one
         if any(part in ignore for part in rel.parts[:-1]):
             continue
         notes.append(parse_note(rel.as_posix(), p.read_text(encoding="utf-8-sig", errors="replace")))  # utf-8-sig: a BOM must not hide the frontmatter

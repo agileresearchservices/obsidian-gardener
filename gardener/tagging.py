@@ -35,6 +35,7 @@ from .models import DriftConfig, Note, Proposal
 from .planner import _bullets
 from .query import STOPWORDS
 from .privacy import is_private
+from .paths_guard import safe_path
 from .rawio import SkipFile, load
 from .search import _STOP
 
@@ -322,7 +323,9 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
 
 def _current_tags(vault: str, p: Proposal):
     """(current raw `tags` value, list of its entries) of the proposal's note, or a "skipped:<reason>" string."""
-    path = Path(vault) / p.target
+    path = safe_path(vault, p.target)
+    if path is None:
+        return "skipped:outside_vault"
     if not path.exists():
         return "skipped:source_missing"
     try:
