@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 from dataclasses import dataclass, field
 from datetime import timedelta
 from temporalio import workflow
@@ -63,6 +64,12 @@ class ApprovalWorkflow:
         cfg = self._cfg or DriftConfig()
         return [p for p in self._props.values() if p.status == "pending" and not is_hidden(p, cfg)]
 
+    async def _clear_pending(self, inp: "ReorgInput") -> None:
+        if inp.state_path:
+            await workflow.execute_activity(
+                clear_pending_activity, args=[inp.state_path, workflow.info().workflow_id],
+                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+
     @workflow.run
     async def run(self, a: ApprovalInput) -> list["Proposal"]:
         inp, props, auto = a.inp, a.proposals, a.auto_ids
@@ -103,6 +110,8 @@ class ApprovalWorkflow:
             decided = sorted({"approved" if p.status == "approved" else "rejected" if p.status in ("rejected", "private_rejected") else p.status
                               for p in self._props.values()} - {"pending"})
             workflow.upsert_search_attributes([attributes.OUTCOMES.value_set(decided)])
+        # Not `finally`: that would also run when Python garbage-collects an abandoned coroutine, and an activity scheduled
+        # there can land in whichever workflow happens to be running (seen as a nondeterminism error).
         try:
             if inp.state_path:
                 await workflow.execute_activity(
@@ -124,11 +133,10 @@ class ApprovalWorkflow:
                     await workflow.execute_activity(
                         notify_result_activity, args=[inp.slack_channel, workflow.info().workflow_id, applied.results, applied.halted],
                         task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
-        finally:  # decided and applied (or expired): the planner may propose these again if they still make sense
-            if inp.state_path:
-                await workflow.execute_activity(
-                    clear_pending_activity, args=[inp.state_path, workflow.info().workflow_id],
-                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+        except (Exception, asyncio.CancelledError):
+            await self._clear_pending(inp)
+            raise
+        await self._clear_pending(inp)  # decided and applied (or expired): the planner may propose these again
         return approved
 
 @workflow.defn

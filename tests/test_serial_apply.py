@@ -146,3 +146,31 @@ async def test_a_failed_apply_is_reported_and_clears_the_queue(tmp_path):
             else:
                 raise AssertionError("a failed apply must fail the workflow")
     assert len(said) == 1 and "failed" in said[0] and "n0" not in said[0]
+
+
+def test_an_abandoned_approval_schedules_nothing(monkeypatch):
+    """Closing a suspended workflow coroutine (what garbage collection does) must not issue commands."""
+    from gardener import workflows as w
+    calls = []
+
+    class Never:
+        def __await__(self):
+            yield self
+
+    class Fake:
+        def execute_activity(self, fn, **kw):
+            calls.append(fn.__name__)
+            return Never()
+
+        async def wait_condition(self, *a, **kw):
+            return None
+
+        def patched(self, name):
+            return True
+
+    monkeypatch.setattr(w, "workflow", Fake())
+    p = link("n.md")
+    run = w.ApprovalWorkflow().run(w.ApprovalInput(w.ReorgInput("/v", state_path="/s", git_dir="/g"), [p]))
+    run.send(None)
+    run.close()
+    assert calls == ["record_decisions_activity"]
