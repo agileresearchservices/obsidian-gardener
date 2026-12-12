@@ -19,6 +19,10 @@ Gardener edits a folder of your notes, so it is built to be conservative.
   an entry that matches no folder and `doctor` fails on one (a renamed folder is no longer protected until you update the list). Symlinks inside
   the vault are never read or written, because one could show a private note under a public path.
 
+**Data on disk.** `~/.gardener` holds a full-text index of every note (private folders included, since search is local), snapshots of the vault and
+the workflow history. Gardener sets the folder to owner-only. The index is built with Ollama on this machine by default; pointing `--ollama-url`
+at another machine sends it the text of every note, private ones included.
+
 **Secrets.** Slack tokens live in `~/.gardener/slack.env`, outside the repo. Do not commit them. Only the Slack user you configure can click buttons.
 
 **Dependencies.** Every library has a tested minimum version (CI installs the oldest allowed versions and runs the whole suite), Dependabot proposes
