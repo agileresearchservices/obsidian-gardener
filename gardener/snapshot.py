@@ -12,7 +12,8 @@ def _git(git_dir: str, vault: str, *args: str) -> str:
 
 
 def snapshot(git_dir: str, vault: str, label: str) -> str:
-    """Commit the whole vault state (idempotent; allows empty). Returns the commit sha."""
+    """Commit the whole vault state (allows empty). Returns the commit sha. A retry that finds its own label already on an
+    identical tree returns that commit instead of stacking a duplicate."""
     gd = Path(git_dir)
     if not (gd / "HEAD").exists():
         gd.parent.mkdir(parents=True, exist_ok=True)
@@ -23,8 +24,29 @@ def snapshot(git_dir: str, vault: str, label: str) -> str:
     (gd / "info").mkdir(exist_ok=True)
     (gd / "info" / "attributes").write_text("* -text -eol -filter -diff\n")
     _git(git_dir, vault, "add", "-A")
+    _add_ignored_notes(git_dir, vault)
+    if _head(git_dir, vault) == (label, _git(git_dir, vault, "write-tree")):
+        return _git(git_dir, vault, "rev-parse", "HEAD")
     _git(git_dir, vault, "commit", "-q", "--allow-empty", "-m", label)
     return _git(git_dir, vault, "rev-parse", "HEAD")
+
+
+def _head(git_dir: str, vault: str) -> tuple[str, str]:
+    """(subject, tree) of HEAD, or blanks before the first commit."""
+    try:
+        subject, _, tree = _git(git_dir, vault, "log", "-1", "--format=%s%x00%T").partition("\0")
+    except subprocess.CalledProcessError:
+        return "", ""
+    return subject, tree
+
+
+def _add_ignored_notes(git_dir: str, vault: str) -> None:
+    """A .gitignore in the vault must not leave notes out of the snapshot: what gets edited has to be restorable."""
+    found = _git(git_dir, vault, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--full-name",
+                 "--", ":(top,glob)**/*.md").split("\0")
+    notes = [f":(top,literal){p}" for p in found if p and ".trash" not in p.split("/") and not p.startswith(".obsidian/")]
+    for i in range(0, len(notes), 200):
+        _git(git_dir, vault, "add", "-f", "--", *notes[i:i + 200])
 
 
 def zip_fallback(vault: str, out_zip: str) -> str:
