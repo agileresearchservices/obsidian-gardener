@@ -1,0 +1,123 @@
+{
+  "events": [
+    {
+      "eventId": "1",
+      "eventTime": "2026-12-12T16:09:16.137Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
+      "workflowExecutionStartedEventAttributes": {
+        "workflowType": {
+          "name": "ApprovalWorkflow"
+        },
+        "taskQueue": {
+          "name": "gardener-slow"
+        },
+        "input": {
+          "payloads": [
+            {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "eyJhdXRvX2lkcyI6W10sImlucCI6eyJhcHByb3ZhbF90aW1lb3V0X2RheXMiOjE0LCJhdXRvX2FwcHJvdmUiOltdLCJhdXRvX2FwcHJvdmVfbWluX2NvbmZpZGVuY2UiOnt9LCJhdXRvX2NhbGlicmF0ZSI6ZmFsc2UsImF1dG9fbWF4X3Blcl9ydW4iOjIwLCJhdXRvX3JlamVjdF9iZWxvdyI6e30sImF1dG9fcmVqZWN0X2xlYXJuX2FmdGVyIjowLCJhdXRvX3Nwb3RfY2hlY2tfcGVyY2VudCI6MTAsImF1dG9tYXRpb24iOiJvbiIsImJhdGNoX21heF93YWl0X2hvdXJzIjoyNSwiYmF0Y2hfcG9sbF9taW51dGVzIjo1LCJiYXRjaF9zaXplIjo1LCJjb25maWciOm51bGwsImVtYmVkX21vZGVsIjoibm9taWMtZW1iZWQtdGV4dCIsImdpdF9kaXIiOiIvcHJpdmF0ZS90bXAvY2xhdWRlLTUwMS9zLzg4MTY5ODIyNTYzMC9zY3JhdGNocGFkL3JlcGxheS90bXAvdG1wNjc5dmJ5dWsvcy5naXQiLCJob21lIjoiIiwibGxtX2NhY2hlX3BhdGgiOiIiLCJsbG1fbWluX3ZhbHVlIjo0LCJsbG1fbW9kZWwiOiIiLCJtYXhfbGlua3NfcGVyX25vdGUiOjUsIm1pbl9zY29yZSI6bnVsbCwibW9kZSI6InJlb3JnIiwib2xsYW1hX3VybCI6Imh0dHA6Ly9sb2NhbGhvc3Q6MTE0MzQiLCJwcm9wYWdhdGVfaW5jbHVkZV9leGlzdGluZyI6ZmFsc2UsInByb3BhZ2F0ZV9tYXhfbm90ZXMiOjIwLCJwcm9wYWdhdGVfcXVpZXRfbWludXRlcyI6MTAsInJlamVjdF9leHBpcmVkIjpmYWxzZSwicnVsZXNfbm90ZSI6IkZvbGRlciBSdWxlcy5tZCIsInNlYXJjaF9hdHRyaWJ1dGVzIjpmYWxzZSwic2VhcmNoX2JhY2tlbmQiOiJzcWxpdGUiLCJzbGFja19jaGFubmVsIjoiIiwic3FsaXRlX3BhdGgiOiIvcHJpdmF0ZS90bXAvY2xhdWRlLTUwMS9zLzg4MTY5ODIyNTYzMC9zY3JhdGNocGFkL3JlcGxheS90bXAvaG9tZS9pbmRleC5kYiIsInN0YXRlX3BhdGgiOiIvcHJpdmF0ZS90bXAvY2xhdWRlLTUwMS9zLzg4MTY5ODIyNTYzMC9zY3JhdGNocGFkL3JlcGxheS90bXAvdG1wNjc5dmJ5dWsvc3RhdGUuZGIiLCJzeW5jX2NoZWNrIjpmYWxzZSwidmF1bHRfcGF0aCI6Ii9wcml2YXRlL3RtcC9jbGF1ZGUtNTAxL3MvODgxNjk4MjI1NjMwL3NjcmF0Y2hwYWQvcmVwbGF5L3RtcC90bXA2Nzl2Ynl1ay92In0sInByb3Bvc2FscyI6W3siYWN0aW9uIjoiYWRkX2xpbmsiLCJjb25maWRlbmNlIjoxLjAsImV2aWRlbmNlIjp7fSwiaWQiOiJsaW5rOm4ubWQtPngiLCJwYXlsb2FkIjp7ImxpbmsiOiJ4In0sInJlYXNvbiI6InIiLCJzdGF0dXMiOiJwZW5kaW5nIiwidGFyZ2V0Ijoibi5tZCJ9XX0="
+            }
+          ]
+        },
+        "workflowExecutionTimeout": "315360000s",
+        "workflowRunTimeout": "315360000s",
+        "workflowTaskTimeout": "10s",
+        "originalExecutionRunId": "05266d97-2055-4302-b842-2f8ddc89146d",
+        "identity": "recorder",
+        "firstExecutionRunId": "05266d97-2055-4302-b842-2f8ddc89146d",
+        "attempt": 1,
+        "firstWorkflowTaskBackoff": "0s",
+        "priority": {}
+      }
+    },
+    {
+      "eventId": "2",
+      "eventTime": "2026-12-12T16:09:16.137Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "gardener-slow"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 1
+      }
+    },
+    {
+      "eventId": "3",
+      "eventTime": "2026-12-12T16:09:16.137Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "recorder",
+        "historySizeBytes": "1519"
+      }
+    },
+    {
+      "eventId": "4",
+      "eventTime": "2026-12-12T16:09:16.145Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "2",
+        "identity": "recorder",
+        "binaryChecksum": "537270b409c382cd96c61356b94dc426",
+        "sdkMetadata": {
+          "coreUsedFlags": [
+            1,
+            4,
+            2,
+            3
+          ],
+          "sdkName": "temporal-python",
+          "sdkVersion": "1.38.0"
+        },
+        "meteringMetadata": {}
+      }
+    },
+    {
+      "eventId": "5",
+      "eventTime": "2026-12-12T16:09:16.145Z",
+      "eventType": "EVENT_TYPE_TIMER_STARTED",
+      "timerStartedEventAttributes": {
+        "timerId": "1",
+        "startToFireTimeout": "1209600s",
+        "workflowTaskCompletedEventId": "3"
+      }
+    },
+    {
+      "eventId": "6",
+      "eventTime": "2026-12-12T16:09:16.145Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
+      "workflowTaskScheduledEventAttributes": {
+        "taskQueue": {
+          "name": "gardener-slow"
+        },
+        "startToCloseTimeout": "10s",
+        "attempt": 2
+      }
+    },
+    {
+      "eventId": "7",
+      "eventTime": "2026-12-12T16:09:16.145Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
+      "workflowTaskStartedEventAttributes": {
+        "scheduledEventId": "6",
+        "identity": "recorder",
+        "historySizeBytes": "1726"
+      }
+    },
+    {
+      "eventId": "8",
+      "eventTime": "2026-12-12T16:09:16.146Z",
+      "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+      "workflowTaskCompletedEventAttributes": {
+        "scheduledEventId": "6",
+        "identity": "recorder",
+        "binaryChecksum": "537270b409c382cd96c61356b94dc426",
+        "sdkMetadata": {},
+        "meteringMetadata": {}
+      }
+    }
+  ]
+}

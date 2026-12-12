@@ -196,7 +196,7 @@ class DecisionStore:
         self.db.execute("create table if not exists decisions(key text, action text, decision text, ts real)")
         self.db.execute("create table if not exists pending(key text, wf text, ts real)")  # proposals waiting in an approval workflow
         self.db.execute("create table if not exists reviews(key text primary key, ts real, gap text, explanation text, suggestion text, model text)")
-        for col, typ in (("confidence", "real"), ("target", "text"), ("scopes", "text"), ("reason", "text"), ("evidence", "text")):  # added later: older files lack them
+        for col, typ in (("confidence", "real"), ("target", "text"), ("scopes", "text"), ("reason", "text"), ("evidence", "text"), ("run", "text")):  # added later: older files lack them
             try:
                 self.db.execute(f"alter table decisions add column {col} {typ}")
             except sqlite3.OperationalError:
@@ -222,17 +222,19 @@ class DecisionStore:
         """Never proposed again: rejected by a human, or left unanswered past the timeout. (`suppressed` is not in here.)"""
         return {k for (k,) in self.db.execute("select key from decisions where decision in ('rejected', 'auto_rejected')")}
 
-    def _insert(self, p: Proposal, decision: str, now: float, reason: str | None = None) -> None:
-        self.db.execute("insert into decisions(key, action, decision, ts, confidence, target, scopes, reason, evidence) values (?,?,?,?,?,?,?,?,?)",
+    def _insert(self, p: Proposal, decision: str, now: float, reason: str | None = None, run: str = "") -> None:
+        self.db.execute("insert into decisions(key, action, decision, ts, confidence, target, scopes, reason, evidence, run) values (?,?,?,?,?,?,?,?,?,?)",
                         (reject_key(p), p.action, decision, now, p.confidence, p.target, json.dumps(scopes(p)), reason,
-                         json.dumps(p.evidence, default=str) if p.evidence else None))
+                         json.dumps(p.evidence, default=str) if p.evidence else None, run or None))
 
-    def record(self, proposals: list[Proposal], auto: set[str] = frozenset()) -> None:
+    def record(self, proposals: list[Proposal], auto: set[str] = frozenset(), run: str = "") -> None:
+        """`run` is the workflow run recording them: a retried activity must not count a decision twice."""
         now = time.time()
+        done = {k for (k,) in self.db.execute("select key from decisions where run = ?", (run,))} if run else set()
         for p in proposals:
-            if p.status in ("approved", "rejected", "auto_rejected", "private_rejected"):
+            if p.status in ("approved", "rejected", "auto_rejected", "private_rejected") and reject_key(p) not in done:
                 reason = {"auto_rejected": "stale: no decision before the timeout", "private_rejected": "private"}.get(p.status)
-                self._insert(p, "auto" if p.id in auto else ("rejected" if p.status == "private_rejected" else p.status), now, reason)
+                self._insert(p, "auto" if p.id in auto else ("rejected" if p.status == "private_rejected" else p.status), now, reason, run)
         self.db.commit()
 
     def scope_counts(self, cfg: DriftConfig) -> dict[str, tuple[int, int]]:

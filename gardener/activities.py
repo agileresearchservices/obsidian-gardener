@@ -1,5 +1,6 @@
 """Activities: the only I/O boundary. Planning activities are read-only on the vault; only the write-queue ones change it."""
 from __future__ import annotations
+import contextlib, threading
 import asyncio, contextvars, functools, os, time, logging
 from pathlib import Path
 from temporalio import activity
@@ -13,7 +14,7 @@ from . import digest, slack_notify
 from .privacy import is_private, sendable_links
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
-from .snapshot import snapshot_or_zip
+from .snapshot import head_label, snapshot_or_zip, vault_lock
 from .planner import parse_never_move, parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
@@ -45,6 +46,24 @@ def heartbeat(*details) -> None:
         activity.heartbeat(*details)
     else:
         loop.call_soon_threadsafe(activity.heartbeat, *details, context=contextvars.copy_context())
+
+
+@contextlib.contextmanager
+def heartbeating(every: float = 10.0):
+    """Keep heartbeating while the body is busy in one long step (waiting for the lock, a first snapshot of a big vault)."""
+    stop = threading.Event()
+
+    def tick() -> None:
+        while not stop.wait(every):
+            heartbeat()
+
+    t = threading.Thread(target=contextvars.copy_context().run, args=(tick,), daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        t.join()
 
 
 @activity.defn
@@ -141,6 +160,27 @@ def conflicts_activity(vault_path: str) -> list[str]:
 @activity.defn
 @offload
 def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
+    """Only for histories recorded before apply_snapshotted_batch_activity existed."""
+    return _apply_batch(vault_path, batch)
+
+
+@activity.defn
+@offload
+def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal]) -> dict[str, str]:
+    """"before" snapshot, the batch, "after" snapshot, all under the vault lock, so approvals decided together apply one
+    batch at a time and each batch can be undone by itself. A retry keeps the first attempt's "before"."""
+    wf = activity.info().workflow_id
+    before, after = f"before batch {batch_number} [{wf}]", f"after batch {batch_number} [{wf}]"
+    with heartbeating(), vault_lock(git_dir):
+        if head_label(git_dir, vault_path) not in (before, after):
+            snapshot_or_zip(git_dir, vault_path, before)
+        try:
+            return _apply_batch(vault_path, batch)
+        finally:
+            snapshot_or_zip(git_dir, vault_path, after)
+
+
+def _apply_batch(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
     """One result per proposal. A proposal that raises is reported and the rest of the batch still applies, so the batch
     always gets its "after" snapshot and can be undone. Results reach Slack: only the error's type goes in them."""
     out: dict[str, str] = {}
@@ -476,7 +516,7 @@ def clear_pending_activity(state_path: str, wf_id: str) -> None:
 def record_decisions_activity(state_path: str, proposals: list[Proposal], auto_ids: list[str]) -> None:
     store = DecisionStore(state_path)
     try:
-        store.record(proposals, set(auto_ids))
+        store.record(proposals, set(auto_ids), activity.info().workflow_run_id)
     finally:
         store.close()
 

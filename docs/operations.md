@@ -27,7 +27,8 @@ fail to replay. This matters most for `ApprovalWorkflow`, which is the one likel
 
 ## Rolling back
 - **A change made to your vault:** `gardener undo --list`, then `gardener undo <sha>` to see it and `gardener undo <sha> --apply` to reverse it.
-- **The code:** follow "Upgrading" with the previous release tag. If approvals were created by the newer version, decide or reject them first.
+- **The code:** follow "Upgrading" with the previous release tag. If approvals were created by the newer version, decide or reject them first. Roll back only while no apply is running
+  (`temporal workflow list`): an older version cannot replay one the newer version started.
 
 ## Where things live
 `~/.gardener/` (or `GARDENER_HOME`): `config.json`, `state.db` (your decisions), the search index, `snapshots.git`, and `logs/` for services.

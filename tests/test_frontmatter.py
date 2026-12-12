@@ -95,7 +95,7 @@ async def test_frontmatter_workflow_end_to_end(tmp_path):
         async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
                           activities=[a.plan_frontmatter_activity]), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity,
-                                                                         a.apply_batch_activity, a.settle_activity]):
+                                                                         a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]):
             h = await start_plan(env, ReorgInput(str(v), mode="frontmatter", config=DriftConfig(frontmatter_defaults={"status": "current"}), git_dir=str(tmp_path / "s.git"), batch_size=10))
             for _ in range(50):
                 pend = await h.query(ApprovalWorkflow.pending)

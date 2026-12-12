@@ -4,12 +4,12 @@ from datetime import timedelta
 from temporalio import workflow
 from temporalio.workflow import ParentClosePolicy
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError, ChildWorkflowError
 
 with workflow.unsafe.imports_passed_through():
     from .decisions import AUTO_FLOOR, auto_ok, reject_key, spot_check
     from .slack_notify import is_hidden
-    from .activities import (apply_batch_activity, auto_reject_activity, review_rejections_activity, calibrated_floors_activity, log_would_auto_activity, weekly_summary_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
+    from .activities import (apply_batch_activity, apply_snapshotted_batch_activity, auto_reject_activity, review_rejections_activity, calibrated_floors_activity, log_would_auto_activity, weekly_summary_activity, cancel_judge_batch_activity, clear_pending_activity, collect_judge_batch_activity, filter_pending_activity, register_pending_activity, conflicts_activity, detect_changes_activity, filter_rejected_activity, mark_seen_activity, notify_proposals_activity, notify_result_activity, notify_warning_activity, record_decisions_activity, plan_propagation_activity, index_vault_activity, judge_batch_status_activity, resolve_input_activity,
                              plan_frontmatter_activity, plan_links_activity, plan_reorg_activity, plan_tags_activity,
                              settle_activity, snapshot_activity, submit_judge_batch_activity,)
     from .models import DriftConfig, Proposal, ReorgInput
@@ -86,7 +86,8 @@ class ApprovalWorkflow:
                 lambda: not any(p.status == "pending" for p in self._props.values()),
                 timeout=timedelta(days=inp.approval_timeout_days))
         except TimeoutError:
-            stale = inp.reject_expired and workflow.patched("reject-expired")  # patched: approvals stay open for days across deploys
+            stale = inp.reject_expired and workflow.patched("reject-expired") and (  # patched: approvals stay open for days across deploys
+                inp.automation == "on" or not workflow.patched("reject-expired-needs-automation"))
             gone = 0
             for p in self._props.values():
                 if p.status == "pending":
@@ -102,15 +103,23 @@ class ApprovalWorkflow:
             decided = sorted({"approved" if p.status == "approved" else "rejected" if p.status in ("rejected", "private_rejected") else p.status
                               for p in self._props.values()} - {"pending"})
             workflow.upsert_search_attributes([attributes.OUTCOMES.value_set(decided)])
-        if inp.state_path:
-            await workflow.execute_activity(
-                record_decisions_activity, args=[inp.state_path, list(self._props.values()), auto],
-                task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
         try:
+            if inp.state_path:
+                await workflow.execute_activity(
+                    record_decisions_activity, args=[inp.state_path, list(self._props.values()), auto],
+                    task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
             if inp.git_dir and approved:
-                applied = await workflow.execute_child_workflow(
-                    ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size, sync_check=inp.sync_check),
-                    id=f"{workflow.info().workflow_id}-apply")
+                try:
+                    applied = await workflow.execute_child_workflow(
+                        ApplyBatchesWorkflow.run, ApplyInput(inp.vault_path, inp.git_dir, approved, inp.batch_size, sync_check=inp.sync_check),
+                        id=f"{workflow.info().workflow_id}-apply")
+                except ChildWorkflowError:  # say so where the approval was given, then fail as before
+                    if inp.slack_channel and workflow.patched("apply-failed-notice"):
+                        await workflow.execute_activity(
+                            notify_warning_activity, args=[inp.slack_channel, workflow.info().workflow_id,
+                                                           "applying the approved changes failed; some may be applied. See the worker log and `gardener undo --list`."],
+                            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=2), retry_policy=PLAN_RETRY)
+                    raise
                 if inp.slack_channel:
                     await workflow.execute_activity(
                         notify_result_activity, args=[inp.slack_channel, workflow.info().workflow_id, applied.results, applied.halted],
@@ -365,12 +374,19 @@ class ApplyBatchesWorkflow:
             batch = ps[i:i + inp.batch_size]
             n = i // inp.batch_size + 1
             baseline = await workflow.execute_activity(conflicts_activity, inp.vault_path, **opts)
-            await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"before batch {n}"], **opts)
-            res = await workflow.execute_activity(
-                apply_batch_activity, args=[inp.vault_path, batch],
-                heartbeat_timeout=timedelta(minutes=1), **opts)
-            self.done.update(res)
-            await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"after batch {n}"], **opts)
+            if workflow.patched("locked-batch"):  # snapshots and changes in one activity, one batch at a time across runs
+                res = await workflow.execute_activity(
+                    apply_snapshotted_batch_activity, args=[inp.git_dir, inp.vault_path, n, batch],
+                    heartbeat_timeout=timedelta(minutes=2), task_queue=WRITE_QUEUE, retry_policy=WRITE_RETRY,
+                    start_to_close_timeout=timedelta(minutes=30))  # waits for other runs, then two whole-vault snapshots
+                self.done.update(res)
+            else:
+                await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"before batch {n}"], **opts)
+                res = await workflow.execute_activity(
+                    apply_batch_activity, args=[inp.vault_path, batch],
+                    heartbeat_timeout=timedelta(minutes=1), **opts)
+                self.done.update(res)
+                await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"after batch {n}"], **opts)
             if not inp.sync_check:  # local-only vault: no sync to wait for, but still catch a conflict copy right away
                 now = await workflow.execute_activity(conflicts_activity, inp.vault_path, **opts)  # a cheap scan, not the full settle walk
                 new = sorted(set(now) - set(baseline))
