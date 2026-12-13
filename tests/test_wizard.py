@@ -425,7 +425,7 @@ def installed_home(m) -> Path:
     db.commit()
     db.close()
     note = m.vault / "Notes" / "meeting.md"
-    note.write_text("met")
+    note.write_text("---\nimport_id: '1'\n---\nmet\n")
     return note
 
 
@@ -574,3 +574,29 @@ def test_the_record_lives_outside_the_data_folder_and_goes_when_empty(machine):
     record.remove("brew", "temporal")
     assert not record.path().exists()
 
+
+
+def test_a_note_of_your_own_at_an_imported_path_is_not_offered(machine, monkeypatch):
+    note = installed_home(machine)
+    note.write_text("my own note, written after the meeting note was renamed\n")
+    assert wizard.imported_notes(machine.home, str(machine.vault)) == []
+
+
+def test_a_data_folder_that_holds_another_vault_stays(machine, monkeypatch):
+    installed_home(machine)
+    (machine.home / "Second" / ".obsidian").mkdir(parents=True)
+    assert "vault" in wizard.data_problem(machine.home, str(machine.vault), machine.tmp / "gardener-backups")
+
+
+def test_with_several_vaults_none_is_picked_by_enter(machine, monkeypatch):
+    other = machine.tmp / "Other"
+    other.mkdir()
+    monkeypatch.setattr(wizard, "known_vaults", lambda: [str(other), str(machine.vault)])
+    answers(monkeypatch, "", "2")
+    assert wizard._vault(wizard.Ask()) == machine.vault.resolve()
+
+
+def test_a_temporal_address_from_the_shell_is_ignored(monkeypatch):
+    monkeypatch.setenv("TEMPORAL_ADDRESS", "work.example:7233")
+    wizard._own_server()
+    assert wizard.paths.temporal_address() == "localhost:7234"

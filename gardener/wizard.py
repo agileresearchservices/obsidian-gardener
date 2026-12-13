@@ -311,7 +311,7 @@ def known_vaults() -> list[str]:
 
 def _vault(ask: Ask) -> Path:
     found = known_vaults()
-    default = found[0] if found else ""
+    default = found[0] if len(found) == 1 else ""   # with several, the person says which: never guess whose notes change
     if len(found) > 1:
         print("Obsidian knows these vaults:")
         for i, v in enumerate(found):
@@ -636,12 +636,20 @@ def _later(ask: Ask, conf: dict) -> int:
     return _finish(check=True)
 
 
+def _own_server() -> None:
+    """Set-up and uninstall work only on Gardener's own Temporal server, which the services use: a TEMPORAL_ADDRESS left in the
+    shell for another server must not get its schedules created or deleted."""
+    if os.environ.pop("TEMPORAL_ADDRESS", None):
+        print(f"ignoring TEMPORAL_ADDRESS: Gardener uses its own server on {paths.temporal_address()}")
+
+
 def setup(argv: list[str]) -> int:
     argparse.ArgumentParser(prog="gardener setup", description="Set Gardener up, or change how it is set up. Enter takes the default; "
                             "on a later run Enter changes nothing.").parse_args(argv)
     if not sys.stdin.isatty():
         print("`gardener setup` asks questions: run it in a terminal", file=sys.stderr)
         return 2
+    _own_server()
     ask = Ask()
     try:
         conf = _config()
@@ -660,22 +668,29 @@ def _inside(path: Path, folder: Path) -> bool:
     return path.resolve().is_relative_to(folder.resolve())
 
 
+def _carries(note: Path, source_id: str) -> bool:
+    """Whether the note's frontmatter still holds the id it was imported under."""
+    text = note.read_text(encoding="utf-8-sig", errors="replace")
+    return text.startswith("---") and source_id in text[3:].split("\n---", 1)[0]
+
+
 def imported_notes(home: Path, vault: str) -> list[Path]:
-    """Notes the import created that are still there. Only Markdown files inside the vault are ever offered."""
+    """Notes the import created that are still there. Only Markdown files inside the vault that still carry the import's own
+    id are offered: a note of the person's own can end up at a path an imported one once had."""
     if not vault or not (home / "state.db").exists():
         return []
     db = sqlite3.connect(f"file:{home / 'state.db'}?mode=ro", uri=True)
     try:
-        rows = db.execute("select path from imports").fetchall()
+        rows = db.execute("select source_id, path from imports").fetchall()
     except sqlite3.Error:
         return []
     finally:
         db.close()
     root, out = Path(vault).expanduser(), []
-    for (rel,) in rows:
+    for source_id, rel in rows:
         note = root / str(rel)
         try:
-            ok = note.suffix == ".md" and note.is_file() and not note.is_symlink() and _inside(note, root) and note.resolve() != root.resolve()
+            ok = note.suffix == ".md" and note.is_file() and not note.is_symlink() and _inside(note, root) and note.resolve() != root.resolve() and _carries(note, str(source_id))
         except (OSError, ValueError):
             ok = False
         if ok:
@@ -690,6 +705,8 @@ def data_problem(home: Path, vault: str, backups: Path) -> str:
         return "it is your home folder, or the top of the disk"
     if any((d / ".obsidian").is_dir() for d in (h, *h.parents)):
         return "it is in an Obsidian vault"
+    if any(Path(k).resolve().is_relative_to(h) for k in known_vaults()) or any(d.is_dir() for d in h.rglob(".obsidian")):
+        return "it contains an Obsidian vault"
     if vault:
         v = Path(vault).expanduser().resolve()
         if v.is_relative_to(h):
@@ -735,6 +752,7 @@ def uninstall(argv: list[str]) -> int:
     if not sys.stdin.isatty():
         print("`gardener uninstall` asks questions: run it in a terminal", file=sys.stderr)
         return 2
+    _own_server()
     ask = Ask()
     home, vault, backups = paths.home(), paths.vault_default() or "", Path.home() / "gardener-backups"
     services = service.managed() if sys.platform == "darwin" else []
