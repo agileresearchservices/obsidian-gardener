@@ -4,6 +4,8 @@ Where Gardener could go next. None of it is promised or scheduled; the current s
 
 ## Before the first release (0.1.0)
 - Install from a clean clone on a second machine, following only the README.
+- When the repository becomes public, check the `curl … | sh` install line, which cannot work before then; after tagging,
+  point it at the release tag instead of `main`.
 - Tag `v0.1.0` and date it in the [changelog](../CHANGELOG.md). This is the first run of the release workflow, so check its draft.
 - When the repository becomes public, turn on private vulnerability reporting and secret scanning.
 
@@ -39,7 +41,6 @@ tested restore. Useful for a local install too.
 - Background services on Linux (`gardener service` is macOS only; `gardener up` works on both).
 - Pass a custom `GARDENER_HOME` (or `--home`) on to the services: `gardener service install` does not, so the worker reads
   its settings and API key from `~/.gardener`.
-- Python 3.14, once the dependencies support it.
 - Make `gardener undo` also reverse changes made just before a worker crash when another batch ran before the retry
   (see [known behaviours](reference.md#known-behaviours)).
 

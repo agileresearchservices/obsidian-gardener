@@ -6,7 +6,7 @@ readme = "README.md"
 license = {text = "MIT"}
 authors = [{name = "Kevin M. Butler"}]
 keywords = ["obsidian", "temporal", "claude", "markdown", "knowledge-management"]
-classifiers = ["License :: OSI Approved :: MIT License", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3.11", "Programming Language :: Python :: 3.12", "Programming Language :: Python :: 3.13", "Topic :: Text Processing :: Markup"]
+classifiers = ["License :: OSI Approved :: MIT License", "Programming Language :: Python :: 3", "Programming Language :: Python :: 3.11", "Programming Language :: Python :: 3.12", "Programming Language :: Python :: 3.13", "Programming Language :: Python :: 3.14", "Programming Language :: Python :: 3.15", "Topic :: Text Processing :: Markup"]
 requires-python = ">=3.11"
 dependencies = ["temporalio>=1.38", "pyyaml>=6.0.1", "anthropic>=2.19", "sqlite-vec>=0.1.6"]
 [project.urls]

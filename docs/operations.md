@@ -13,7 +13,8 @@ A Temporal workflow that is part-way through is continued by whatever code the w
 1. See what is on: `gardener status`, and note which schedules are enabled.
 2. Pause them: `gardener schedule disable <those names>`.
 3. Wait until no workflow is running: `temporal workflow list --query 'ExecutionStatus="Running"'`
-4. Update the code (`git pull --ff-only` or check out the release tag), then reinstall: `pipx install --force .`, or for a development
+4. Update the code (`git pull --ff-only` or check out the release tag), then reinstall: `pipx install --force .`; if you installed with the
+   `curl` line, `pipx install --force git+https://github.com/agileresearchservices/obsidian-gardener@main` (nothing to pull). For a development
    install `pip install -e .` whenever `pyproject.toml` changed. Do not upgrade unrelated packages in the same environment.
 5. Restart the worker (and the watcher if you use it). macOS services: `launchctl kickstart -k gui/$(id -u)/com.gardener.worker`. Otherwise stop
    `gardener up` and start it again.
@@ -38,7 +39,8 @@ fail to replay. New `Proposal` fields need defaults.
 Your vault is wherever `config.json` points; Gardener's own data is never stored inside it.
 
 ## Releasing (maintainers)
-1. In a PR: set `version` in `pyproject.toml` and add the `## [X.Y.Z] - date` section to `CHANGELOG.md`. Check them with `python scripts/release_check.py vX.Y.Z`; the tag run checks them again.
+1. In a PR: if the Temporal CLI has a newer release, update its version and both checksums at the top of `install.sh` (from that release's
+   `checksums.txt`). Set `version` in `pyproject.toml` and add the `## [X.Y.Z] - date` section to `CHANGELOG.md`. Check them with `python scripts/release_check.py vX.Y.Z`; the tag run checks them again.
 2. After it merges: `git tag vX.Y.Z <merge commit on main> && git push origin vX.Y.Z`.
 3. The `release` workflow builds the sdist and wheel and **drafts** a GitHub release. Read it, then publish it.
 
