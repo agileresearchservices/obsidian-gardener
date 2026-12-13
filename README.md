@@ -76,7 +76,7 @@ mode, scheduled ones included, put `"automation": "off"` in `config.json`.
     gardener ui
 
 opens http://127.0.0.1:8765 (the `ui` service keeps it there all the time). **Search** looks through every note by keyword and, when
-Ollama is running, by meaning too, with tag and folder filters and pages. **Running**, **Schedules**, **Worker log** and **Recent results**
+Ollama is running, by meaning too, with tag and folder filters and pages; with nothing typed it lists them all. **Running**, **Schedules**, **Worker log** and **Recent results**
 show what the jobs are doing and have done. The page is read-only and only this computer can open it. It searches private folders too,
 because nothing it shows leaves your computer.
 

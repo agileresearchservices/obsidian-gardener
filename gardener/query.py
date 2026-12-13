@@ -85,6 +85,14 @@ def semantic_hits(index: SqliteIndex, vec: list[float], k: int, allowed: set[str
     return [p for p in dict.fromkeys(p for (p,) in rows) if allowed is None or p in allowed][:k]
 
 
+def browse(index: SqliteIndex, tags: list[str] = (), folder: str = "") -> list[Hit]:
+    """Every note that passes the filters, in path order: what there is to show without a query."""
+    tagged, in_folder = tagged_paths(index, list(tags)), folder_paths(index, folder)
+    rows = index.db.execute("select path, title from notes").fetchall()
+    return [Hit(p, t, 0.0, "") for p, t in sorted(rows, key=lambda r: r[0].casefold())
+            if (tagged is None or p in tagged) and (in_folder is None or p in in_folder)]
+
+
 def search(index: SqliteIndex, query: str, limit: int = 10, cfg: DriftConfig | None = None, redact: bool = False,
            embed=None, tags: list[str] = (), folder: str = "", marks: tuple[str, str] = ("[", "]")) -> tuple[list[Hit], str, int]:
     """(hits, mode, withheld). mode is "hybrid", or "keyword: <why it fell back>". `tags`: only notes carrying all of them;

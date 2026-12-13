@@ -150,11 +150,12 @@ class App:
 
     def search(self, qs: dict) -> str:
         from .frontmatter import normalize_tag
-        from .query import search
+        from .query import browse, search
         from .sqlite_index import SqliteIndex, ollama_embedder
         q = qs.get("q", [""])[0].strip()
         tags = [t for t in qs.get("tag", []) if t]
-        folder, via = qs.get("folder", [""])[0], qs.get("via", [""])[0]
+        folder = qs.get("folder", [""])[0]
+        via = qs.get("via", [""])[0] if q else ""     # without a query nothing is "matched by" anything
         try:
             page = max(1, int(qs.get("page", ["1"])[0]))
         except ValueError:
@@ -166,13 +167,13 @@ class App:
         if not db.exists():
             return _page("/", "Search", form + "<p class=muted>No search index yet: it is built by the first job that runs "
                                                "(<code>gardener run links --preview</code> builds it without changing anything).</p>")
-        if not q:
-            return _page("/", "Search", form + "<p class=muted>Searches by keyword and, when Ollama is running, by meaning too. "
-                                               "Every note is searchable, private folders included; nothing leaves this computer.</p>")
         index = SqliteIndex(str(db), readonly=True)
         try:
-            hits, mode, _ = search(index, q, POOL, embed=ollama_embedder(self.ollama_url, self.embed_model, timeout=15),
-                                   tags=tags, folder=folder, marks=(MARK_ON, MARK_OFF))
+            if q:
+                hits, mode, _ = search(index, q, POOL, embed=ollama_embedder(self.ollama_url, self.embed_model, timeout=15),
+                                       tags=tags, folder=folder, marks=(MARK_ON, MARK_OFF))
+            else:
+                hits, mode = browse(index, tags, folder), ""
             tags_of = {p: {normalize_tag(t) for t in raw.split()} - {""} for p, raw in index.db.execute("select path, tags from fts")}
         finally:
             index.db.close()
@@ -186,7 +187,7 @@ class App:
 
         tag_n = Counter(t for h in hits for t in with_parents(tags_of.get(h.path, set())) if t not in tags)
         folder_n = Counter(h.path.split("/", 1)[0] if "/" in h.path else "." for h in hits)
-        via_n = Counter(h.via for h in hits)
+        via_n = Counter(h.via for h in hits if h.via)
         shown = [h for h in hits if not via or h.via == via]
         pages = max(1, -(-len(shown) // PAGE_SIZE))
         page = min(page, pages)
@@ -208,15 +209,15 @@ class App:
             chips += f'<a class=chip href="{e(link(folder="", page=1))}">{e("(vault root)" if folder == "." else folder + "/")} ×</a>'
         if via:
             chips += f'<a class=chip href="{e(link(via="", page=1))}">matched by {e(VIA.get(via, via))} ×</a>'
-        how = ("keyword and meaning" if mode == "hybrid" else
+        how = ("" if not q else "keyword and meaning" if mode == "hybrid" else
                f"keyword only <span class=muted>({e(mode.removeprefix('keyword: '))}; start Ollama to search by meaning too)</span>")
         vault = Path(self.settings().get("vault", "")).name
         results = []
         for h in shown[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]:
             href = f"obsidian://open?vault={quote(vault)}&file={quote(h.path.removesuffix('.md'))}" if vault else "#"
             snippet = e(h.snippet).replace(MARK_ON, "<mark>").replace(MARK_OFF, "</mark>")
-            results.append(f"<div class=hit><a class=t href='{e(href)}'>{e(h.title)}</a><span class=badge>{VIA.get(h.via, h.via)}</span>"
-                           f"<span class=badge>{h.score:.2f}</span><div class=p>{e(h.path)}</div>"
+            badges = f"<span class=badge>{VIA.get(h.via, h.via)}</span><span class=badge>{h.score:.2f}</span>" if h.via else ""
+            results.append(f"<div class=hit><a class=t href='{e(href)}'>{e(h.title)}</a>{badges}<div class=p>{e(h.path)}</div>"
                            + (f"<div class=s>{snippet}</div>" if snippet else "") + "</div>")
         nav = ""
         if pages > 1:
@@ -230,11 +231,13 @@ class App:
             prev = f'<a href="{e(link(page=page - 1))}">‹ Prev</a>' if page > 1 else ""
             nxt = f'<a href="{e(link(page=page + 1))}">Next ›</a>' if page < pages else ""
             nav = f"<div class=pages>{prev}{''.join(parts)}{nxt}</div>"
-        more = f" (showing the best {POOL})" if len(hits) >= POOL else ""
-        summary = (f"<p class='small muted'>{len(shown)} result{'s' * (len(shown) != 1)}{more} · page {page} of {pages} · searched by {how}</p>"
-                   if shown else f"<p>No notes match. <span class='small muted'>Searched by {how}.</span></p>")
+        more = f" (showing the best {POOL})" if q and len(hits) >= POOL else ""
+        noun = "result" if q else "note"
+        searched = f" · searched by {how}" if q else ""
+        summary = (f"<p class='small muted'>{len(shown)} {noun}{'s' * (len(shown) != 1)}{more} · page {page} of {pages}{searched}</p>"
+                   if shown else "<p>No notes match." + (f" <span class='small muted'>Searched by {how}.</span>" if q else "") + "</p>")
         body = form + chips + f"<div class=layout><aside class=facets>{facets}</aside><section>{summary}{''.join(results)}{nav}</section></div>"
-        return _page("/", f"{q} – Search", body)
+        return _page("/", f"{q} – Search" if q else "Search", body)
 
     # --- Observability --------------------------------------------------------------------------------------------------
 
