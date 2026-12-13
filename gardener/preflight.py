@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from .llm import DEFAULT_MODEL
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
-from .paths import vault_arg
+from .paths import anthropic_auth, home, vault_arg
 
 from .paths import HOME
 from .privacy import unmatched
@@ -113,11 +113,11 @@ def check_anthropic(model: str, client=None) -> Check:
     try:
         if client is None:
             import anthropic
-            client = anthropic.Anthropic(timeout=10)
+            client = anthropic.Anthropic(timeout=10, **anthropic_auth())
         client.models.retrieve(model)  # metadata only: free, sends no vault content
         return Check("anthropic", OK, f"authenticated, {model} available")
     except Exception as e:
-        return Check("anthropic", FAIL, f"{type(e).__name__}: {str(e)[:120]}; try `ant auth login`")
+        return Check("anthropic", FAIL, f"{type(e).__name__}: {str(e)[:120]}; try `ant auth login`, or put an API key in {home() / 'anthropic_api_key'}")
 
 
 async def check_temporal(address: str, queues: list[str], namespace: str = "default", client=None) -> list[Check]:

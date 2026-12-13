@@ -1,7 +1,9 @@
 """Where Gardener keeps its files, and which vault to use when none is given.
 
   GARDENER_HOME   state directory (index, decisions, snapshots, logs, config.json); default ~/.gardener
-  GARDENER_VAULT  the vault; else the `vault` key of <home>/config.json (written by `gardener init`)"""
+  GARDENER_VAULT  the vault; else the `vault` key of <home>/config.json (written by `gardener init`)
+
+<home>/anthropic_api_key, if present, holds the Anthropic API key."""
 from __future__ import annotations
 import argparse, json, os
 from pathlib import Path
@@ -36,6 +38,18 @@ def vault_default() -> str | None:
         return json.loads(f.read_text()).get("vault") or None
     except (OSError, ValueError):
         return None
+
+
+def anthropic_auth() -> dict[str, str]:
+    """Keyword arguments for `anthropic.Anthropic()`. A background service inherits no shell environment, so the key can also live in
+    <home>/anthropic_api_key. ANTHROPIC_API_KEY wins; with neither, the SDK finds an `ant auth login` profile itself."""
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return {}
+    try:
+        key = (home() / "anthropic_api_key").read_text().strip()
+    except FileNotFoundError:
+        return {}
+    return {"api_key": key} if key else {}
 
 
 def _vault(value: str) -> str:

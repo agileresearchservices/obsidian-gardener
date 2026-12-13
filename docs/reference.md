@@ -83,8 +83,8 @@ so notes without tags score exactly as before. Tagging more notes (the `tags` jo
 (50% price, usually done within an hour, 24h max) with a request per source note; the workflow polls on durable timers
 (`batch_poll_minutes`) and gives up (and cancels the batch) after `batch_max_wait_hours`.
 Proposals need a judged value >= `llm_min_value` (default 4 of 5) to survive. Run a worker that holds credentials:
-`gardener worker` (the default role also serves the LLM queue). Credentials: `ANTHROPIC_API_KEY`
-or `ant auth login`. Per note, only titles, tags and the first 700 chars of each note are sent; a failed, refused or
+`gardener worker` (the default role also serves the LLM queue). Credentials, first found wins: `ANTHROPIC_API_KEY`,
+`~/.gardener/anthropic_api_key` (the key and nothing else), an `ant auth login` profile. Per note, only titles, tags and the first 700 chars of each note are sent; a failed, refused or
 expired request keeps that note's heuristic proposals tagged "(unjudged)", which are never applied and are judged again next run. Empty
 `llm_model` keeps everything local, so no links are applied. A link Claude does not keep is not planned again for 90 days.
 The verdict cache (`~/.gardener/verdicts.db`) remembers every judged (source, candidate) pair, kept or

@@ -12,6 +12,7 @@ The first release.
 - One `gardener` command: `init`, `doctor`, `status`, `up`, `run`, `history`, `undo`, `schedule`, `service`, `demo`.
 - Jobs for missing frontmatter, tags learned from your own vault, duplicate-tag merges, loose-note triage into your folders, related-note links, and
   propagation of changed decisions into affected notes.
+- The Anthropic API key can be kept in `~/.gardener/anthropic_api_key`, which background services can read.
 - No approvals: each run applies what passes a fixed rule (per-action confidence floors and safety conditions) and logs the rest. `--preview` and
   `"automation": "off"` write nothing.
 - Each change is made once: what was applied or undone is not applied again until `gardener history release`, so reverting by hand sticks.

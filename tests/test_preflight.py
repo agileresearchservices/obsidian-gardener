@@ -2,7 +2,7 @@ import asyncio
 import pytest
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
-from gardener import preflight as pf
+from gardener import paths, preflight as pf
 from gardener.workflows import SLOW_QUEUE, WRITE_QUEUE, ReorgPlanWorkflow
 
 
@@ -62,3 +62,15 @@ def test_doctor_names_settings_that_no_longer_do_anything():
     got = pf.check_config({"auto_approve": ["move"], "slack_channel": "C1", "reject_expired": False, "no_llm_folders": []})
     assert got[0].level == pf.WARN and "auto_approve" in got[0].detail and "slack_channel" in got[0].detail and "reject_expired" not in got[0].detail
     assert pf.check_config({"actions": [], "min_confidence": {}, "automation": "off"}) == []
+
+
+def test_api_key_comes_from_the_environment_then_a_private_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "HOME", str(tmp_path))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert paths.anthropic_auth() == {}                      # no file: the SDK looks for an `ant auth login` profile
+    (tmp_path / "anthropic_api_key").write_text("\n")
+    assert paths.anthropic_auth() == {}
+    (tmp_path / "anthropic_api_key").write_text("from-file\n")
+    assert paths.anthropic_auth() == {"api_key": "from-file"}
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "from-env")
+    assert paths.anthropic_auth() == {}                      # the SDK reads the environment itself

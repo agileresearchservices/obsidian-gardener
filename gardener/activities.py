@@ -11,6 +11,7 @@ from .frontmatter import apply_set_frontmatter, plan_frontmatter, spare_commente
 from .tagging import apply_add_tag, apply_rename_tag, parse_taxonomy, plan_tags
 from .decisions import DecisionStore, drop_rejected, keys
 from .privacy import is_private, sendable_links
+from .paths import anthropic_auth
 from .paths_guard import safe_path
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, change_hash, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
@@ -297,7 +298,7 @@ def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, ol
 
 def _anthropic():
     import anthropic
-    return anthropic.Anthropic()  # ANTHROPIC_API_KEY or `ant auth login`
+    return anthropic.Anthropic(**anthropic_auth())
 
 
 @activity.defn
