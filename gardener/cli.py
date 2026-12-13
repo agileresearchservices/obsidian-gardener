@@ -21,7 +21,7 @@ from . import paths, plugins
 
 
 QUICKSTART = """next:
-  gardener setup                           # guided: sign-ins, background services, jobs
+  gardener setup                           # guided: asks a few questions, then everything runs
   or by hand:
   gardener up                              # terminal 1: Temporal and the worker
   gardener run frontmatter --preview       # terminal 2: what would it do? (also: tags, reorg)
