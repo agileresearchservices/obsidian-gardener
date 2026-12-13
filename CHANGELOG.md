@@ -15,6 +15,7 @@ The first release.
 - `install.sh` installs Gardener and whatever it is missing on macOS or Linux; it is safe to run again and has `--dry-run`.
 - Every dependency is pinned to an exact version.
 - `gardener schedule install` creates the schedules enabled (`links` and `propagate` only if Claude works); `--paused` turns that off.
+- `gardener demo` is now an end-to-end test: all five jobs, with Claude, and a pass/fail list (`--offline` leaves Claude out).
 - The worker log gets one line per run: the job and how many notes were checked, applied and skipped.
 - The Anthropic API key can be kept in `~/.gardener/anthropic_api_key`, which background services can read.
 - No approvals: each run applies what passes a fixed rule (per-action confidence floors and safety conditions) and logs the rest. `--preview` and

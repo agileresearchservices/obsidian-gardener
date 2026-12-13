@@ -1,6 +1,6 @@
 # Obsidian Gardener: reference
 
-The full reference. New here? Start with the [README](../README.md) and `gardener demo`. `gardener --help` lists the commands.
+The full reference. New here? Start with the [README](../README.md) and `gardener demo --offline`. `gardener --help` lists the commands.
 
 Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Five jobs plan changes and apply what passes a fixed rule (see
 [What gets applied](#what-gets-applied)); nobody is asked. Every apply is snapshotted first.

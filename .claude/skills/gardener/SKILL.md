@@ -8,7 +8,7 @@ Gardener changes notes by itself, by rule. Anything that makes it run for real c
 
 ## Safe to run (read-only, or only on a throwaway vault)
 - `gardener --version`, `gardener doctor`, `gardener status`
-- `gardener demo` (builds its own sample vault and deletes it)
+- `gardener demo --offline` (builds its own sample vault and deletes it; without `--offline` it sends the made-up sample notes to Claude)
 - `gardener history log`, `gardener history why <id or note>`, `gardener history skipped`, `gardener undo --list`
 - `gardener run tags|frontmatter|reorg|links --preview` (writes nothing to the vault; needs `gardener up` running). Without `--llm` it calls no API.
 
@@ -27,5 +27,5 @@ Do not open or quote notes in the user's private folders. When reporting a probl
 `sh install.sh --dry-run` shows what would be installed and changes nothing; `sh install.sh` installs programs on the user's machine, so ask first.
 
 ## Order for a first run
-`gardener demo`, then `gardener init --vault <path> --private <folder>`, then in one terminal `gardener up` and in another
+`gardener demo --offline`, then `gardener init --vault <path> --private <folder>`, then in one terminal `gardener up` and in another
 `gardener run frontmatter --preview`. Details: README and `docs/reference.md`.

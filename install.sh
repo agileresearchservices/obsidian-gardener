@@ -122,7 +122,7 @@ main() {
     esac
     if [ -n "$dry" ]; then say "Dry run: nothing was changed."; else
         say "Done. Next:"
-        say "  gardener demo                        try it on a throwaway vault"
+        say "  gardener demo --offline              try it on a throwaway vault"
         say "  gardener init --vault ~/Vault --private Taxes    then point it at yours, naming folders to keep private"
         say "  Claude is optional: $REPO#add-claude-optional"
     fi
