@@ -1,54 +1,62 @@
-"""gardener setup                 guided set-up: asks about each choice, signs you in, starts everything; safe to run again
-gardener uninstall             guided removal: shows what it found and asks first; your vault is never deleted
-gardener plugin list | add NAME | remove NAME      optional features: ui, wispr
+"""gardener setup        guided set-up: asks about each choice, signs you in, starts everything. Run it again to change something
+gardener uninstall    guided removal: shows what it found and asks first. Your vault and notes stay
 
-Every question shows its default in capitals or brackets; Enter takes it."""
+Every question shows its default in capitals or brackets, and Enter takes it. On a later run, Enter changes nothing."""
 from __future__ import annotations
-import argparse, asyncio, getpass, json, os, shutil, socket, sqlite3, subprocess, sys, time
+import argparse, asyncio, contextlib, getpass, json, os, shutil, socket, sqlite3, subprocess, sys, time
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import paths, plugins, preflight, schedule, service
+from . import paths, plugins, preflight, record, schedule, service
 from .llm import DEFAULT_MODEL
-from .privacy import find_entry
 from .rawio import write_atomic
+from .settings import claude_allowed
 from .snapshot import vault_lock
 
-TEMPORAL_UI = "http://localhost:8233"
 EMBED_MODEL = "nomic-embed-text"
-OPTIONAL = {"ui": "a web page to search your notes and watch the jobs", "wispr": "import your Wispr Flow meetings"}
-SECRETS = ("anthropic_api_key", "wispr_token.json")
+OLLAMA_URL, OLLAMA_PORT = "http://localhost:11434", 11434
+UI_ADDRESS = "http://127.0.0.1:8765"
+SECRETS = ("anthropic_api_key", "wispr_token.json")     # deleted by uninstall, never backed up
+# The optional plugins in plugins/ (a test keeps the two equal): what each is for, its sign-in and sign-out, and its services.
+CATALOGUE = {
+    "ui": {"what": "a web page to search your notes and watch the jobs", "services": ["ui"]},
+    "wispr": {"what": "import your Wispr Flow meetings as notes (titles, attendees and summaries go to Claude to pick a folder)",
+              "login": ["wispr", "login"], "logout": ["wispr", "logout"], "services": []},
+}
 JOBS = {"gardener-frontmatter": "add missing frontmatter (daily)", "gardener-tags": "tag untagged notes (daily)",
         "gardener-reorg": "file loose notes into folders, using Folder Rules.md (daily)",
         "gardener-links": "add links between related notes (weekly, Claude)",
         "gardener-propagate": "carry updates from new notes to the notes they concern (every 30 min, Claude)"}
+EXTRAS = {"watcher": ("watcher", "File a loose note soon after it arrives, instead of once a day?", True),   # name, question,
+          "keepawake": ("keep awake", "Keep the Mac awake while plugged in, so scheduled jobs run?", False)}  # first-run default
+BREW = {"temporal": "the Temporal CLI", "ollama": "Ollama", "anthropics/tap/ant": "the Claude sign-in tool `ant`"}
+CLAUDE_TEXT = ("Claude finds links and carries updates between notes, and files imported meetings. With Claude on, any note in your\n"
+               "vault can be sent to the Anthropic API, billed to your Claude Console account. The only control is turning Claude on\n"
+               "or off here. Everything else works without it.")
 
 
 class Stop(Exception):
-    """The person said no, or a step that everything else needs failed."""
+    """A step that everything else needs failed, or the person said no."""
+
+
+class Left(Stop):
+    """The person left part-way (Ctrl-C, or the end of the input)."""
 
 
 class Ask:
-    def __init__(self, assume: bool = False):
-        self.assume = assume
-
     def _read(self, prompt: str) -> str:
         try:
             return input(prompt).strip()
         except (EOFError, KeyboardInterrupt):
             print()
-            raise Stop("stopped; run the same command again to carry on") from None
+            raise Left("left part-way; run the same command again to carry on") from None
 
     def text(self, question: str, default: str = "") -> str:
-        if self.assume:
-            return default
         return self._read(f"{question}{f' [{default}]' if default else ''}: ") or default
 
     def yes(self, question: str, default: bool = True) -> bool:
-        if self.assume:
-            return default
         while True:
             a = self._read(f"{question} [{'Y/n' if default else 'y/N'}]: ").lower()
             if not a:
@@ -57,14 +65,11 @@ class Ask:
                 return a[0] == "y"
 
     def pick(self, question: str, items: list[str], chosen: list[int]) -> list[int]:
-        """Numbers from a printed list: "1,3", "all" or "none". Returns indexes."""
-        if self.assume:
-            return chosen
-        shown = ",".join(str(i + 1) for i in chosen) or "none"
+        """Numbers from a printed list: "1,3", "all" or "none". Returns indexes; Enter keeps `chosen`."""
         for i, item in enumerate(items):
             print(f"  {i + 1}. {item}")
         while True:
-            a = self.text(question, shown).lower().replace(" ", "")
+            a = self.text(question, ",".join(str(i + 1) for i in chosen) or "none").lower().replace(" ", "")
             if a in ("none", "all"):
                 return [] if a == "none" else list(range(len(items)))
             parts = a.split(",")
@@ -73,11 +78,11 @@ class Ask:
             print(f"  numbers from 1 to {len(items)}, separated by commas; or all, or none")
 
 
-def _run(cmd: list[str], quiet: bool = False) -> bool:
+def _run(cmd: list[str], quiet: bool = False, env: dict | None = None) -> bool:
     if not quiet:
         print("  + " + " ".join(cmd))
     try:
-        return subprocess.run(cmd, capture_output=quiet).returncode == 0
+        return subprocess.run(cmd, capture_output=quiet, env={**os.environ, **env} if env else None).returncode == 0
     except OSError as e:
         print(f"  could not run {cmd[0]}: {e}")
         return False
@@ -97,24 +102,69 @@ def _wait(port: int, seconds: int = 30) -> bool:
     return False
 
 
+def _temporal_up() -> bool:
+    """Whether Gardener's Temporal server (or the one TEMPORAL_ADDRESS names) answers."""
+    host, _, port = paths.temporal_address().rpartition(":")
+    try:
+        with socket.create_connection((host or "localhost", int(port)), timeout=0.5):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def _async(make, what: str):
+    try:
+        return asyncio.run(make())
+    except Exception as e:  # noqa: BLE001 - said in words; running setup again carries on
+        print(f"  could not {what} ({type(e).__name__}: {e}); run setup again once Temporal is up")
+        return None
+
+
+async def _states_now() -> dict[str, bool]:
+    return await schedule.schedule_states(await schedule._client())
+
+
+def _states() -> dict[str, bool] | None:
+    """{schedule: paused} for Gardener's schedules, or None when Temporal is not running."""
+    return _async(_states_now, "read the jobs") if _temporal_up() else None
+
+
 def _title(n: int, of: int, text: str) -> None:
     print(f"\n[{n}/{of}] {text}")
 
 
 def _config() -> dict:
     f = paths.home() / "config.json"
-    return json.loads(f.read_text()) if f.exists() else {}
+    try:
+        return json.loads(f.read_text()) if f.exists() else {}
+    except ValueError:
+        raise Stop(f"{f} is not valid JSON: fix it, then run setup again") from None
 
 
-def _save(conf: dict) -> None:
+def _update(**values) -> None:
+    """Set these settings and keep every other one. config.json is not rewritten when nothing changes."""
+    conf = _config()
+    if {**conf, **values} == conf:
+        return
     paths.secure_home(create=True)
-    write_atomic(paths.home() / "config.json", (json.dumps(conf, indent=2) + "\n").encode())
+    write_atomic(paths.home() / "config.json", (json.dumps({**conf, **values}, indent=2) + "\n").encode())
+
+
+def _brew(formula: str) -> bool:
+    """Install a Homebrew formula and record it, so that uninstall can offer to remove it. One already there is never recorded."""
+    if _run(["brew", "list", "--formula", formula], quiet=True):
+        print(f"  {formula} is installed with Homebrew but not on your PATH: `brew link {formula}`, then run setup again")
+        return False
+    if not _run(["brew", "install", formula]):
+        return False
+    record.add("brew", formula)
+    return True
 
 
 # ---------------------------------------------------------------- plugins
 
 def plugin_source(name: str) -> str | None:
-    """Where to install an optional plugin from: the same place this Gardener came from."""
+    """Where to install a plugin from: the same place, and the same commit, this Gardener came from."""
     try:
         text = metadata.distribution("obsidian-gardener").read_text("direct_url.json")
     except metadata.PackageNotFoundError:
@@ -123,67 +173,104 @@ def plugin_source(name: str) -> str | None:
         return None
     info = json.loads(text)
     url = info.get("url", "")
+    if vcs := info.get("vcs_info"):
+        ref = vcs.get("commit_id") or vcs.get("requested_revision")
+        return f"{vcs['vcs']}+{url}" + (f"@{ref}" if ref else "") + f"#subdirectory=plugins/{name}"
     if url.startswith("file:"):
         folder = Path(unquote(urlparse(url).path)) / "plugins" / name
         return str(folder) if (folder / "pyproject.toml").is_file() else None
-    if vcs := info.get("vcs_info"):
-        ref = vcs.get("requested_revision") or vcs.get("commit_id")
-        return f"{vcs['vcs']}+{url}@{ref}#subdirectory=plugins/{name}"
     return None
 
 
-def _in_pipx() -> bool:
-    return (Path(sys.prefix) / "pipx_metadata.json").is_file() and bool(shutil.which("pipx"))
+def _installer() -> str | None:
+    """pipx for a pipx install (its environments may have no pip of their own), else pip; None if pipx is needed but missing."""
+    if (Path(sys.prefix) / "pipx_metadata.json").is_file():
+        return "pipx" if shutil.which("pipx") else None
+    return "pip"
+
+
+def _plugins_on() -> set[str]:
+    on = set(plugins.configured()) & set(CATALOGUE)
+    if sys.platform == "darwin" and "ui" in service.managed():   # a web page service from before the page was a plugin
+        on.add("ui")
+    return on
 
 
 def add_plugin(name: str) -> bool:
     if name not in plugins.installed():
-        source = plugin_source(name)
-        if not source:
-            print(f"  cannot tell where to get the {name} plugin: from a clone of the repository, run `pip install plugins/{name}` "
-                  "in the environment Gardener is installed in")
+        source, tool = plugin_source(name), _installer()
+        if not source or not tool:
+            print(f"  cannot install the {name} plugin from here. From a clone of the repository run "
+                  f"`pipx inject obsidian-gardener ./plugins/{name}` (or, in a virtual environment, `pip install ./plugins/{name}`), "
+                  "then run setup again")
             return False
-        cmd = ["pipx", "inject", "--force", Path(sys.prefix).name, source] if _in_pipx() else [sys.executable, "-m", "pip", "install", source]
-        if not _run(cmd):
+        if not _run(["pipx", "inject", "--force", Path(sys.prefix).name, source] if tool == "pipx"
+                    else [sys.executable, "-m", "pip", "install", source]):
+            print(f"  the {name} plugin did not install (see above)")
             return False
-    if name == "ui":   # nothing to sign in to: installing it is choosing it. wispr is turned on by its sign-in
-        plugins.set_enabled(name, True)
+    if name == "ui" and "ui" not in plugins.configured():   # nothing to sign in to: choosing it turns it on. wispr: its sign-in does
+        plugins.set_enabled("ui", True)
     return True
 
 
 def remove_plugin(name: str) -> None:
-    if name == "wispr" and name in plugins.installed():
-        _run([sys.executable, "-m", "gardener.cli", "wispr", "logout"])
-    if name == "ui" and sys.platform == "darwin":
-        service.uninstall(["ui"])
-    plugins.set_enabled(name, False)
+    info = CATALOGUE[name]
+    if info.get("logout") and name in plugins.installed():
+        _run([sys.executable, "-m", "gardener.cli", *info["logout"]])
+    if sys.platform == "darwin" and (running := [s for s in info["services"] if s in service.managed()]):
+        service.uninstall(running)
+    if name in plugins.configured():
+        plugins.set_enabled(name, False)
     if name in plugins.installed():
-        _run(["pipx", "uninject", Path(sys.prefix).name, f"gardener-{name}"] if _in_pipx()
-             else [sys.executable, "-m", "pip", "uninstall", "-y", f"gardener-{name}"])
+        tool = _installer()
+        if tool:
+            _run(["pipx", "uninject", Path(sys.prefix).name, f"gardener-{name}"] if tool == "pipx"
+                 else [sys.executable, "-m", "pip", "uninstall", "-y", f"gardener-{name}"])
 
 
-def plugin_command(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog="gardener plugin", description="Optional features.")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("list")
-    for c in ("add", "remove"):
-        sub.add_parser(c).add_argument("name", choices=sorted(OPTIONAL))
-    a = ap.parse_args(argv)
-    if a.cmd == "list":
-        have, on = plugins.installed(), plugins.configured()
-        for name, what in OPTIONAL.items():
-            print(f"{name:8} {'on' if name in on else 'installed' if name in have else 'not installed':14} {what}")
-        return 0
-    if a.cmd == "remove":
-        remove_plugin(a.name)
-        return 0
-    if not add_plugin(a.name):
-        return 1
-    print(f"{a.name} added. " + ("Next: `gardener wispr login`" if a.name == "wispr" else "Start it with `gardener setup`, or `gardener ui`."))
-    return 0
+def _plugin_ok(name: str) -> bool:
+    """Turned on, and its own check (a sign-in, say) passes."""
+    try:
+        p = plugins.installed()[name].load()
+        checks = p.checks(str(paths.home())) if p.checks else []
+    except Exception:  # noqa: BLE001 - a plugin that cannot be loaded is not OK
+        return False
+    return name in plugins.configured() and all(c.level == preflight.OK for c in checks)
 
 
-# ---------------------------------------------------------------- setup
+def _plugins(ask: Ask, first: bool) -> set[str]:
+    """Tick to add, untick to remove (asked again first). Returns the plugins just added, to sign in to."""
+    on, have, names = _plugins_on(), plugins.installed(), list(CATALOGUE)
+    state = lambda n: "on" if n in on else "installed, off" if n in have else "not installed"
+    picked = {names[i] for i in ask.pick("Which plugins? (numbers, all or none)", [f"{n}: {CATALOGUE[n]['what']} ({state(n)})" for n in names],
+                                         [] if first else [i for i, n in enumerate(names) if n in on])}
+    added = set()
+    for n in names:
+        if n in picked and n not in on:
+            if add_plugin(n):
+                added.add(n)
+        elif n in on and n not in picked and ask.yes(f"Remove the {n} plugin? It signs out, stops its service and uninstalls it", False):
+            remove_plugin(n)
+    return added
+
+
+def _sign_ins(ask: Ask, added: set[str]) -> None:
+    """Only a plugin just added, or one whose check fails, is offered a sign-in: signing in again can repeat work (an import)."""
+    offered = False
+    for n in sorted(_plugins_on() | added):
+        login = CATALOGUE.get(n, {}).get("login")
+        if not login or (n not in added and _plugin_ok(n)):
+            continue
+        offered = True
+        if ask.yes(f"Sign in to {n} now (opens your browser)?", n in added):
+            _run([sys.executable, "-m", "gardener.cli", *login])
+        else:
+            print(f"  later: `gardener {' '.join(login)}`")
+    if not offered:
+        print("nothing to sign in to")
+
+
+# ---------------------------------------------------------------- setup steps
 
 def known_vaults() -> list[str]:
     """The vaults Obsidian has opened on this computer, so nobody has to type a path."""
@@ -199,7 +286,7 @@ def known_vaults() -> list[str]:
 
 def _vault(ask: Ask) -> Path:
     found = known_vaults()
-    default = _config().get("vault") or (found[0] if found else "")
+    default = found[0] if found else ""
     if len(found) > 1:
         print("Obsidian knows these vaults:")
         for i, v in enumerate(found):
@@ -214,17 +301,6 @@ def _vault(ask: Ask) -> Path:
         print("  that is not a folder")
 
 
-def _private(ask: Ask, vault: Path, conf: dict) -> None:
-    print("Notes in a private folder are never sent to Claude and never changed.")
-    folders = sorted(p.name for p in vault.iterdir() if p.is_dir() and not p.name.startswith("."))
-    current = conf.get("no_llm_folders", [])
-    chosen = {find_entry(str(vault), e) for e in current}
-    nested = [e for e in current if find_entry(str(vault), e) not in folders]   # deeper paths, or gone: kept as they are
-    picked = ask.pick("Which folders are private?", folders, [i for i, f in enumerate(folders) if f in chosen]) if folders else []
-    conf["no_llm_folders"] = sorted({*(folders[i] for i in picked), *nested})
-    print(f"  private: {', '.join(conf['no_llm_folders']) or 'none'}")
-
-
 def _rules(ask: Ask, vault: Path) -> None:
     if (vault / "Folder Rules.md").exists():
         print("Folder Rules.md is there: filing loose notes will use it.")
@@ -234,24 +310,61 @@ def _rules(ask: Ask, vault: Path) -> None:
         print("  created: edit it to the folders loose notes may be moved into")
 
 
-def _claude(ask: Ask) -> bool:
-    print("Claude finds links and carries updates between notes, and files imported meetings. Excerpts of notes outside your\n"
-          "private folders are sent to the Anthropic API, billed to your Claude Console account. Everything else works without it.")
-    check = preflight.check_anthropic(DEFAULT_MODEL)
-    if check.level == preflight.OK:
-        print(f"  already signed in ({check.detail})")
-        return True
-    if ask.assume:
-        print("  not signed in; run `gardener setup` without --yes, or `ant auth login`")
-        return False
-    print("  1. sign in through your browser (no key to copy)\n  2. paste an API key\n  3. skip for now")
+def _ollama_app() -> Path | None:
+    for folder in (Path("/Applications"), Path.home() / "Applications"):
+        if (folder / "Ollama.app").is_dir():
+            return folder / "Ollama.app"
+    return None
+
+
+def _ollama_exe() -> str | None:
+    app = _ollama_app()
+    inside = app / "Contents/Resources/ollama" if app else None
+    return shutil.which("ollama") or (str(inside) if inside and inside.exists() else None)
+
+
+def _start_ollama(ask: Ask) -> None:
+    """An Ollama app is opened (no service, no Homebrew); otherwise Gardener serves Ollama itself."""
+    if app := _ollama_app():
+        print("  opening the Ollama app")
+        _run(["open", "-a", str(app)])
+        if not _wait(OLLAMA_PORT, 60):
+            raise Stop("Ollama did not start: open the Ollama app, then run setup again")
+        return
+    if not _ollama_exe() and not (shutil.which("brew") and ask.yes("Ollama is missing. Install it with Homebrew?") and _brew("ollama")):
+        raise Stop("install Ollama (https://ollama.com/download), then run setup again")
+    if sys.platform != "darwin":
+        raise Stop("start Ollama (`ollama serve`), then run setup again")
+    if service.install(["ollama"], paths.home()) or not _wait(OLLAMA_PORT):
+        raise Stop(f"Ollama did not start; see {paths.home() / 'logs' / 'ollama.log'}")
+
+
+def _search(ask: Ask) -> None:
+    """Ollama and its embedding model are required. One already there is used as it is."""
+    print(f"Gardener reads your notes with Ollama ({EMBED_MODEL}), on this computer. It is required.")
+    if preflight.check_ollama(OLLAMA_URL, EMBED_MODEL).level == preflight.OK:
+        print("  ready")
+        return
+    if not _listening(OLLAMA_PORT):
+        _start_ollama(ask)
+        if preflight.check_ollama(OLLAMA_URL, EMBED_MODEL).level == preflight.OK:
+            print("  ready")
+            return
+    print("  getting the model (about 300 MB)")
+    if not _run([_ollama_exe() or "ollama", "pull", EMBED_MODEL]):
+        raise Stop(f"the model did not download; check your connection and run setup again (or `ollama pull {EMBED_MODEL}`)")
+    record.add("model", EMBED_MODEL)
+    print("  ready")
+
+
+def _sign_in(ask: Ask) -> bool:
+    print("  1. sign in through your browser (no key to copy)\n  2. paste an API key\n  3. not now")
     choice = ask.text("How?", "1")
     if choice == "1":
-        if not shutil.which("ant"):
-            if not (shutil.which("brew") and ask.yes("The sign-in tool `ant` is missing. Install it with Homebrew?")
-                    and _run(["brew", "install", "anthropics/tap/ant"])):
-                print("  install it (https://platform.claude.com/docs/en/cli-sdks-libraries/cli), then run setup again")
-                return False
+        if not shutil.which("ant") and not (shutil.which("brew") and ask.yes("The sign-in tool `ant` is missing. Install it with Homebrew?")
+                                            and _brew("anthropics/tap/ant")):
+            print("  install it (https://platform.claude.com/docs/en/cli-sdks-libraries/cli), then run setup again")
+            return False
         _run(["ant", "auth", "login"])
     elif choice == "2":
         try:
@@ -271,215 +384,401 @@ def _claude(ask: Ask) -> bool:
     return check.level == preflight.OK
 
 
-def _search(ask: Ask) -> None:
-    """Ollama and its embedding model are required: search by meaning and similar-note evidence come from them."""
-    print(f"Gardener reads your notes with Ollama ({EMBED_MODEL}), on this computer. It is required.")
-    if preflight.check_ollama("http://localhost:11434", EMBED_MODEL).level != preflight.OK:
-        if not shutil.which("ollama") and not (shutil.which("brew") and ask.yes("Ollama is missing. Install it with Homebrew?")
-                                               and _run(["brew", "install", "ollama"])):
-            raise Stop("install Ollama (https://ollama.com), then run setup again")
-        if not _listening(11434):
-            if sys.platform != "darwin":
-                raise Stop("start Ollama (`ollama serve`), then run setup again")
-            if service.install(["ollama"], paths.home()) or not _wait(11434):
-                raise Stop(f"Ollama did not start; see {paths.home() / 'logs' / 'ollama.log'}")
-        print("  getting the model (about 300 MB)")
-        if not _run(["ollama", "pull", EMBED_MODEL]):
-            raise Stop(f"the model did not download; check your connection and run setup again (or `ollama pull {EMBED_MODEL}`)")
-    print("  ready")
-    if sys.platform == "darwin" and _listening(11434) and "ollama" not in service.managed():
-        print("  note: an Ollama you started yourself is serving. So that it is back after a restart, set the app to open at login,\n"
-              "  or quit it and run `gardener service install --only ollama`.")
+def _pause_claude_jobs() -> None:
+    states = _states() or {}
+    if names := [n for n, paused in states.items() if n in schedule.PLANS and schedule.PLANS[n][2] and not paused]:
+        _async(lambda: schedule.set_paused(names, True), "pause the Claude jobs")
 
 
-def _services(ask: Ask, vault: Path, ui: bool) -> None:
+def _claude(ask: Ask) -> tuple[bool, bool]:
+    """Claude is used only after an explicit yes, recorded in config.json; a sign-in alone does not turn it on. (before, after)"""
+    before = claude_allowed(paths.home())
+    print(CLAUDE_TEXT + f"\n  now: {'on' if before else 'off'}")
+    if not ask.yes("Use Claude?", before):
+        if before:
+            _update(claude=False)
+            _pause_claude_jobs()
+            print("  Claude is off: nothing is sent, and the Claude jobs are paused. Your sign-in stays (`ant auth logout` removes it).")
+        return before, False
+    if preflight.check_anthropic(DEFAULT_MODEL).level == preflight.OK:
+        print("  signed in")
+    elif not _sign_in(ask):
+        if not before:
+            print("  Claude stays off until a sign-in works: run setup again")
+            return before, False
+        print("  the sign-in does not work now: Claude stays on, and its jobs fail until it does. Run setup again to sign in.")
+    if not before:
+        _update(claude=True)
+        print("  Claude is on")
+    return before, True
+
+
+def _claude_question(ask: Ask, conf: dict) -> None:
+    """Asked once, of an install from before Claude was a setting of its own."""
+    if "claude" in conf:
+        return
+    if conf.get("no_llm_folders"):
+        print("\nPrivate folders are no longer a setting: with Claude on, any note can be sent to the Anthropic API.")
+        default = False
+    else:
+        states = _states() or {}
+        if not any(n in states and not states[n] for n, (_, _, llm) in schedule.PLANS.items() if llm):
+            return
+        print("\nClaude is now a setting of its own, and your Claude jobs are on.")
+        default = True
+    print(CLAUDE_TEXT)
+    on = ask.yes("Use Claude?", default)
+    _update(claude=on)
+    if not on:
+        _pause_claude_jobs()
+
+
+def _services(ask: Ask, vault: Path, first: bool, questions: bool = True) -> None:
     if sys.platform != "darwin":
         print("Background services are macOS only. Run `gardener up` under your own service manager, then run setup again\n"
-              "to install the schedules.")
+              "to schedule the jobs.")
         return
-    wanted = ["worker", *(["ui"] if ui else [])]
-    extras = {"watcher": ("File a loose note soon after it arrives, instead of once a day?", True),
-              "keepawake": ("Keep the Mac awake while plugged in, so scheduled jobs run?", False)}
-    for name, (question, default) in extras.items():
-        if ask.yes(question, name in service.managed() or (default and not ask.assume)):
+    managed = service.managed()
+    wanted = ["temporal", "worker", *(s for n in sorted(_plugins_on()) for s in CATALOGUE[n]["services"])]
+    for name, (_, question, first_default) in EXTRAS.items():
+        current = name in managed
+        if ask.yes(question, first_default if first else current) if questions else current:
             wanted.append(name)
-        elif name in service.managed():
+        elif current:
             service.uninstall([name])
-    if "ui" in service.managed() and not ui:
-        service.uninstall(["ui"])
-    if "temporal" in service.managed() or not _listening(7233):
-        wanted.insert(0, "temporal")
-    else:
-        print("  using the Temporal server already running on localhost:7233")
-    if not shutil.which("temporal"):
-        raise Stop("the Temporal CLI is missing: `brew install temporal`, then run setup again")
-    if service.install(wanted, paths.home(), str(vault)):
+    if not shutil.which("temporal") and not (shutil.which("brew") and ask.yes("The Temporal CLI is missing. Install it with Homebrew?")
+                                             and _brew("temporal")):
+        raise Stop("install the Temporal CLI (`brew install temporal`), then run setup again")
+    if "temporal" not in managed and _listening(7233):
+        print("  a Temporal server is running on port 7233: Gardener leaves it alone and runs its own")
+    if service.install(wanted, paths.home(), str(vault), service.installed_rules_note()):
         raise Stop("the services did not start; fix what is named above and run setup again")
-    if not _wait(7233):
+    if not _wait(paths.TEMPORAL_PORT):
         raise Stop(f"Temporal did not start; see {paths.home() / 'logs' / 'temporal.log'}")
 
 
-async def _apply_jobs(vault: str, names: list[str], on: list[str]) -> None:
-    await schedule.install(vault, paths.HOME)
-    if on:
-        await schedule.set_paused(on, False)
-    if off := [n for n in names if n not in on]:
-        await schedule.set_paused(off, True)
-
-
-def _jobs(ask: Ask, vault: Path, claude: bool) -> None:
-    conf = _config()
-    if ask.yes("Apply changes automatically? Each batch is snapshotted and `gardener undo` reverses it. No = only plan and log",
-               conf.get("automation") != "off"):
-        conf.pop("automation", None)
-    else:
-        conf["automation"] = "off"
-    _save(conf)
-    if not _listening(7233):
-        print("  Temporal is not running, so no jobs are scheduled yet")
+def _jobs(ask: Ask, vault: Path, claude: bool, claude_new: bool = False) -> None:
+    """Every default is the job's state now. Only a job shown and answered differently is paused or started."""
+    now = _config().get("automation", "on") != "off"
+    auto = ask.yes("Apply changes automatically? Each batch is snapshotted and `gardener undo` reverses it. No = only plan and log", now)
+    if auto != now:
+        _update(automation="on" if auto else "off")
+    if not _temporal_up():
+        print("  Temporal is not running, so the jobs are not scheduled yet: run setup again once it is")
         return
-    names = [n for n, (_, _, llm) in schedule.PLANS.items() if claude or not llm]
+    before = _states()
+    if before is None:
+        return
+    shown = [n for n, (_, _, llm) in schedule.PLANS.items() if claude or not llm]
     if not claude:
-        print("  links and propagate stay off: they need Claude")
-    default = [i for i, n in enumerate(names) if n != "gardener-reorg" or (vault / "Folder Rules.md").exists()]
-    on = [names[i] for i in ask.pick("Which jobs should run?", [JOBS.get(n, n) for n in names], default)]
-    try:
-        asyncio.run(_apply_jobs(str(vault), list(schedule.PLANS), on))
-    except RuntimeError as e:
-        print(f"  could not schedule ({e}); run setup again once Temporal is up")
+        print("  links and propagate are not shown: they need Claude")
+
+    def default(n: str) -> bool:
+        if n in before and not (claude_new and schedule.PLANS[n][2]):
+            return not before[n]
+        return n != "gardener-reorg" or (vault / "Folder Rules.md").exists()
+
+    on = {shown[i] for i in ask.pick("Which jobs should run?", [JOBS.get(n, n) for n in shown], [i for i, n in enumerate(shown) if default(n)])}
+    after = before
+    if any(n not in before for n in schedule.PLANS):
+        _async(lambda: schedule.install(str(vault), str(paths.home()), service.installed_rules_note()), "schedule the jobs")
+        after = _states() or {}
+    start = [n for n in shown if after.get(n) is True and n in on]
+    stop = [n for n in shown if after.get(n) is False and n not in on]
+    if start:
+        _async(lambda: schedule.set_paused(start, False), "start the jobs")
+    if stop:
+        _async(lambda: schedule.set_paused(stop, True), "pause the jobs")
 
 
-def _wispr(ask: Ask) -> None:
-    print("Signing in imports meetings as notes; their titles, attendees and summaries go to Claude to pick a folder.")
-    if not ask.yes("Sign in to Wispr Flow now (opens your browser)?"):
-        print("  later: `gardener wispr login`")
-        return
-    _run([sys.executable, "-m", "gardener.cli", "wispr", "login"])
+def _repair(conf: dict) -> bool:
+    """What an upgrade or a reinstall left behind is put right. On a machine that is in order this does nothing."""
+    did = False
+    for n in plugins.configured():
+        if n in CATALOGUE and n not in plugins.installed():
+            print(f"The {n} plugin is turned on but not installed (reinstalling Gardener removes plugins): installing it again")
+            add_plugin(n)
+            did = True
+    if sys.platform != "darwin":
+        return did
+    if "ui" in service.managed() and ("ui" not in plugins.installed() or "ui" not in plugins.configured()):
+        print("The web page is a plugin now: installing it, and updating its service")
+        add_plugin("ui")
+        did = True
+    managed = service.managed()
+    known = [n for n in managed if n in ("temporal", "worker", "watcher", "keepawake", "ollama", *plugins.services(every=True))]
+    if todo := service.changed(known, paths.home(), conf["vault"], service.installed_rules_note()):
+        print(f"Updating services that are out of date or stopped: {', '.join(todo)}")
+        service.install(todo, paths.home(), conf["vault"], service.installed_rules_note())
+        did = True
+    if "worker" not in managed:
+        print("The background services are not installed: choose Background services below.")
+    return did
+
+
+def _menu(ask: Ask, vault: Path) -> int:
+    on, have = _plugins_on(), plugins.installed()
+    plug = ", ".join(f"{n}: {'on' if n in on else 'installed, off' if n in have else 'not installed'}" for n in CATALOGUE)
+    states = _states()
+    jobs = "Temporal is not running"
+    if states is not None:
+        mine = [states[n] for n in schedule.PLANS if n in states]
+        jobs = f"{mine.count(False)} on, {mine.count(True)} off" if mine else "none scheduled"
+    managed = service.managed() if sys.platform == "darwin" else []
+    background = (", ".join(f"{label} {'on' if n in managed else 'off'}" for n, (label, _, _) in EXTRAS.items())
+                  if sys.platform == "darwin" else "macOS only")
+    print(f"\nVault: {vault}\n  (to use another vault: `gardener uninstall`, keeping the backup, then `gardener setup`)\n")
+    items = [("Plugins", plug), ("Claude", "on" if claude_allowed(paths.home()) else "off"), ("Jobs", jobs),
+             ("Background services", background), ("Go through everything", "")]
+    for i, (title, now) in enumerate(items):
+        print(f"  {i + 1}. {title:22}{f'({now})' if now else ''}")
+    while True:
+        a = ask.text("What would you like to change? (a number; Enter changes nothing)")
+        if not a:
+            return 0
+        if a.isdigit() and 0 < int(a) <= len(items):
+            return int(a)
+        print(f"  a number from 1 to {len(items)}, or Enter")
+
+
+def _finish(check: bool) -> int:
+    ready = True
+    if check:
+        time.sleep(3 if _temporal_up() else 0)   # give a new worker a moment to poll
+        from .cli import doctor
+        ready = doctor([]) == 0
+    print(f"\nTemporal UI (workflows and schedules): {paths.TEMPORAL_UI}")
+    if "ui" in _plugins_on():
+        print(f"Gardener UI (search and activity):     {UI_ADDRESS}")
+    print("What changed: `gardener history log`   Undo: `gardener undo --list`   Change: `gardener setup`   Remove: `gardener uninstall`")
+    return 0 if ready else 1
+
+
+def _first(ask: Ask) -> int:
+    print("Gardener setup. Nothing in your notes changes until the jobs run, and every change can be undone.")
+    print("\nYour vault (required)")
+    vault = _vault(ask)
+    _update(vault=str(vault))
+    print("\nSearch model (required)")
+    _search(ask)
+    full = ask.yes("\nSet up the optional parts now (Claude, plugins, background options)? No = start with the basics; "
+                   "run setup again any time")
+    of = 6 if full else 2
+    step = iter(range(1, of + 1))
+    added: set[str] = set()
+    if full:
+        _rules(ask, vault)
+        _title(next(step), of, "Claude (optional)")
+        _claude(ask)
+        _title(next(step), of, "Plugins (optional)")
+        added = _plugins(ask, first=True)
+    _title(next(step), of, "Background services")
+    _services(ask, vault, first=True, questions=full)
+    _title(next(step), of, "Jobs")
+    _jobs(ask, vault, claude_allowed(paths.home()))
+    if full:
+        _title(next(step), of, "Sign in to your plugins")
+        _sign_ins(ask, added)
+        _title(next(step), of, "Check")
+    return _finish(check=True)
+
+
+def _later(ask: Ask, conf: dict) -> int:
+    vault = Path(conf["vault"]).expanduser()
+    if not vault.is_dir():
+        raise Stop(f"your vault {vault} is not there. To use another vault: `gardener uninstall` (keep the backup), then `gardener setup`")
+    print("Gardener setup. Enter at the menu changes nothing.")
+    repaired = _repair(conf)
+    _claude_question(ask, _config())
+    choice = _menu(ask, vault)
+    if choice == 0:
+        if not repaired:
+            print("Nothing was changed.")
+        return _finish(check=repaired)
+    if choice == 1:
+        added = _plugins(ask, first=False)
+        _services(ask, vault, first=False, questions=False)
+        _sign_ins(ask, added)
+    elif choice == 2:
+        before, after = _claude(ask)
+        if after and not before:
+            _jobs(ask, vault, True, claude_new=True)
+    elif choice == 3:
+        _jobs(ask, vault, claude_allowed(paths.home()))
+    elif choice == 4:
+        _services(ask, vault, first=False)
+    else:
+        _search(ask)
+        _rules(ask, vault)
+        before, after = _claude(ask)
+        added = _plugins(ask, first=False)
+        _services(ask, vault, first=False)
+        _jobs(ask, vault, after, claude_new=after and not before)
+        _sign_ins(ask, added)
+    return _finish(check=True)
 
 
 def setup(argv: list[str]) -> int:
-    argparse.ArgumentParser(prog="gardener setup", description="Set Gardener up, step by step. Safe to run again.").parse_args(argv)
-    ask = Ask()
+    argparse.ArgumentParser(prog="gardener setup", description="Set Gardener up, or change how it is set up. Enter takes the default; "
+                            "on a later run Enter changes nothing.").parse_args(argv)
     if not sys.stdin.isatty():
         print("`gardener setup` asks questions: run it in a terminal", file=sys.stderr)
         return 2
+    ask = Ask()
     try:
-        print("Gardener setup. Nothing in your notes changes until the jobs run, and every change can be undone.")
-        print("\nYour vault (the only thing required)")
-        vault = _vault(ask)
         conf = _config()
-        conf["vault"] = str(vault)
-        _private(ask, vault, conf)
-        _save(conf)   # before anything can reach Claude
-        print("\nSearch model (required)")
-        _search(ask)
-        full = ask.yes("\nSet up the optional parts now (Claude, web page, meeting import)? "
-                                                    "No = start with the basics; run setup again any time")
-        steps = iter(range(1, 7))
-        of = 6 if full else 2
-        on = plugins.configured()
-        claude, ui, wispr = preflight.check_anthropic(DEFAULT_MODEL).level == preflight.OK, "ui" in on, False
-        if full:
-            _rules(ask, vault)
-            _title(next(steps), of, "Claude (optional)")
-            claude = _claude(ask)
-            _title(next(steps), of, "Optional features")
-            ui = bool(ask.yes("Web page to search your notes and watch the jobs?", True) and add_plugin("ui"))
-            if not ui and "ui" in on:
-                remove_plugin("ui")
-            wispr = bool(ask.yes("Import meetings from Wispr Flow?", "wispr" in on) and add_plugin("wispr"))
-            if not wispr and "wispr" in on:
-                remove_plugin("wispr")
-
-        _title(next(steps), of, "Background services")
-        _services(ask if full else Ask(True), vault, ui)
-
-        _title(next(steps), of, "Jobs")
-        _jobs(ask, vault, claude)
-
-        if full:
-            _title(next(steps), of, "Sign in to your sources")
-            if wispr:
-                _wispr(ask)
-            else:
-                print("nothing to sign in to")
-            _title(next(steps), of, "Check")
-        time.sleep(3 if _listening(7233) else 0)   # give a new worker a moment to poll
-        from .cli import doctor
-        ready = doctor([]) == 0
+        return _later(ask, conf) if conf.get("vault") else _first(ask)
+    except Left as e:
+        print(f"\n{e}")
+        return 0     # leaving part-way is not a failure: what was done stays done, and setup carries on from there next time
     except Stop as e:
         print(f"\n{e}", file=sys.stderr)
         return 1
-    print(f"\nTemporal UI (workflows and schedules): {TEMPORAL_UI}")
-    if ui:
-        print("Gardener UI (search and activity):     http://127.0.0.1:8765")
-    print("What changed: `gardener history log`   Undo: `gardener undo --list`   Remove: `gardener uninstall`")
-    return 0 if ready else 1
 
 
 # ---------------------------------------------------------------- uninstall
 
+def _inside(path: Path, folder: Path) -> bool:
+    return path.resolve().is_relative_to(folder.resolve())
+
+
 def imported_notes(home: Path, vault: str) -> list[Path]:
+    """Notes the import created that are still there. Only Markdown files inside the vault are ever offered."""
     if not vault or not (home / "state.db").exists():
         return []
     db = sqlite3.connect(f"file:{home / 'state.db'}?mode=ro", uri=True)
     try:
         rows = db.execute("select path from imports").fetchall()
-    except sqlite3.OperationalError:
+    except sqlite3.Error:
         return []
     finally:
         db.close()
-    return [Path(vault) / p for (p,) in rows if (Path(vault) / p).is_file()]
+    root, out = Path(vault).expanduser(), []
+    for (rel,) in rows:
+        note = root / str(rel)
+        try:
+            ok = note.suffix == ".md" and note.is_file() and not note.is_symlink() and _inside(note, root) and note.resolve() != root.resolve()
+        except (OSError, ValueError):
+            ok = False
+        if ok:
+            out.append(note)
+    return out
 
 
-async def _drop_schedules() -> None:
-    client = await schedule._client()
-    for name in await schedule.schedule_states(client):
-        await client.get_schedule_handle(name).delete()
+def data_problem(home: Path, vault: str, backups: Path) -> str:
+    """Why the data folder must not be moved or deleted, or "". GARDENER_HOME can point anywhere."""
+    h = home.resolve()
+    if h in (Path.home().resolve(), Path(h.anchor)):
+        return "it is your home folder, or the top of the disk"
+    if any((d / ".obsidian").is_dir() for d in (h, *h.parents)):
+        return "it is in an Obsidian vault"
+    if vault:
+        v = Path(vault).expanduser().resolve()
+        if v.is_relative_to(h):
+            return "it contains your vault"
+        if h.is_relative_to(v):
+            return "it is inside your vault"
+        if _inside(backups, v):
+            return f"the backup folder {backups} would be inside your vault"
+    if not ((home / "config.json").is_file() or (home / "state.db").is_file()):
+        return "it holds neither config.json nor state.db, so it may not be Gardener's"
+    return ""
+
+
+async def drop_temporal(client) -> tuple[list[str], int]:
+    """Pause and delete Gardener's schedules and stop its running workflows; nothing else on the server is touched."""
+    names = list(await schedule.schedule_states(client))
+    for n in names:
+        h = client.get_schedule_handle(n)
+        await h.pause(note="gardener uninstall")
+        await h.delete()
+    stopped = 0
+    async for wf in client.list_workflows('ExecutionStatus="Running"'):
+        if wf.id.startswith("gardener-"):
+            await client.get_workflow_handle(wf.id, run_id=wf.run_id).terminate(reason="gardener uninstall")
+            stopped += 1
+    return names, stopped
+
+
+async def _drop_now() -> tuple[list[str], int]:
+    return await drop_temporal(await schedule._client())
+
+
+def _describe(kind: str, name: str) -> str:
+    return f"{BREW.get(name, name)} (Homebrew {name})" if kind == "brew" else f"the search model {name} (about 300 MB)" if kind == "model" else f"{kind} {name}"
+
+
+def _how_to_remove(kind: str, name: str) -> str:
+    return f"HOMEBREW_NO_AUTOREMOVE=1 brew uninstall --formula {name}" if kind == "brew" else f"ollama rm {name}" if kind == "model" else ""
 
 
 def uninstall(argv: list[str]) -> int:
-    argparse.ArgumentParser(prog="gardener uninstall", description="Remove Gardener, step by step. Your vault is never deleted.").parse_args(argv)
-    ask = Ask()
+    argparse.ArgumentParser(prog="gardener uninstall", description="Remove Gardener, step by step. Your vault and notes stay.").parse_args(argv)
     if not sys.stdin.isatty():
         print("`gardener uninstall` asks questions: run it in a terminal", file=sys.stderr)
         return 2
-    home, vault = paths.home(), paths.vault_default() or ""
+    ask = Ask()
+    home, vault, backups = paths.home(), paths.vault_default() or "", Path.home() / "gardener-backups"
     services = service.managed() if sys.platform == "darwin" else []
-    notes = imported_notes(home, vault)
-    print(f"Found:\n  services:       {', '.join(services) or 'none'}\n  data folder:    {home if home.exists() else 'none'}"
-          f"\n  imported notes: {len(notes)}\n  plugins:        {', '.join(sorted(plugins.installed())) or 'none'}"
-          f"\n  your vault:     {vault or 'not set'} (stays)")
+    problem = data_problem(home, vault, backups) if home.exists() else ""
+    notes = [] if problem else imported_notes(home, vault)
+    recorded = record.read()
+    print("Found:\n"
+          f"  services:            {', '.join(services) or 'none'}\n"
+          f"  data folder:         {home if home.exists() else 'none'}{f' (it stays: {problem})' if problem else ''}\n"
+          f"  imported notes:      {len(notes)}\n"
+          f"  plugins:             {', '.join(sorted(plugins.installed())) or 'none'}\n"
+          f"  installed by setup:  {', '.join(_describe(*e) for e in recorded) or 'nothing'}\n"
+          f"  your vault:          {vault or 'not set'} (stays)")
     try:
         if not ask.yes("\nStop Gardener and remove its services and schedules?", True):
-            return 1
-        delete = bool(home.exists()) and not ask.yes("Keep a backup of your settings, history and undo snapshots? (sign-ins are deleted "
-                                                     "either way)", True)
-        if delete and ask.text("Without a backup you cannot undo past changes. Type delete to confirm") != "delete":
             raise Stop("nothing was changed")
-        move_notes = bool(notes) and ask.yes(f"Also move the {len(notes)} imported meeting note(s) out of your vault?", False)
-        program = _in_pipx() and ask.yes("Uninstall the gardener program too?", True)
+        delete = False
+        if home.exists() and not problem and not ask.yes(
+                "Keep a backup of your settings, history and undo snapshots? (sign-ins are deleted either way)", True):
+            if ask.text("Without a backup you cannot undo past changes. Type delete to confirm") != "delete":
+                raise Stop("nothing was changed")
+            delete = True
+        move_notes = bool(notes) and ask.yes(f"Move the {len(notes)} imported meeting note(s) out of your vault, into the backup folder?", False)
+        remove = [e for e in recorded if ask.yes(f"Remove {_describe(*e)}? Setup installed it; other programs may use it by now", False)]
+        program = _installer() == "pipx" and ask.yes("Uninstall the gardener program too?", True)
     except Stop as e:
         print(f"\n{e}", file=sys.stderr)
         return 1
 
-    backup = Path.home() / "gardener-backups" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = backups / datetime.now().strftime("%Y%m%d-%H%M%S")
+    said = []
+    waiting = lambda: said or said.append(print("waiting until no change is being written to your vault...", flush=True))
+    lockable = home.exists() and (not problem or (home / "snapshots.git.lock").exists())
+    with vault_lock(str(home / "snapshots.git"), waiting) if lockable else contextlib.nullcontext():
+        if _temporal_up():
+            if dropped := _async(_drop_now, "remove the schedules"):
+                print(f"schedules removed: {', '.join(dropped[0]) or 'none'}; workflows stopped: {dropped[1]}")
+        else:
+            print(f"Gardener's Temporal server is not running at {paths.temporal_address()}; its schedules are kept in the data folder")
+        if writers := [s for s in services if s in service.WRITERS]:
+            service.uninstall(writers)   # holding the lock: nothing is half-way through writing a note
     if _listening(7233):
-        try:
-            asyncio.run(_drop_schedules())
-            print("schedules removed")
-        except Exception as e:  # noqa: BLE001 - the server's data goes with the data folder anyway
-            print(f"could not remove the schedules ({type(e).__name__}); remove any `gardener-*` ones in {TEMPORAL_UI}")
-    with vault_lock(str(home / "snapshots.git"), lambda: None) if home.exists() else open(os.devnull):
-        if services:
-            service.uninstall(services)   # holding the lock: nothing is half-way through writing a note
+        print("A Temporal server is running on port 7233. Gardener never touches it; if an older Gardener used it, remove any\n"
+              "gardener-* schedules there yourself (`temporal schedule list --address localhost:7233`).")
+    if ("model", EMBED_MODEL) in remove:   # before Gardener's own Ollama service stops
+        if _listening(OLLAMA_PORT) and _run([_ollama_exe() or "ollama", "rm", EMBED_MODEL]):
+            record.remove("model", EMBED_MODEL)
+        else:
+            print(f"could not remove the model: Ollama is not running. Later: `ollama rm {EMBED_MODEL}`")
+    if rest := [s for s in services if s not in service.WRITERS]:
+        service.uninstall(rest)
+        if "ollama" in rest:
+            print("Ollama was running as a Gardener service and has stopped. If something else needs it, open the Ollama app or run `ollama serve`.")
     if move_notes:
+        backup.mkdir(parents=True, exist_ok=True)
+        root = Path(vault).expanduser()
         for note in notes:
-            to = backup / "notes" / note.relative_to(vault)
+            to = backup / "notes" / note.relative_to(root)
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(note, to)
         print(f"moved {len(notes)} imported note(s) to {backup / 'notes'}")
-    if home.exists():
+    if home.exists() and not problem:
         for name in SECRETS:
             (home / name).unlink(missing_ok=True)
         if delete:
@@ -487,16 +786,32 @@ def uninstall(argv: list[str]) -> int:
             print(f"deleted {home}")
         else:
             backup.mkdir(parents=True, exist_ok=True)
-            backup.parent.chmod(0o700)
             shutil.move(home, backup / "gardener-home")
             print(f"moved {home} to {backup / 'gardener-home'}")
-    print("\nStill on this computer, because other things may use them:\n  Temporal CLI, pipx:  brew uninstall temporal pipx"
-          f"\n  Search model:        ollama rm {EMBED_MODEL}\n  Claude sign-in:      ant auth logout")
+    if backups.exists():
+        backups.chmod(0o700)
+    for kind, name in remove:
+        if kind == "brew" and _run(["brew", "uninstall", "--formula", name], env={"HOMEBREW_NO_AUTOREMOVE": "1"}):
+            record.remove(kind, name)
+
+    print("\nStill on this computer:")
+    for kind, name in record.read():
+        print(f"  {_describe(kind, name)}, installed by setup: `{_how_to_remove(kind, name)}`")
+    if shutil.which("ant"):
+        print("  your Claude sign-in: `ant auth logout`")
+    print("  pipx, Python and git: other programs use them, so Gardener never removes them")
+    if vault:
+        print(f"  your vault: {vault}")
+    if (backup / "gardener-home").exists():
+        print(f"\nTo restore: install Gardener again, then `mv {backup / 'gardener-home'} {home}` and run `gardener setup`.")
+    if (backup / "notes").exists():
+        print(f"The imported notes are in {backup / 'notes'}: move them back into your vault to restore them.")
     if program:
         print("\nUninstalling the program.")
         sys.stdout.flush()
         os.execvp("pipx", ["pipx", "uninstall", Path(sys.prefix).name])   # replaces this process: it removes its own files
-    print("The program is still installed: `pipx uninstall obsidian-gardener` removes it." if _in_pipx() else "")
+    if _installer() == "pipx":
+        print("The program is still installed: `pipx uninstall obsidian-gardener` removes it.")
     return 0
 
 
@@ -504,5 +819,6 @@ def main(argv: list[str]) -> int:
     if argv and argv[0] == "uninstall":
         return uninstall(argv[1:])
     if argv and argv[0] == "plugin":
-        return plugin_command(argv[1:])
+        print("Plugins are added and removed in `gardener setup`.", file=sys.stderr)
+        return 2
     return setup(argv)
