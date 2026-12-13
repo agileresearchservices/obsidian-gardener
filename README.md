@@ -11,7 +11,7 @@ for missing frontmatter, duplicate or missing tags, loose notes that belong in a
 applied; the rest is left alone and logged. Nothing to review and nothing to click. [Claude](https://www.anthropic.com) is an optional extra.
 
 - **Self-sustaining.** Schedules run the jobs; a rule in code, not you and not a model, decides what is applied.
-- **Private stays private.** Folders you list are never sent to the Anthropic API or changed. Without an API key nothing leaves your machine.
+- **Private stays private.** Folders you list are never sent to the Anthropic API or changed. Without a Claude sign-in or API key nothing leaves your machine.
 - **Reversible.** A git snapshot (outside your vault) before and after every batch; `gardener undo` reverses one, and it is never redone. Each change is made only once, so reverting by hand sticks too.
 - **Boring to run.** Plain Temporal workflows and a SQLite index; a worker you can leave running, or schedule.
 
@@ -57,10 +57,14 @@ The demo builds a sample vault in a temp folder, runs three jobs, shows what was
     gardener history log                     # what changed
     gardener undo --list                     # not what you wanted? reverse a batch; it is not proposed again
 
-`gardener doctor` checks what is installed, in plain words. Nothing here needs Ollama or an API key. With one you can
-[add Claude](#add-claude-optional).
+`gardener doctor` checks what is installed, in plain words. Nothing here needs Ollama or Claude; you can
+[add Claude](#add-claude-optional) before `schedule install`, or later with `gardener schedule enable gardener-links gardener-propagate`.
 
-`schedule install` enables the jobs; `links` and `propagate` only if a Claude credential works, and `--paused` enables none.
+`schedule install` enables the jobs; `links` and `propagate` only if a Claude sign-in or key works, and `--paused` enables none. They run
+while `gardener up` does. On macOS, to keep them running across reboots, stop `gardener up` and run:
+
+    gardener service install                                   # Temporal and the worker
+    gardener service install --only watcher --vault ~/Vault    # optional: file loose notes soon after they arrive
 
 **Start with `--preview`.** It writes nothing and `gardener history log --all` shows what would be applied and skipped. To keep every job in that
 mode, scheduled ones included, put `"automation": "off"` in `config.json`.
@@ -73,6 +77,7 @@ Claude is needed for links (`gardener run links --llm`) and propagation (`garden
     gardener doctor --llm                                 # checks that it works
 
 Background services do not see your shell's variables, so use one of these two for them. An `ANTHROPIC_API_KEY` that is set wins over the file.
+The model is `claude-haiku-5-5`. A run by hand can name another (`--llm MODEL`); scheduled runs cannot yet.
 
 ## What it does
 
@@ -81,8 +86,8 @@ Background services do not see your shell's variables, so use one of these two f
 | `frontmatter` | missing required keys (you set the defaults), tag clean-up | always | nothing |
 | `tags` | tags for notes that have few, merges of near-duplicate tags | strong agreement between signals | nothing |
 | `reorg` | loose notes (vault root, `inbox/`) moved into the right folder | two kinds of evidence agree | a `Folder Rules.md` note |
-| `links` | a `## Related` section linking notes that belong together | Claude kept the link and search scores it high | an Anthropic API key |
-| `propagate` | dated addenda in older notes when a newer note changes their facts | the related note scores high enough | an Anthropic API key |
+| `links` | a `## Related` section linking notes that belong together | Claude kept the link and search scores it high | Claude |
+| `propagate` | dated addenda in older notes when a newer note changes their facts | the related note scores high enough | Claude |
 
 The rule and its thresholds are in [docs/reference.md](docs/reference.md#what-gets-applied). `gardener history why <note>` shows the evidence behind
 anything done or skipped.
@@ -95,7 +100,7 @@ rather not.
 - **Claude:** judges link candidates and writes propagation addenda. Titles, tags and short excerpts of non-private notes go to the Anthropic API;
   see [SECURITY.md](SECURITY.md).
 - **Semantic search:** run [Ollama](https://ollama.com) (`ollama pull nomic-embed-text`) and similar-note evidence turns on. Without it, search is keyword-only.
-- **Unattended:** `gardener service install` keeps Temporal and the worker running across reboots (macOS launchd).
+- **Unattended:** `gardener service install` uses macOS launchd; on Linux, run `gardener up` under your own service manager.
 
 ## More
 [docs/reference.md](docs/reference.md) (every setting and command) · [docs/architecture.md](docs/architecture.md) (how it works) ·

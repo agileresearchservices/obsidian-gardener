@@ -13,7 +13,7 @@ Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Five jobs pl
 | `links` | a `## Related` section linking notes that belong together | weekly | Haiku |
 | `tags` | tags for notes that have few, so they are easier to search and retrieve | daily | none |
 
-    pipx install .                       # from a clone of this repo (or: uv tool install . / pip install .)
+    sh install.sh                        # from a clone of this repo (or: pipx install . / uv tool install . / pip install .)
     gardener init --vault ~/Vault        # then: gardener up   (terminal 1),   gardener run tags --preview   (terminal 2)
     gardener schedule install --vault ~/Vault      # from here on it runs itself (--paused: create them off)
 

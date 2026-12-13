@@ -15,10 +15,10 @@ Claude jobs when a Claude credential works, so list your private folders first, 
 
 **What leaves your machine.**
 - By default, nothing. Search runs on a local SQLite index; embeddings come from a local Ollama if you run one.
-- With an Anthropic API key, the jobs that use a model (`links` judging and `propagate`) send titles, tags and excerpts of the notes involved to the
+- With a Claude sign-in (`ant auth login`) or an Anthropic API key, the jobs that use a model (`links` judging and `propagate`) send titles, tags and excerpts of the notes involved to the
   Anthropic API.
 - Notes under any folder listed in `no_llm_folders` are never sent to the Anthropic API and never changed. List your sensitive folders there before
-  enabling a key.
+  signing in or adding a key.
   Entries are folder paths inside the vault; letter case, Unicode form, stray spaces or slashes and absolute paths do not matter. `init` refuses
   an entry that matches no folder and `doctor` fails on one (a renamed folder is no longer protected until you update the list). Symlinks inside
   the vault are never read or written, because one could show a private note under a public path.
