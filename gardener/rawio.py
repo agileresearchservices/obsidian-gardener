@@ -77,5 +77,18 @@ def write_atomic(path: Path, data: bytes) -> None:
             tmp.unlink()
 
 
+def write_new(path: Path, data: bytes) -> None:
+    """Like write_atomic for a file that must not exist: raises FileExistsError rather than replace one."""
+    tmp = path.with_name(f".{path.name}.gardener-tmp")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.link(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def save(path: Path, tf: TextFile, new_text: str) -> None:
     write_atomic(path, encode(tf, new_text))

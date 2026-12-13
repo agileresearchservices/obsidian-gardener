@@ -300,9 +300,9 @@ def find_section_end(text: str, section: str) -> int | None:
 MAX_ADDENDUM = 1500
 
 
-def safe_addendum(text: str) -> str:
-    """Model-written text, made inert before it enters a note: it may repeat instructions from any note the model read. No line that can
-    leave the callout, no embeds or HTML, no live links or URLs, no code (plugins can run it). Idempotent."""
+def inert(text: str) -> str:
+    """Text from a model or an outside service, made inert: no embeds or HTML, no live links or URLs, no code (plugins can run it).
+    Idempotent."""
     text = re.sub(r"\r\n|[\r\x0b\x0c\x85\u2028\u2029]", "\n", text)
     text = "".join(c for c in text if c in "\n\t" or c.isprintable())
     for marker in ("<!--", "-->", "gardener:addendum:", "`", "~~~"):
@@ -311,7 +311,13 @@ def safe_addendum(text: str) -> str:
     while "![" in text:
         text = text.replace("![", "[")
     text = text.replace("](", "] (")
-    text = re.sub(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s)\]]+", lambda m: f"`{m.group(0)}`", text).strip()
+    return re.sub(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s)\]]+", lambda m: f"`{m.group(0)}`", text).strip()
+
+
+def safe_addendum(text: str) -> str:
+    """Model-written text before it enters a note: it may repeat instructions from any note the model read. Inert, and short
+    enough to stay a callout. Idempotent."""
+    text = inert(text)
     return text if len(text) <= MAX_ADDENDUM else text[:MAX_ADDENDUM].rstrip() + "…"
 
 

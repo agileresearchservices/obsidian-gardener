@@ -21,6 +21,7 @@ from .run import flags_to_input, make_parser
 from .llm import DEFAULT_MODEL
 from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
 from .paths import HOME, vault_arg
+from . import plugins
 
 # name -> (mode, interval, uses the Anthropic API)
 PLANS = {
@@ -78,7 +79,10 @@ async def install(vault: str, home: str, rules_note: str = "Folder Rules.md", pa
                 raise
     claude = not paused and await asyncio.to_thread(claude_works)
     created = []
-    for name, sched in build_schedules(str(Path(vault).expanduser()), home, paused=paused, claude=claude, rules_note=rules_note).items():
+    full = str(Path(vault).expanduser())
+    wanted = build_schedules(full, home, paused=paused, claude=claude, rules_note=rules_note)
+    wanted |= {name: build(full, home, paused) for name, build in plugins.schedules(home).items()}
+    for name, sched in wanted.items():
         try:
             await client.create_schedule(name, sched)
             created.append(name)
@@ -89,7 +93,7 @@ async def install(vault: str, home: str, rules_note: str = "Folder Rules.md", pa
                 return ScheduleUpdate(schedule=sched)
             await client.get_schedule_handle(name).update(keep_pause)
             print(f"updated {name} (pause state kept)")
-    llm = [n for n in created if PLANS[n][2]]
+    llm = [n for n in created if n in PLANS and PLANS[n][2]]
     if created and not paused:
         print("Enabled jobs change notes by themselves; `gardener schedule disable <name>` stops one.")
     if llm and claude:
@@ -127,7 +131,7 @@ def main(argv: list[str]) -> None:
     i.add_argument("--paused", action="store_true", help="create new schedules paused instead of enabled")
     sub.add_parser("list")
     for c in ("enable", "disable"):
-        sub.add_parser(c).add_argument("names", nargs="+", choices=sorted(PLANS))
+        sub.add_parser(c).add_argument("names", nargs="+", choices=sorted({*PLANS, *plugins.schedules()}))
     a = ap.parse_args(argv)
     asyncio.run({"install": lambda: install(a.vault, a.home, a.rules_note, a.paused), "list": list_all,
                  "enable": lambda: set_paused(a.names, False), "disable": lambda: set_paused(a.names, True)}[a.cmd]())

@@ -86,7 +86,7 @@ class ReorgInput:
     search_attributes: bool = False  # True: tag runs with GardenerJob/GardenerAction/GardenerOutcome (the worker registers them first)
     automation: str = "on"  # "on" | "off" (plan and log what would be applied, write nothing)
     auto_max_per_run: int = 20  # most proposals one planning run applies per action; the rest wait for a later run
-    actions: list[str] = field(default_factory=lambda: ["set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum"])
+    actions: list[str] = field(default_factory=lambda: ["set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum", "create_note"])
     min_confidence: dict[str, float] = field(default_factory=dict)  # per-action floors (decisions.FLOORS holds the defaults)
     sync_check: bool = True  # False for a vault that is not on iCloud/Dropbox: skip the quiet-period wait between batches (a conflict-copy check still runs)
     propagate_quiet_minutes: int = 10  # propagate mode: skip notes edited more recently than this (autosave)

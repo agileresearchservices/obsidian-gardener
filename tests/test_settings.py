@@ -18,7 +18,7 @@ def test_apply_settings_merges_lists_and_is_idempotent():
     assert once.config.inbox_folders == ["inbox"] and once.config.reorg_max_moves == 3
     assert once.sync_check is False and once.actions == ["set_frontmatter"] and once.automation == "off"
     assert once.min_confidence == {"move": 0.95, "add_link": 0.9}
-    assert len(apply_settings(ReorgInput("/v"), {}).actions) == 6 and apply_settings(ReorgInput("/v"), {"actions": []}).actions == []
+    assert len(apply_settings(ReorgInput("/v"), {}).actions) == 7 and apply_settings(ReorgInput("/v"), {"actions": []}).actions == []
     assert apply_settings(once, conf) == once
     assert drift_config({}).no_llm_folders == []
 
@@ -35,7 +35,7 @@ def test_schedules_carry_no_baked_config(tmp_path):
     (tmp_path / "config.json").write_text(json.dumps({"no_llm_folders": ["Payroll"], "actions": []}))
     for name, sc in schedule.build_schedules("/v", str(tmp_path)).items():
         inp = sc.action.args[0]
-        assert inp.home == str(tmp_path) and inp.config.no_llm_folders == [] and len(inp.actions) == 6, name
+        assert inp.home == str(tmp_path) and inp.config.no_llm_folders == [] and len(inp.actions) == 7, name
 
 
 async def test_a_scheduled_run_uses_config_json_as_it_is_when_the_run_starts(tmp_path):

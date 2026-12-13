@@ -1,12 +1,12 @@
 """The only code that writes to the vault. Idempotent so Temporal retries are safe."""
 from __future__ import annotations
-import logging, re
+import hashlib, logging, re
 from pathlib import Path
 from .models import Proposal, DriftConfig
 from .privacy import is_private
 from .paths_guard import safe_path
 from .propagate import change_hash, find_section_end
-from .rawio import SkipFile, load, save
+from .rawio import SkipFile, load, save, write_new
 from .vault import parse_note
 
 log = logging.getLogger(__name__)
@@ -48,6 +48,28 @@ def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", 
     dst.parent.mkdir(parents=True, exist_ok=True)
     src.rename(dst)
     return _with_failures("applied", relink(root, p.target, p.payload["to"], [dst if m == src else m for m in open_notes]))
+
+
+def apply_create_note(vault: str, p: Proposal, private: tuple[str, ...] = ()) -> str:
+    """Write a new note staged outside the vault (imports). Never replaces a file."""
+    staged, dst = Path(p.payload["staged"]), safe_path(vault, p.target)
+    if dst is None or not p.target.endswith(".md"):
+        return "skipped:outside_vault"
+    if is_private(p.target, DriftConfig(no_llm_folders=list(private))):
+        return "skipped:private"
+    if staged.parent.parent.name != "imports":
+        return "skipped:not_staged"
+    try:
+        data = staged.read_bytes()
+    except FileNotFoundError:
+        return "already_applied" if dst.is_file() and hashlib.sha256(dst.read_bytes()).hexdigest() == p.payload["hash"] else "skipped:staged_missing"
+    if hashlib.sha256(data).hexdigest() != p.payload["hash"]:
+        return "skipped:changed_since_plan"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        return "already_applied" if dst.read_bytes() == data else "skipped:destination_exists"
+    write_new(dst, data)
+    return "applied"
 
 
 def public(root: Path, notes: list[Path], private: tuple[str, ...]) -> list[Path]:

@@ -15,7 +15,7 @@
 from __future__ import annotations
 import argparse, asyncio, inspect, json, os, shutil, socket, subprocess, sys, time
 from pathlib import Path
-from . import paths
+from . import paths, plugins
 from .privacy import find_entry, unmatched
 
 
@@ -220,11 +220,36 @@ COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(s
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}
 
 
-def _run(command: str, argv: list[str]) -> int:
+def _plugin_commands() -> dict:
+    """Commands of every installed plugin, turned on or not (`gardener wispr login` is how one is turned on), and `import`
+    once a source is turned on."""
+    found: dict = {}
+    for entry in plugins.installed().values():
+        try:
+            found |= {name: (lambda argv, fn=fn: _call(fn, argv)) for name, fn in entry.load().commands.items()}
+        except Exception:  # `doctor` reports a plugin that cannot be loaded
+            continue
+    if any(p.sources for p in plugins.load()):
+        from .import_cli import main as import_main
+        found["import"] = import_main
+    return found
+
+
+def _help() -> str:
+    lines = []
+    for entry in plugins.installed().values():
+        try:
+            lines.append(f"  gardener {entry.name:<39}{entry.load().help}")
+        except Exception:  # noqa: BLE001
+            continue
+    return "\n".join([__doc__.strip(), *(["plugins:", *lines] if lines else [])])
+
+
+def _run(command: str, argv: list[str], run=None) -> int:
     """Run a subcommand; a Temporal server that is not there is an ordinary situation, not a traceback."""
     sys.argv[0] = f"gardener {command}"   # what argparse shows in usage and errors
     try:
-        return COMMANDS[command](argv)
+        return (run or COMMANDS[command])(argv)
     except RuntimeError as e:
         if "Failed client connect" not in str(e):
             raise
@@ -245,10 +270,16 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] in ("--version", "-V"):
         print(f"gardener {version()}")
         return 0
-    if not argv or argv[0] in ("-h", "--help", "help") or argv[0] not in COMMANDS:
-        print(__doc__.strip())
-        return 0 if not argv or argv[0] in ("-h", "--help", "help") else 2
-    return _run(argv[0], argv[1:])
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(_help())
+        return 0
+    if argv[0] in COMMANDS:
+        return _run(argv[0], argv[1:])
+    extra = _plugin_commands()          # a core command can never be replaced by a plugin
+    if argv[0] in extra:
+        return _run(argv[0], argv[1:], extra[argv[0]])
+    print(_help())
+    return 2
 
 
 if __name__ == "__main__":

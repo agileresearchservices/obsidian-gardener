@@ -146,9 +146,10 @@ to Claude again. Pause `gardener-propagate` if you leave it off for long.
 | `add_link` | 0.8 | Claude judged and kept it (no API key, no links). Confidence is the lower of the search score and Claude's value |
 | `move` | 0.9 | 3 or more units of evidence from 2 or more kinds (links, tags, similar notes): one wikilink is not enough |
 | `add_addendum` | 0.5 | the floor is the search score of the older note, not the model's certainty |
+| `create_note` | none | a new note from a plugin's import: applied only into an existing or the import folder, never private, never over a file, once per source id |
 
 Keys in `config.json`:
-- `actions`: what Gardener may do (default: all six). `["set_frontmatter", "rename_tag"]` limits it to those two.
+- `actions`: what Gardener may do (default: all seven). `["set_frontmatter", "rename_tag"]` limits it to those two.
 - `min_confidence`: per-action floors, e.g. `{"add_link": 0.9, "add_tag": 0.7}`. `gardener history skipped` shows what a floor is holding back.
 - `auto_max_per_run` (20): most changes of one action per run; the rest wait for a later run.
 - `automation`: `"on"` (default) or `"off"`: plan and log what would be applied, write nothing. It wins over any schedule flag.
@@ -163,6 +164,10 @@ Keys in `config.json`:
 - `gardener history release <key-or-exact-scope> [--dry-run]` (for example `add_tag|tag:ai` or `add_link:Notes/x`; substrings and bare actions are
   refused) forgets an undo or skip.
 - `gardener status` also lists problems of the last 7 days: a halted or failed apply, notes indexed without embeddings.
+
+## Imports (plugins)
+See [plugins.md](plugins.md). `gardener import <source> [--since DATE] [--preview]`, schedule `gardener-import-<source>`, and
+`config.json` keys `plugins` and `import_folder` (default `Meetings`).
 
 ## Durable state and config (`~/.gardener/`)
 `index.db` (search index, disposable), `verdicts.db` (judge cache), `state.db` (propagation baseline, what was applied, skipped and undone,

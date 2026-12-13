@@ -6,7 +6,7 @@ from pathlib import Path
 from temporalio import activity
 from .models import DriftConfig, PropagationPlan, Proposal, ReorgInput
 from .settings import apply_settings, load_settings
-from .applier import apply_add_link, apply_move
+from .applier import apply_add_link, apply_move, apply_create_note
 from .frontmatter import apply_set_frontmatter, plan_frontmatter, spare_commented_tags
 from .tagging import apply_add_tag, apply_rename_tag, parse_taxonomy, plan_tags
 from .decisions import DecisionStore, drop_rejected, keys
@@ -197,18 +197,36 @@ def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number
             store = DecisionStore(state_path)
             try:
                 todo = drop_rejected(batch, store.rejected())   # checked under the lock: an undo may have happened since planning
+                had = {p.id for p in todo if p.action == "create_note" and p.payload["source_id"] in store.imported(p.payload["source"])}
+                todo = [p for p in todo if p.id not in had]
                 left = {p.id for p in todo}
-                out = {p.id: "skipped:undone" for p in batch if p.id not in left}
+                out = {p.id: "skipped:already_imported" if p.id in had else "skipped:undone" for p in batch if p.id not in left}
                 store.record_applying(before, todo)
                 seen = _seen_hashes(vault_path, todo)
                 out.update(_apply_batch(vault_path, todo, private))
                 store.forget_applying(before, [k for p in todo if out[p.id].startswith("skipped") for k in keys(p)])
                 _keep_seen(state_path, vault_path, seen)
+                _record_imports(store, state_path, vault_path, [p for p in todo if p.action == "create_note" and out[p.id] in ("applied", "already_applied")])
                 return out
             finally:
                 store.close()
         finally:
             snapshot_or_zip(git_dir, vault_path, after)
+
+
+def _record_imports(store: DecisionStore, state_path: str, vault_path: str, made: list[Proposal]) -> None:
+    """Remember each new note's source id and, after a bulk import mark it as already seen by propagate:
+    old meetings must not add old decisions to newer notes."""
+    for p in made:
+        store.record_import(p.payload["source"], p.payload["source_id"], p.target)
+    seen = {p.target: _hash_of(vault_path, p.target) for p in made if p.payload.get("bulk")}
+    if seen:
+        changes = ChangeStore(state_path)
+        try:
+            if not changes.is_empty():   # empty: propagate has not run yet and will baseline the whole vault, these included
+                changes.mark_hashes(seen)
+        finally:
+            changes.close()
 
 
 def _hash_of(vault_path: str, rel: str) -> str:
@@ -252,6 +270,8 @@ def _apply_batch(vault_path: str, batch: list[Proposal], private: list[str] | No
 def _apply_one(vault_path: str, p: Proposal, private: list[str] | None = None) -> str:
     if p.action == "move":
         return apply_move(vault_path, p, private=tuple(private or ()))
+    if p.action == "create_note":
+        return apply_create_note(vault_path, p, private=tuple(private or ()))
     appliers = {"add_link": apply_add_link, "set_frontmatter": apply_set_frontmatter, "add_tag": apply_add_tag,
                 "rename_tag": apply_rename_tag, "add_addendum": apply_add_addendum}
     return appliers[p.action](vault_path, p) if p.action in appliers else "skipped:unsupported_action"

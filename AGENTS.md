@@ -6,7 +6,8 @@ Start with [docs/architecture.md](docs/architecture.md), [SECURITY.md](SECURITY.
 ## Set up and check
     python3 -m venv .venv && . .venv/bin/activate && pip install -e '.[dev]'     # plus the Temporal CLI for the demo test
     pytest -q
-    ruff check gardener tests scripts
+    ruff check gardener tests scripts plugins
+    pip install -e plugins/wispr && pytest -q plugins/wispr/tests                 # only if you work on that plugin
     gardener demo                                                                # end to end on a throwaway vault
 
 Work on a branch and open a PR; `main` is protected: after pushing, run `scripts/check.sh`, which runs the

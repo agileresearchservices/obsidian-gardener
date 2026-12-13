@@ -108,6 +108,7 @@ sanitised, dated, marked as updates and undoable; they can still be wrong. Leave
 rather not.
 
 ## Optional extras
+- **Meetings from Wispr Flow:** a plugin brings them in, files and tags them: two commands, see [docs/plugins.md](docs/plugins.md).
 - **Claude:** judges link candidates and writes propagation addenda. Titles, tags and short excerpts of non-private notes go to the Anthropic API;
   see [SECURITY.md](SECURITY.md).
 - **Semantic search:** run [Ollama](https://ollama.com) (`ollama pull nomic-embed-text`) and similar-note evidence turns on. Without it, search is keyword-only.
@@ -115,5 +116,5 @@ rather not.
 
 ## More
 [docs/reference.md](docs/reference.md) (every setting and command) · [docs/architecture.md](docs/architecture.md) (how it works) ·
-[docs/operations.md](docs/operations.md) (upgrade, rollback, releases) · [docs/roadmap.md](docs/roadmap.md) · [CHANGELOG.md](CHANGELOG.md) · [AGENTS.md](AGENTS.md) (for coding agents) ·
+[docs/operations.md](docs/operations.md) (upgrade, rollback, releases) · [CHANGELOG.md](CHANGELOG.md) · [AGENTS.md](AGENTS.md) (for coding agents) ·
 [SECURITY.md](SECURITY.md) (what leaves your machine) · [CONTRIBUTING.md](CONTRIBUTING.md) · MIT licensed.
