@@ -9,8 +9,8 @@ Start with [docs/architecture.md](docs/architecture.md), [SECURITY.md](SECURITY.
     ruff check gardener tests scripts
     gardener demo                                                                # end to end on a throwaway vault
 
-Work on a branch and open a PR; `main` is protected and CI must be green. CI minutes are limited (one Linux job; do not add jobs or triggers), so run the
-checks above first and push once. Keep it simple: this project favours a small change that a new
+Work on a branch and open a PR; `main` is protected: after pushing, run `scripts/check.sh`, which runs the
+checks on this machine and marks the commit. Do not add CI triggers (Actions minutes are limited). Keep it simple: this project favours a small change that a new
 user can understand over a clever one.
 
 ## Rules that must not be broken
