@@ -169,7 +169,7 @@ class App:
         index = SqliteIndex(str(db), readonly=True)
         try:
             if q:
-                hits, mode, _ = search(index, q, POOL, embed=ollama_embedder(self.ollama_url, self.embed_model, timeout=15),
+                hits, mode = search(index, q, POOL, embed=ollama_embedder(self.ollama_url, self.embed_model, timeout=15),
                                        tags=tags, folder=folder, marks=(MARK_ON, MARK_OFF))
             else:
                 hits, mode = browse(index, tags, folder), ""
