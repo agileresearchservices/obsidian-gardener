@@ -38,7 +38,7 @@ fail to replay. New `Proposal` fields need defaults.
 Your vault is wherever `config.json` points; Gardener's own data is never stored inside it.
 
 ## Releasing (maintainers)
-1. In a PR: set `version` in `pyproject.toml` and add the `## [X.Y.Z] - date` section to `CHANGELOG.md`. CI checks both.
+1. In a PR: set `version` in `pyproject.toml` and add the `## [X.Y.Z] - date` section to `CHANGELOG.md`. Check them with `python scripts/release_check.py vX.Y.Z`; the tag run checks them again.
 2. After it merges: `git tag vX.Y.Z <merge commit on main> && git push origin vX.Y.Z`.
 3. The `release` workflow builds the sdist and wheel and **drafts** a GitHub release. Read it, then publish it.
 

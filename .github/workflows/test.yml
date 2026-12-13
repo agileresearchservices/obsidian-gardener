@@ -1,8 +1,7 @@
 name: test
-# The bare minimum while the repo is private and Actions minutes are limited: one Linux job, once per pull request.
-# Run macOS and the other Python versions locally. tests/test_ci_budget.py holds this.
+# Pull requests are checked on the author's machine (scripts/check.sh), which costs no Actions minutes. This runs only by hand.
+# Once the repository is public, standard runners are free: add `pull_request:` back.
 on:
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read

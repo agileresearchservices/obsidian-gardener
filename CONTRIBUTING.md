@@ -9,8 +9,9 @@ A workflow change needs a `workflow.patched` guard unless it is deployed with no
 
 ## Workflow
 Changes go through a branch and a pull request; `main` only receives squash-merges with passing CI.
-CI is one Linux job (Python 3.12) per push to a pull request, to save Actions minutes: run `pytest` and `ruff` locally first, push once,
-and run macOS or other supported Python versions yourself when a change could differ there.
+The required `test` check runs on your machine, to save Actions minutes: commit, push, then `scripts/check.sh` (needs the `gh` CLI and the
+dev install; with `gitleaks` installed it also scans for secrets). It marks that commit on GitHub. Run other supported Python versions yourself
+when a change could differ there.
 Fill in the pull request template: what changed, how you verified it, and whether it touches privacy, workflow code or vault writes.
 Never put note contents, API keys or private folder names in an issue, a pull request, a test fixture or a log line. Test fixtures use made-up notes.
 

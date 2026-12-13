@@ -29,8 +29,8 @@ at another machine sends it the text of every note, private ones included.
 **Secrets.** The only secret is your Anthropic credential (`ANTHROPIC_API_KEY` or `ant auth login`). Gardener does not store it. Do not commit it.
 
 **Dependencies.** Every library has a minimum version, Dependabot proposes updates monthly, and a monthly `pip-audit` job fails when an
-advisory is published against anything installed. Supported: Python 3.11 to 3.13; CI tests 3.12 on Linux.
-Tested with Temporal CLI 1.10 (server 1.32); CI installs the latest CLI.
+advisory is published against anything installed. Supported: Python 3.11 to 3.13; pull requests are tested on the author's machine.
+Tested with Temporal CLI 1.10 (server 1.32); the manual CI run installs the latest CLI.
 
 **Reporting a vulnerability.** Open a private security advisory on the GitHub repository (Security tab), or contact the maintainer,
 [agileresearchservices](https://github.com/agileresearchservices). Please do not file a public issue for a vulnerability.
