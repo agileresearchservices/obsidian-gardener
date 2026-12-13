@@ -37,6 +37,8 @@ tested restore. Useful for a local install too.
 - A short recording of `gardener demo` for the README.
 - A "prepare release" workflow that opens the version-bump pull request, and publishing to PyPI.
 - Background services on Linux (`gardener service` is macOS only; `gardener up` works on both).
+- Pass a custom `GARDENER_HOME` (or `--home`) on to the services: `gardener service install` does not, so the worker reads
+  its settings and API key from `~/.gardener`.
 - Python 3.14, once the dependencies support it.
 - Make `gardener undo` also reverse changes made just before a worker crash when another batch ran before the retry
   (see [known behaviours](reference.md#known-behaviours)).
