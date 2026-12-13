@@ -21,11 +21,6 @@ A Temporal workflow that is part-way through is continued by whatever code the w
 6. `gardener schedule install --vault <vault>` if the changelog says schedules changed, then `gardener schedule enable <names>`.
 7. Check: `gardener doctor`, `gardener status`, and the newest lines of `~/.gardener/logs/worker.log` (services) or the `gardener up` terminal.
 
-**Coming from a version with Slack approvals:** before step 4 run `gardener service uninstall --only slack-bot`, and decide or terminate any open
-`-approve` workflows: their code no longer exists. `schedule install` (step 6) removes the two schedules that are gone, and `gardener doctor`
-names the settings in `config.json` that are no longer used. Moves and addenda now apply without asking: set `"automation": "off"` first if you want
-to see what would happen. Afterwards delete `~/.gardener/slack.env` and the Slack app.
-
 **For contributors:** a change that alters the commands an already running workflow would issue must be guarded with `workflow.patched`, or it will
 fail to replay. New `Proposal` fields need defaults.
 

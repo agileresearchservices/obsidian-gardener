@@ -59,8 +59,8 @@ async def test_unreachable_server_fails_cleanly():
 
 
 def test_doctor_names_settings_that_no_longer_do_anything():
-    got = pf.check_config({"auto_approve": ["move"], "slack_channel": "C1", "reject_expired": False, "no_llm_folders": []})
-    assert got[0].level == pf.WARN and "auto_approve" in got[0].detail and "slack_channel" in got[0].detail and "reject_expired" not in got[0].detail
+    got = pf.check_config({"auto_approve": ["move"], "reject_expired": False, "no_llm_folders": []})
+    assert got[0].level == pf.WARN and "auto_approve" in got[0].detail and "reject_expired" not in got[0].detail
     assert pf.check_config({"actions": [], "min_confidence": {}, "automation": "off"}) == []
 
 

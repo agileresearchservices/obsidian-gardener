@@ -13,6 +13,7 @@ The first release.
 - Jobs for missing frontmatter, tags learned from your own vault, duplicate-tag merges, loose-note triage into your folders, related-note links, and
   propagation of changed decisions into affected notes.
 - `install.sh` installs Gardener and whatever it is missing on macOS or Linux; it is safe to run again and has `--dry-run`.
+- Every dependency is pinned to an exact version.
 - The Anthropic API key can be kept in `~/.gardener/anthropic_api_key`, which background services can read.
 - No approvals: each run applies what passes a fixed rule (per-action confidence floors and safety conditions) and logs the rest. `--preview` and
   `"automation": "off"` write nothing.

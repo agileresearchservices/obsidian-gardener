@@ -29,7 +29,7 @@ at another machine sends it the text of every note, private ones included.
 **Secrets.** The only secret is your Anthropic credential: `ANTHROPIC_API_KEY`, an `ant auth login` profile, or a key you put in
 `~/.gardener/anthropic_api_key`. Gardener only reads it and never writes or logs it. Keep that file readable by you alone, and do not commit it.
 
-**Dependencies.** Every library has a minimum version, Dependabot proposes updates monthly, and a monthly `pip-audit` job fails when an
+**Dependencies.** Every library, including the ones those depend on, is pinned to an exact version, Dependabot proposes updates monthly, and a monthly `pip-audit` job fails when an
 advisory is published against anything installed. Supported: Python 3.11 and newer; pull requests are tested on the author's machine.
 Tested with Temporal CLI 1.10 (server 1.32); the manual CI run installs the latest CLI.
 
