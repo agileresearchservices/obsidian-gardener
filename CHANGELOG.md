@@ -5,6 +5,7 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 
 ## [Unreleased]
 ### Changed
+- `gardener run links` asks Claude without `--llm`; before, a hand run could never add a link.
 - `gardener wispr login` imports your whole meeting history at once; `gardener import` defaults to everything.
 
 ### Removed

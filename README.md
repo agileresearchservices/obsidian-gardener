@@ -81,7 +81,7 @@ show what the jobs are doing and have done. The page is read-only and only this 
 because nothing it shows leaves your computer.
 
 ## Add Claude (optional)
-Claude is needed for links (`gardener run links --llm`) and propagation (`gardener run propagate`). Sign in with `ant auth login`, or save an
+Claude is needed for links (`gardener run links`) and propagation (`gardener run propagate`). Sign in with `ant auth login`, or save an
 [API key](https://platform.claude.com/settings/keys) in a file only you can read:
 
     (umask 077; cat > ~/.gardener/anthropic_api_key)      # after `gardener init`: paste the key, press Enter, then Ctrl-D

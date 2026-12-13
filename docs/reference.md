@@ -78,7 +78,7 @@ nothing, two notes sharing a rare tag score high), shown as `tags` in a link pro
 so notes without tags score exactly as before. Tagging more notes (the `tags` job) therefore also improves link suggestions.
 
 ## Claude link judging
-`gardener run links --llm` has Claude judge each suggested link (the weekly `gardener-links` schedule already does). Judging always uses one Message Batch
+`gardener run links` has Claude judge each suggested link, as the weekly `gardener-links` schedule does. Judging always uses one Message Batch
 (50% price, usually done within an hour, 24h max) with a request per source note; the workflow polls on durable timers
 (`batch_poll_minutes`) and gives up (and cancels the batch) after `batch_max_wait_hours`.
 Proposals need a judged value >= `llm_min_value` (default 4 of 5) to survive. Run a worker that holds credentials:

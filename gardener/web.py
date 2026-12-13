@@ -166,7 +166,7 @@ class App:
         db = self.home / "index.db"
         if not db.exists():
             return _page("/", "Search", form + "<p class=muted>No search index yet: it is built by the first job that runs "
-                                               "(<code>gardener run links --preview</code> builds it without changing anything).</p>")
+                                               "(<code>gardener run tags --preview</code> builds it without changing anything).</p>")
         index = SqliteIndex(str(db), readonly=True)
         try:
             if q:

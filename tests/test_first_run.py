@@ -3,6 +3,9 @@ import pytest
 
 from gardener import cli, paths, service
 from gardener.settle import check_settled
+from gardener import preflight
+from gardener.run import main as run_main
+from gardener.llm import DEFAULT_MODEL
 
 
 @pytest.fixture
@@ -87,3 +90,16 @@ def test_a_default_for_any_frontmatter_key_is_used():
     n = Note(path="a.md", title="a", frontmatter={}, body="", links=[], tags=[])
     got = plan_frontmatter([n], DriftConfig(frontmatter_defaults={"type": "note"}))
     assert got[0].payload["set"] == {"type": "note"}
+
+
+@pytest.mark.parametrize("mode,asks", [("links", True), ("propagate", True), ("tags", False)])
+async def test_the_jobs_that_need_claude_ask_for_it_without_a_flag(tmp_path, monkeypatch, mode, asks):
+    seen = {}
+
+    async def checks(vault, sqlite, ollama, embed, uses_llm, model, *a, **kw):
+        seen.update(uses_llm=uses_llm, model=model)
+        return [preflight.Check("stop", preflight.FAIL, "stop here: nothing is started")]
+
+    monkeypatch.setattr(preflight, "run", checks)
+    assert await run_main([mode, "--vault", str(tmp_path), "--home", str(tmp_path)]) == 1
+    assert seen == {"uses_llm": asks, "model": DEFAULT_MODEL}
