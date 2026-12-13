@@ -13,12 +13,14 @@ A Temporal workflow that is part-way through is continued by whatever code the w
 1. See what is on: `gardener status`, and note which schedules are enabled.
 2. Pause them: `gardener schedule disable <those names>`.
 3. Wait until no workflow is running: `temporal workflow list --query 'ExecutionStatus="Running"'`
-4. Update the code (`git pull --ff-only` or check out the release tag), then reinstall: `pipx install --force .`; if you installed with the
+4. Stop the worker and watcher, so nothing runs while files change (macOS services: `gardener service uninstall --only worker --only watcher`;
+   otherwise stop `gardener up`). Update the code (`git pull --ff-only` or check out the release tag), then reinstall: `pipx install --force .`; if you installed with the
    `curl` line, `pipx install --force git+https://github.com/agileresearchservices/obsidian-gardener@main` (nothing to pull). For a development
    install `pip install -e .` whenever `pyproject.toml` changed. Do not upgrade unrelated packages in the same environment.
-5. Restart the worker (and the watcher if you use it). macOS services: `launchctl kickstart -k gui/$(id -u)/com.gardener.worker`. Otherwise stop
-   `gardener up` and start it again.
-6. `gardener schedule install --vault <vault>` if the changelog says schedules changed, then `gardener schedule enable <names>`.
+5. Start them again. macOS services: `gardener service install --only worker`, and
+   `gardener service install --only watcher --vault <vault>` if you use it. Otherwise `gardener up`.
+6. `gardener schedule install --vault <vault>` if the changelog says schedules changed (existing ones stay as they are; new ones start enabled
+   unless you add `--paused`). Then `gardener schedule enable <the names you paused>`.
 7. Check: `gardener doctor`, `gardener status`, and the newest lines of `~/.gardener/logs/worker.log` (services) or the `gardener up` terminal.
 
 **For contributors:** a change that alters the commands an already running workflow would issue must be guarded with `workflow.patched`, or it will

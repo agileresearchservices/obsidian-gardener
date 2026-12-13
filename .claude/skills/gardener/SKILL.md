@@ -13,7 +13,8 @@ Gardener changes notes by itself, by rule. Anything that makes it run for real c
 - `gardener run tags|frontmatter|reorg|links --preview` (writes nothing to the vault; needs `gardener up` running). Without `--llm` it calls no API.
 
 ## Only when the user explicitly asks for that exact step
-- Anything that sends note excerpts to the Anthropic API: `gardener run propagate` (always, even with `--preview`) and any run with `--llm`.
+- Anything that sends note excerpts to the Anthropic API: `gardener run propagate` (always, even with `--preview`), any run with `--llm`,
+  and `gardener schedule install` without `--paused` (it turns the Claude jobs on when a sign-in works).
 - `gardener init` (writes their config): ask for the vault path and which folders are private first.
 - `gardener run <job>` without `--preview`, `gardener schedule install` and `gardener schedule enable`: these change notes. Show a preview first.
 - `gardener undo <sha> --apply`, `gardener history release`, `gardener service install`.
