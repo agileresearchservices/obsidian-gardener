@@ -1,97 +1,30 @@
 name: test
-# While the repo is private, Actions minutes are limited and a macOS minute counts as ten. So: run once per pull request (not again
-# on the merge to main) and keep one macOS job. tests/test_ci_budget.py holds this.
+# The bare minimum while the repo is private and Actions minutes are limited: one Linux job, once per pull request.
+# Run macOS and the other Python versions locally. tests/test_ci_budget.py holds this.
 on:
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+  pull-requests: read   # the secret scan lists the PR's commits
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with: {python-version: "3.12"}
-      - run: pip install ruff
-      - run: ruff check gardener tests scripts
-
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        python: ["3.11", "3.12", "3.13"]
-        include:
-          - {os: macos-latest, python: "3.13"}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with: {python-version: "${{ matrix.python }}"}
-      - name: Install the Temporal CLI (the demo test and `gardener up` use it)
-        run: |
-          curl -sSf https://temporal.download/cli.sh | sh
-          echo "$HOME/.temporalio/bin" >> "$GITHUB_PATH"
-      - run: pip install -e '.[dev]'
-      - name: Tests (with a coverage report on one leg)
-        run: pytest -q ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.12' && '--cov=gardener --cov-report=term-missing:skip-covered' || '' }}
-
-  lowest:
-    name: lowest supported dependency versions
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with: {python-version: "3.11"}
-      - name: Install the Temporal CLI
-        run: |
-          curl -sSf https://temporal.download/cli.sh | sh
-          echo "$HOME/.temporalio/bin" >> "$GITHUB_PATH"
-      - name: The floors in pyproject.toml really work (installs the oldest allowed version of every dependency)
-        run: |
-          pip install uv
-          uv venv /tmp/lowest
-          uv pip install --python /tmp/lowest/bin/python --resolution lowest-direct -e .
-          uv pip install --python /tmp/lowest/bin/python pytest pytest-asyncio
-          /tmp/lowest/bin/python -m pytest -q
-
-  package:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with: {python-version: "3.12"}
-      - name: Install the Temporal CLI
-        run: |
-          curl -sSf https://temporal.download/cli.sh | sh
-          echo "$HOME/.temporalio/bin" >> "$GITHUB_PATH"
-      - name: Build the sdist and wheel
-        run: pip install build && python -m build
-      - name: Install the wheel into a clean environment and run it
-        run: |
-          python -m venv /tmp/clean
-          /tmp/clean/bin/pip install dist/*.whl
-          /tmp/clean/bin/gardener --help
-          GARDENER_HOME=/tmp/clean-home /tmp/clean/bin/gardener demo
-      - uses: actions/upload-artifact@v7
-        with: {name: dist, path: dist/, retention-days: 7}
-
-  secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read   # the action lists the PR's commits
     steps:
       - uses: actions/checkout@v7
         with: {fetch-depth: 0}
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml}
+      - name: Install the Temporal CLI (the demo test uses it)
+        run: |
+          curl -sSf https://temporal.download/cli.sh | sh
+          echo "$HOME/.temporalio/bin" >> "$GITHUB_PATH"
+      - run: pip install -e '.[dev]' ruff
+      - run: ruff check gardener tests scripts
+      - run: pytest -q
       - uses: gitleaks/gitleaks-action@v3
         env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
