@@ -13,13 +13,15 @@ Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Five jobs pl
 | `links` | a `## Related` section linking notes that belong together | weekly | Haiku |
 | `tags` | tags for notes that have few, so they are easier to search and retrieve | daily | none |
 
-    sh install.sh                        # from a clone of this repo (or: pipx install . / uv tool install . / pip install .)
-    gardener init --vault ~/Vault        # then: gardener up   (terminal 1),   gardener run tags --preview   (terminal 2)
-    gardener schedule install --vault ~/Vault      # from here on it runs itself (--paused: create them off)
+    sh install.sh                        # from a clone of this repo; then starts the set-up
+    gardener setup                       # guided set-up; run it again to change anything
+    gardener uninstall                   # guided removal
+
+Without the guide (Linux, scripts): `gardener init --vault ~/Vault`, then `gardener up` (terminal 1) and
+`gardener schedule install --vault ~/Vault` (terminal 2; `--paused` creates the jobs off).
 
 **Reorg (triage, no LLM).** Needs a `Folder Rules.md` note at the vault root. Without it reorg proposes nothing. It lists the allowed
-destinations and may describe them; a `## Never move` section lists folders that are never a source or a destination
-(`no_llm_folders` are always excluded too):
+destinations and may describe them; a `## Never move` section lists folders that are never a source or a destination:
 
     ## Folders
     - Projects: active work
@@ -41,8 +43,7 @@ folder that carry it, its name in the title or (twice or more) the text, co-occu
 nearest notes in the local index. No new tag is ever invented. Useless tags (`notes`, `misc`, `general`, `todo`, `draft`, `untitled`,
 `temp`...) are never proposed even if the vault uses them; listing one in `Tag Taxonomy.md` overrides that. One proposal per note and tag. At most
 25 notes and 3 tags per note per run, most confident first. Tags are added to frontmatter `tags` only (byte-exact,
-existing tags kept; a note whose tags YAML would coerce, like `yes` or `null`, is skipped). Notes under `no_llm_folders` are neither sources nor
-targets. `tag_blocklist` (config.json) lists tags never proposed.
+existing tags kept; a note whose tags YAML would coerce, like `yes` or `null`, is skipped). `tag_blocklist` (config.json) lists tags never proposed.
 
 **Tag clean-up and the taxonomy note.** The same job merges duplicate tags: ones that differ only by plural or hyphenation
 (`meeting`/`meetings`, `machine-learning`/`machinelearning`) become `rename_tag` proposals toward the most used one, one per note,
@@ -62,27 +63,31 @@ guess and is skipped unless the note lists it.
 Run any job by hand with `gardener run <job>`.
 
 ## Search: SQLite (FTS5 + sqlite-vec), the only backend
+Ollama with `nomic-embed-text` is required: `gardener doctor` fails and `gardener run` stops without it.
 `sqlite-vec` is a core dependency. Gardener builds and refreshes its own index (default `~/.gardener/index.db`, outside the
 vault, incremental by content hash) before planning. Semantic signal: local Ollama (`ollama pull nomic-embed-text`,
-`ollama_url` defaults to `http://localhost:11434`); if Ollama is down the index falls back to FTS5-only and retries on the
-next run. Pre-flight checks all of this. (`search_backend="local"` is an in-memory test double, not a supported mode.)
+`ollama_url` defaults to `http://localhost:11434`); if Ollama goes down during a scheduled run the index falls back to FTS5-only and retries on
+the next run. Pre-flight checks all of this. (`search_backend="local"` is an in-memory test double, not a supported mode.)
 
 **Searching it yourself:** `gardener query "tax form 2025" [--limit 10] [--tag project] [--json]`. `--tag` (repeatable, all
 must match) keeps only notes carrying the tag; a parent tag also matches its nested ones (`project` finds `project/alpha`). Hybrid (BM25 plus nearest
 chunks, merged by reciprocal-rank fusion); if Ollama can't embed the query it falls back to keyword-only and says so on
-stderr. It covers the whole vault, `archive/` and the never-send folders included. **`--redact` drops every hit under
-`no_llm_folders` (titles too) and must be used whenever the output may reach Claude or any other outside service.**
+stderr. It covers the whole vault, `archive/` included.
 
 **Tags and relatedness.** Link candidates get a boost of up to 0.15 for shared tags, weighted by rarity (a tag on every note counts for
 nothing, two notes sharing a rare tag score high), shown as `tags` in a link proposal's reason. It is a boost on top of the other signals,
 so notes without tags score exactly as before. Tagging more notes (the `tags` job) therefore also improves link suggestions.
+
+## Claude
+Claude is off until you say yes in `gardener setup`, which sets `"claude": true` in `config.json`; a credential alone is not enough.
+With it on, any note can be sent to the Anthropic API.
 
 ## Claude link judging
 `gardener run links` has Claude judge each suggested link, as the weekly `gardener-links` schedule does. Judging always uses one Message Batch
 (50% price, usually done within an hour, 24h max) with a request per source note; the workflow polls on durable timers
 (`batch_poll_minutes`) and gives up (and cancels the batch) after `batch_max_wait_hours`.
 Proposals need a judged value >= `llm_min_value` (default 4 of 5) to survive. Run a worker that holds credentials:
-`gardener worker` (the default role also serves the LLM queue). Credentials, first found wins: `ANTHROPIC_API_KEY`,
+`gardener worker` (the default role also serves the LLM queue). Background services do not see your shell's variables. Credentials, first found wins: `ANTHROPIC_API_KEY`,
 `~/.gardener/anthropic_api_key` (the key and nothing else), an `ant auth login` profile. Per note, only titles, tags and the first 700 chars of each note are sent; a failed, refused or
 expired request keeps that note's heuristic proposals tagged "(unjudged)", which are never applied and are judged again next run. Empty
 `llm_model` keeps everything local, so no links are applied. A link Claude does not keep is not planned again for 90 days.
@@ -110,20 +115,18 @@ gardener doctor --llm                                    # what is missing, and 
 gardener run propagate --vault ~/Vault --preview         # checks first, then shows what it would do (calls the API)
 gardener history log                                     # what changed
 ```
-`TEMPORAL_ADDRESS` overrides `localhost:7233`.
+`TEMPORAL_ADDRESS` overrides `localhost:7234`, Gardener's own server (UI: `localhost:8234`).
 `--home` (default `~/.gardener`) holds the SQLite index, verdict cache, propagation state and git snapshots; none of it
 lives in the vault. Propagation addenda go at the end of the section Claude names (falling back to before `## Related`).
 Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is the precise filter there, so recall matters.
 
-## Privacy and limits
-- `no_llm_folders` (config.json, or `--no-llm-folder Folder`, repeatable): notes under these folders are never changed and never sent to the
-  Anthropic API, neither as a propagation source/candidate nor in link judging. Search and indexing stay local and cover everything.
+## Limits
 - Propagation skips notes edited within the last 10 minutes and handles at most 20 changed notes per run (`--quiet-minutes`, `--max-notes`).
 - Frontmatter defaults are opt-in (`--fm-default status=current`); without one, no key is added.
 - A change is skipped at apply time (`skipped:changed_since_plan`) if its note was edited after planning.
 
 ## What gets applied
-Each run decides every proposal. It is applied when its action is in `actions`, it touches no private folder, it passes its safety condition and it
+Each run decides every proposal. It is applied when its action is in `actions`, it passes its safety condition and it
 reaches its floor. Otherwise it is skipped and logged, and looked at again on a later run (an addendum below its floor is the exception: its
 source change counts as handled).
 
@@ -132,8 +135,7 @@ allows it again. This is remembered by the note's path. Once a run finds the not
 so a new `Untitled.md` starts fresh; what you undid at a path is kept, and so is the fact that a note was moved out of it. Addenda are different: a later change to a source can add another, unless you undid one for that pair.
 
 Some notes are left alone because nobody would check the result: a tag list that cannot be cleaned without losing characters (`C++`, `R&D`,
-emoji), a `tags` block with YAML comments, anything inside another git repository in the vault (it is not snapshotted either), and a move that
-would mean editing a private note's link.
+emoji), a `tags` block with YAML comments, and anything inside another git repository in the vault (it is not snapshotted either).
 
 With `automation: "off"`, propagation marks nothing as seen, so turning it on loses nothing; the cost is that every run sends the changed notes
 to Claude again. Pause `gardener-propagate` if you leave it off for long.
@@ -146,7 +148,7 @@ to Claude again. Pause `gardener-propagate` if you leave it off for long.
 | `add_link` | 0.55 | Claude judged and kept it (no API key, no links). Confidence is the lower of the search score and Claude's value |
 | `move` | 0.9 | 3 or more units of evidence from 2 or more kinds (links, tags, similar notes): one wikilink is not enough |
 | `add_addendum` | 0.5 | the floor is the search score of the older note, not the model's certainty |
-| `create_note` | none | a new note from a plugin's import: applied only into an existing or the import folder, never private, never over a file, once per source id |
+| `create_note` | none | a new note from a plugin's import: applied only into an existing or the import folder, never over a file, once per source id |
 
 Keys in `config.json`:
 - `actions`: what Gardener may do (default: all seven). `["set_frontmatter", "rename_tag"]` limits it to those two.
@@ -171,17 +173,18 @@ See [plugins.md](plugins.md). `gardener import <source> [--since DATE] [--previe
 
 ## Durable state and config (`~/.gardener/`)
 `index.db` (search index, disposable), `verdicts.db` (judge cache), `state.db` (propagation baseline, what was applied, skipped and undone,
-problems), `snapshots.git`, and `config.json`. Keys: `no_llm_folders`, `frontmatter_defaults`, `frontmatter_no_default_folders`, the keys above,
+problems), `snapshots.git`, and `config.json`. Keys: `vault`, `claude`, `plugins`, `frontmatter_defaults`, `frontmatter_no_default_folders`, the keys above,
 `inbox_folders`, `tag_taxonomy_note` and `tag_blocklist`. It is read when each run starts (and by the watcher on each use), so edits
 apply without reinstalling anything; flags add to it.
-The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. Run the
-Temporal dev server with its database here too, so runs survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
+The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. `gardener up` and the
+`temporal` service keep the server's database here too (`temporal.db`), so runs survive a reboot.
 Deploying workflow code changes: pause the schedules, wait until nothing is running, restart the worker, unpause.
 
 ## Running unattended
-- **Services (macOS launchd):** `gardener service plist` previews, `install` writes `~/Library/LaunchAgents/com.gardener.*.plist`
-  for the Temporal dev server (database `~/.gardener/temporal.db`) and the worker; they start at login and restart on
-  crash, logs in `~/.gardener/logs/`. The rest is opt-in: `--only ollama`, `keepawake`, `watcher`. Stop copies started by hand first. `status` / `uninstall` manage them.
+- **Services (macOS launchd):** `gardener setup` installs them. By hand: `gardener service plist` previews, `install` writes
+  `~/Library/LaunchAgents/com.gardener.*.plist` for Temporal (ports 7234 and 8234, 127.0.0.1 only), the worker and the services of
+  plugins that are on; they start at login and restart on crash, logs in `~/.gardener/logs/`. The rest is opt-in: `--only ollama`,
+  `keepawake`, `watcher`. Stop copies started by hand first. `status` / `uninstall` manage them.
 - **Ollama:** the `ollama` service runs `ollama serve`, so embeddings survive a reboot (stop a hand-started `ollama serve`, or quit the Ollama
   app, first: both use port 11434). If embedding fails during a run, notes are indexed without vectors, retried next run, and `gardener status`
   reports it.
@@ -195,7 +198,7 @@ Deploying workflow code changes: pause the schedules, wait until nothing is runn
   is awake (they catch up after waking). On battery it still sleeps. Remove with `gardener service uninstall --only keepawake`.
 - **Schedules:** `gardener schedule install --vault ~/Vault` creates `gardener-propagate` (30 min), `gardener-frontmatter`
   (daily), `gardener-reorg` (daily, no LLM), `gardener-tags` (daily, no LLM) and `gardener-links` (weekly). New ones start **enabled**; propagate and links call the
-  Anthropic API on vault content and start enabled only if a Claude credential works. `--paused` creates them all off; `disable` and `enable`
+  Anthropic API on vault content and start enabled only if Claude is turned on and the credential works. `--paused` creates them all off; `disable` and `enable`
   change one. An enabled schedule changes notes by itself. A job never runs twice at once.
   Each run re-indexes first and reads `config.json` as it is at that moment.
 - **Snapshots:** if git fails, the snapshot step writes a zip of the vault to `~/.gardener/snapshot-zips/` instead, so an apply never runs unprotected.

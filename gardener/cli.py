@@ -2,8 +2,7 @@
 
   gardener setup                                         guided set-up: asks, signs you in, starts everything; safe to repeat
   gardener uninstall                                     guided removal; your vault is never deleted
-  gardener plugin list|add|remove [ui|wispr]             optional features
-  gardener init --vault ~/Vault [--private Taxes ...]   write ~/.gardener/config.json (nothing in the vault is touched)
+  gardener init --vault ~/Vault                          write ~/.gardener/config.json (nothing in the vault is touched)
   gardener doctor                                        check what is installed and running, in plain words
   gardener status                                        one screen: running? what happened? did anything go wrong?
   gardener up                                            run Temporal (dev server) and the worker in this terminal
@@ -16,10 +15,9 @@
 """
 from __future__ import annotations
 from .paths import temporal_address, TEMPORAL_PORT
-import argparse, asyncio, inspect, json, os, shutil, socket, subprocess, sys, time
+import argparse, asyncio, inspect, json, shutil, socket, subprocess, sys, time
 from pathlib import Path
 from . import paths, plugins
-from .privacy import find_entry, unmatched
 
 
 QUICKSTART = """next:
@@ -55,7 +53,6 @@ def _rules_suggestion(vault: Path) -> str:
 def init(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="gardener init", description="Write the config for a vault. Your notes are not touched.")
     paths.vault_arg(ap)
-    ap.add_argument("--private", action="append", default=[], metavar="FOLDER", help="a top-level folder that must never be sent to an API or changed (repeatable)")
     ap.add_argument("--schedules", action="store_true", help="also install the schedules, enabled; Temporal must be running")
     ap.add_argument("--create-rules", action="store_true", help="create Folder Rules.md in the vault from its folders (the only thing init can write there)")
     a = ap.parse_args(argv)
@@ -68,18 +65,8 @@ def init(argv: list[str]) -> int:
     f = home / "config.json"
     conf = json.loads(f.read_text()) if f.exists() else {}
     conf["vault"] = str(vault)
-    named = [(entry, find_entry(str(vault), entry)) for entry in a.private]
-    missing = [entry for entry, found in named if found is None]
-    if missing:   # a typo here would silently protect nothing
-        print(f"no such folder in the vault: {', '.join(map(repr, missing))}\ntop-level folders: {', '.join(sorted(p.name for p in vault.iterdir() if p.is_dir() and not p.name.startswith('.'))) or 'none'}\nnothing was written", file=sys.stderr)
-        return 1
-    conf["no_llm_folders"] = sorted({*conf.get("no_llm_folders", []), *(found for _, found in named)})
-    for entry in unmatched(str(vault), conf["no_llm_folders"]):
-        print(f"warning: private folder {entry!r} (already in config.json) matches nothing in the vault, so it protects nothing")
     f.write_text(json.dumps(conf, indent=2) + "\n")
-    print(f"wrote {f}\n  vault: {vault}\n  private folders (never sent to an API or changed): {conf['no_llm_folders'] or 'none yet'}")
-    if not conf["no_llm_folders"]:
-        print("  tip: list sensitive folders now with `gardener init --private Taxes --private Medical`, before enabling an API key")
+    print(f"wrote {f}\n  vault: {vault}")
     rules = vault / "Folder Rules.md"
     if rules.exists():
         print("  Folder Rules.md exists: reorg will use it")
@@ -218,7 +205,6 @@ COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(s
             "undo": _forward("undo"), "schedule": _forward("schedule"), "service": _forward("service"), "watch": _forward("watch"),
             "query": _forward("query"),
             "setup": _forward("wizard"), "uninstall": lambda argv: _forward("wizard")(["uninstall", *argv]),
-            "plugin": lambda argv: _forward("wizard")(["plugin", *argv]),
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}
 
 
@@ -281,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv[0] in extra:
         return _run(argv[0], argv[1:], extra[argv[0]])
     if argv[0] == "ui":
-        print("The web UI is an optional plugin: `gardener plugin add ui`", file=sys.stderr)
+        print("The web UI is an optional plugin: `gardener setup` adds it", file=sys.stderr)
     else:
         print(_help())
     return 2

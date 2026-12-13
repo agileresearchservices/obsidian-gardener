@@ -27,19 +27,19 @@ def _snapshot(v):
 def test_init_writes_config_and_leaves_the_vault_untouched(tmp_path, home, capsys):
     v = _vault(tmp_path)
     before = _snapshot(v)
-    assert cli.main(["init", "--vault", str(v), "--private", "Taxes"]) == 0
+    assert cli.main(["init", "--vault", str(v)]) == 0
     conf = json.loads((home / "config.json").read_text())
-    assert conf == {"vault": str(v.resolve()), "no_llm_folders": ["Taxes"]}
+    assert conf == {"vault": str(v.resolve())}
     assert _snapshot(v) == before
     assert "Folder Rules.md" in capsys.readouterr().out
 
 
-def test_init_keeps_existing_settings_and_merges_private_folders(tmp_path, home):
+def test_init_keeps_existing_settings(tmp_path, home):
     v = _vault(tmp_path)
-    home.mkdir(); (home / "config.json").write_text(json.dumps({"sync_check": False, "no_llm_folders": ["Medical"]}))
-    cli.main(["init", "--vault", str(v), "--private", "Taxes"])
+    home.mkdir(); (home / "config.json").write_text(json.dumps({"sync_check": False, "claude": True}))
+    cli.main(["init", "--vault", str(v)])
     conf = json.loads((home / "config.json").read_text())
-    assert conf["sync_check"] is False and conf["no_llm_folders"] == ["Medical", "Taxes"]
+    assert conf["sync_check"] is False and conf["claude"] is True
 
 
 def test_create_rules_is_the_only_vault_write_and_lists_folders(tmp_path, home):

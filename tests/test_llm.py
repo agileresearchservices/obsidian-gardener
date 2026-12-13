@@ -1,7 +1,7 @@
 import json, re
 from types import SimpleNamespace as NS
 import pytest
-from gardener import activities as a
+from gardener import activities as a, llm
 from gardener.llm import (SYSTEM, Verdict, VerdictCache, apply_verdicts, build_prompt, fetch_batch_verdicts, merge,
                           parse_message, partition, remember, request_params, submit_link_batch)
 from gardener.models import DriftConfig, Proposal
@@ -252,3 +252,27 @@ async def test_batch_past_its_deadline_is_cancelled_and_the_run_still_finishes(t
         planned = await run(link_run(tmp_path, v, batch_max_wait_hours=1))
     assert cancelled == ["msgbatch_1"]
     assert planned and all(p.reason.endswith("(unjudged)") and p.status == "skipped" for p in planned)
+
+
+@pytest.mark.parametrize("conf", [None, "{}", '{"claude": false}', '{"claude": "yes"}', "not json"])
+def test_no_claude_client_without_an_explicit_yes(tmp_path, monkeypatch, conf):
+    monkeypatch.setattr(llm, "HOME", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")     # having a credential is not consent
+    if conf is not None:
+        (tmp_path / "config.json").write_text(conf)
+    with pytest.raises(llm.ClaudeNotEnabled):
+        llm.new_client()
+
+
+def test_claude_yes_gives_a_client(tmp_path, monkeypatch):
+    import anthropic
+    monkeypatch.setattr(llm, "HOME", str(tmp_path))
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: "client")
+    (tmp_path / "config.json").write_text('{"claude": true}')
+    assert llm.new_client() == "client"
+
+
+async def test_a_run_that_needs_claude_starts_nothing_without_a_yes(tmp_path, capsys):
+    from gardener.run import main
+    assert await main(["links", "--vault", str(tmp_path), "--home", str(tmp_path)]) == 1
+    assert "Claude is not turned on" in capsys.readouterr().out

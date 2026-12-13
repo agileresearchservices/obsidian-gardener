@@ -8,7 +8,6 @@ from gardener.decisions import (ACTIONS, FLOORS, JUDGE_MEMORY_DAYS, JUDGED_OUT, 
                                 skip_reason)
 from gardener.llm import Verdict, apply_verdicts
 from gardener.models import DriftConfig, Note, Proposal, ReorgInput
-from gardener.privacy import is_hidden
 from tests.helpers import gardening
 
 EVIDENCE = {"links": 2, "tags": 1, "similar": 0}
@@ -64,36 +63,6 @@ def test_a_link_needs_the_judge():
 def test_a_move_needs_three_units_of_two_kinds(evidence):
     p = _p("move", 1.0, to="X/a.md", **({"evidence": evidence} if evidence else {}))
     assert skip_reason(p, ACTIONS) == "weak evidence for a move"
-
-
-@pytest.mark.parametrize("p", [
-    _prop("set_frontmatter", "Payroll/a.md"), _prop("add_link", "A/x.md", link="W-4", link_path="Payroll/W-4.md"),
-    _prop("move", "inbox/x.md", to="Payroll/x.md"), _prop("move", "Payroll/x.md", to="A/x.md"),
-    addendum("A/t.md", "Payroll/s.md", "m"), addendum("Payroll/t.md", "A/s.md", "m")],
-    ids=["target", "link-target", "move-into", "move-out", "addendum-source", "addendum-target"])
-def test_anything_touching_a_private_folder_is_hidden(p):
-    assert is_hidden(p, DriftConfig(no_llm_folders=["Payroll"])) and not is_hidden(p, DriftConfig())
-
-
-async def test_a_run_never_applies_a_private_proposal_even_if_a_planner_made_one(tmp_path):
-    """The planners already leave private notes alone; the workflow checks again before writing."""
-    from temporalio import activity
-    v = tmp_path / "v"; (v / "Payroll").mkdir(parents=True)
-    (v / "Payroll/a.md").write_text("secret\n"); (v / "b.md").write_text("body\n")
-
-    @activity.defn(name="plan_frontmatter_activity")
-    async def leaky(vault_path: str, cfg: DriftConfig) -> list[Proposal]:
-        return [fm("Payroll/a.md"), fm("b.md")]
-
-    state = str(tmp_path / "state.db")
-    async with gardening(leaky) as run:
-        props = await run(ReorgInput(str(v), mode="frontmatter", state_path=state, git_dir=str(tmp_path / "s.git"), sync_check=False,
-                                     config=DriftConfig(no_llm_folders=["Payroll"])))
-    assert {p.target: p.status for p in props} == {"Payroll/a.md": "skipped", "b.md": "applied"}
-    assert (v / "Payroll/a.md").read_text() == "secret\n" and "status: current" in (v / "b.md").read_text()
-    st = DecisionStore(state)
-    assert [r[2] for r in st.suppressed()] == ["private folder"] and st.rejected() == {"fm:b.md#status"}
-    st.close()      # the private one is only skipped; what was applied is settled
 
 
 # ---------------------------------------------------------------- memory

@@ -6,7 +6,7 @@ harder to search and to link. Nothing is invented from outside the vault:
 - **Vocabulary** = tags used by at least `tag_min_uses` notes. A tag is proposed for a note only when at least two
   independent signals agree (folder siblings, the tag's name in the title/text, co-occurrence with the note's own tags,
   tags of its nearest notes in the embedding index) and their combined score reaches `tag_min_confidence`.
-- One proposal per (note, tag), and one you undo is never proposed again. Notes under `no_llm_folders` are neither sources nor targets.
+- One proposal per (note, tag), and one you undo is never proposed again.
 - **Aliases**: tags that differ only by plural or hyphenation (`meeting`/`meetings`, `machine-learning`/`machinelearning`) are
   merged into the most-used one by `rename_tag` proposals, one per note, grouped as "rename #old -> #new". An optional note at
   the vault root (`Tag Taxonomy.md`, `tag_taxonomy_note` in config.json) overrides what is learned:
@@ -30,7 +30,6 @@ import yaml
 from .frontmatter import _FM, _fm_tags, apply_set_frontmatter, normalize_tag, tags_have_comment
 from .models import DriftConfig, Note, Proposal
 from .planner import _bullets
-from .privacy import is_private
 from .paths_guard import safe_path
 from .rawio import SkipFile, load
 
@@ -150,7 +149,7 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
     cannot hold the slots new candidates should take."""
     tax = taxonomy or Taxonomy()
     block = {t for t in map(normalize_tag, cfg.tag_blocklist) if t} | tax.never
-    pool = [n for n in notes if not is_private(n.path, cfg) and n.path.lower() != "todo.md" and n.path != cfg.tag_taxonomy_note]
+    pool = [n for n in notes if n.path.lower() != "todo.md" and n.path != cfg.tag_taxonomy_note]
     raw_of = {n.path: note_tags(n) for n in pool}
     alias = learn_aliases(Counter(t for ts in raw_of.values() for t in ts), tax, cfg.tag_min_uses)
     tags_of = {p: {alias.get(t, t) for t in ts} for p, ts in raw_of.items()}   # a note with #meetings already has #meeting

@@ -1,5 +1,5 @@
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -7,7 +7,6 @@ from temporalio.exceptions import ActivityError, ApplicationError, ChildWorkflow
 
 with workflow.unsafe.imports_passed_through():
     from .decisions import FLOORS, JUDGED_OUT, skip_reason
-    from .privacy import is_hidden
     from .activities import (apply_snapshotted_batch_activity, cancel_judge_batch_activity, collect_judge_batch_activity,
                              conflicts_activity, detect_changes_activity, filter_rejected_activity, index_vault_activity,
                              judge_batch_status_activity, log_run_activity, log_would_apply_activity, mark_seen_activity, plan_frontmatter_activity,
@@ -114,7 +113,7 @@ class ReorgPlanWorkflow:
             if inp.llm_model and worth:   # only links that could be applied are sent to Claude
                 judged = await self._judge(inp, worth)
                 kept = {p.id for p in judged}
-                out = [p for p in worth if p.id not in kept and not is_hidden(p, cfg)]
+                out = [p for p in worth if p.id not in kept]
                 if out:  # remembered for a while, so the same pairs do not fill the per-run slots forever
                     await self._state(inp, record_skipped_activity, out, [JUDGED_OUT] * len(out), False)
                 asked = {p.id for p in worth}
@@ -177,7 +176,7 @@ class ReorgPlanWorkflow:
         reasons: list[str] = []
         taken: dict[str, int] = {}
         for p in sorted(props, key=lambda x: (-x.confidence, x.id)):
-            why = "private folder" if is_hidden(p, cfg) else skip_reason(p, inp.actions, inp.min_confidence)
+            why = skip_reason(p, inp.actions, inp.min_confidence)
             if why:
                 p.status = "skipped"
                 skipped.append(p)
@@ -214,8 +213,7 @@ class ReorgPlanWorkflow:
         try:
             result = await workflow.execute_child_workflow(
                 ApplyBatchesWorkflow.run,
-                ApplyInput(inp.vault_path, inp.git_dir, batch, inp.batch_size, sync_check=inp.sync_check, state_path=inp.state_path,
-                           private=(inp.config or DriftConfig()).no_llm_folders),
+                ApplyInput(inp.vault_path, inp.git_dir, batch, inp.batch_size, sync_check=inp.sync_check, state_path=inp.state_path),
                 id=f"{workflow.info().workflow_id}-apply")
         except ChildWorkflowError:
             await self._event(inp, "applying changes failed; some may be applied. See the worker log and `gardener undo --list`.")
@@ -236,7 +234,6 @@ class ApplyInput:
     settle_max_polls: int = 30
     sync_check: bool = True
     state_path: str = ""  # where the batch records what it changes, so undo can remember it
-    private: list[str] = field(default_factory=list)  # never-send folders: nothing under them is written, not even a link
 
 
 @dataclass
@@ -263,7 +260,7 @@ class ApplyBatchesWorkflow:
             n = i // inp.batch_size + 1
             baseline = await workflow.execute_activity(conflicts_activity, inp.vault_path, **opts)
             res = await workflow.execute_activity(   # snapshots and changes in one activity, one batch at a time across runs
-                apply_snapshotted_batch_activity, args=[inp.git_dir, inp.vault_path, n, batch, inp.state_path, inp.private],
+                apply_snapshotted_batch_activity, args=[inp.git_dir, inp.vault_path, n, batch, inp.state_path],
                 heartbeat_timeout=timedelta(minutes=2), task_queue=WRITE_QUEUE, retry_policy=WRITE_RETRY,
                 start_to_close_timeout=timedelta(minutes=30))  # waits for other runs, then two whole-vault snapshots
             self.done.update(res)

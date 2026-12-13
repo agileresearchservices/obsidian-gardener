@@ -1,16 +1,15 @@
 """The one place `<home>/config.json` is read and turned into DriftConfig / ReorgInput values.
 
-  {"no_llm_folders": [...], "frontmatter_defaults": {...}, "frontmatter_no_default_folders": [...], "actions": [...],
+  {"claude": true, "frontmatter_defaults": {...}, "frontmatter_no_default_folders": [...], "actions": [...],
    "min_confidence": {...}, "automation": "on", "sync_check": false, "inbox_folders": [...], ...}
 
 Every consumer (a run started by hand, a scheduled run, the watcher) calls load_settings() when it needs the
-values, not once at startup, so an edit to config.json (above all a new never-send folder) applies from the next run."""
+values, not once at startup, so an edit to config.json applies from the next run."""
 from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
 from .models import DriftConfig
-from .privacy import relative_entry
 
 KEYS = ("inbox_folders", "tag_taxonomy_note")   # plain preferences; every threshold is a built-in default
 
@@ -25,10 +24,7 @@ REMOVED_KEYS = ("auto_calibrate", "reject_expired", "auto_approve", "auto_approv
 
 def load_settings(home: str | Path) -> dict:
     f = Path(home).expanduser() / "config.json"
-    conf = json.loads(f.read_text()) if f.exists() else {}
-    if conf.get("no_llm_folders") and conf.get("vault"):   # an absolute or ~ path in the file still protects the folder
-        conf["no_llm_folders"] = [relative_entry(e, conf["vault"]) for e in conf["no_llm_folders"]]
-    return conf
+    return json.loads(f.read_text()) if f.exists() else {}
 
 
 def claude_allowed(home: str | Path) -> bool:
@@ -48,7 +44,6 @@ def drift_config(conf: dict, base: DriftConfig | None = None) -> DriftConfig:
     base = base or DriftConfig()
     return replace(
         base,
-        no_llm_folders=_union(conf.get("no_llm_folders", []), base.no_llm_folders),
         frontmatter_defaults={**conf.get("frontmatter_defaults", {}), **base.frontmatter_defaults},
         frontmatter_no_default_folders=_union(conf.get("frontmatter_no_default_folders", []), base.frontmatter_no_default_folders),
         tag_blocklist=_union(conf.get("tag_blocklist", []), base.tag_blocklist),
@@ -56,15 +51,11 @@ def drift_config(conf: dict, base: DriftConfig | None = None) -> DriftConfig:
         **{k: conf[k] for k in KEYS if k in conf})
 
 
-def _vault_relative(cfg: DriftConfig, vault: str) -> DriftConfig:
-    return replace(cfg, no_llm_folders=[relative_entry(e, vault) for e in cfg.no_llm_folders])
-
-
 def apply_settings(inp, conf: dict):
     """A ReorgInput with config.json merged in. Idempotent."""
     return replace(
         inp,
-        config=_vault_relative(drift_config(conf, inp.config), inp.vault_path),
+        config=drift_config(conf, inp.config),
         actions=list(conf.get("actions", inp.actions)),
         min_confidence={**inp.min_confidence, **conf.get("min_confidence", {})},
         automation=conf.get("automation", inp.automation),  # config.json wins: one switch that cannot be overridden by a schedule's flags

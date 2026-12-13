@@ -82,7 +82,7 @@ def test_a_retried_apply_keeps_the_first_before_snapshot(tmp_path, monkeypatch):
     env = ActivityEnvironment()
     real = a._apply_batch
 
-    def dies_midway(vault_path, batch, private=None):
+    def dies_midway(vault_path, batch):
         real(vault_path, batch[:1])
         raise SystemExit("worker killed")
 

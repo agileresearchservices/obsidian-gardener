@@ -11,7 +11,7 @@ A scheduled run plans and applies what passes the rule in decisions.py; nobody i
 runs twice at once.
 Each run re-indexes the vault first and reads config.json as it is when the run starts."""
 from __future__ import annotations
-import argparse, asyncio, os, sys
+import argparse, asyncio, sys
 from datetime import timedelta
 from pathlib import Path
 from temporalio.client import (Client, Schedule, ScheduleActionStartWorkflow, ScheduleAlreadyRunningError, ScheduleIntervalSpec,
@@ -87,7 +87,7 @@ async def install(vault: str, home: str, rules_note: str = "Folder Rules.md", pa
     if created and not paused:
         print("Enabled jobs change notes by themselves; `gardener schedule disable <name>` stops one.")
     if llm and claude:
-        print(f"{' and '.join(llm)} send excerpts of notes outside your private folders to the Anthropic API.")
+        print(f"{' and '.join(llm)} send excerpts of your notes to the Anthropic API.")
     elif llm and not paused:
         print(f"{' and '.join(llm)} stay paused until Claude is turned on: `gardener setup`.")
 

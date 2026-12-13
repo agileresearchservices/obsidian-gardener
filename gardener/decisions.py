@@ -26,7 +26,7 @@ def move_evidence_ok(evidence: dict | None) -> bool:
 
 
 def skip_reason(p: Proposal, actions, floors: dict[str, float] | None = None) -> str:
-    """Why a proposal is not applied, or "" when it is. Callers also skip anything touching a never-send folder (privacy.is_hidden)."""
+    """Why a proposal is not applied, or "" when it is."""
     if p.action not in actions or p.action not in ACTIONS:
         return "action not enabled"
     if p.action == "move" and not move_evidence_ok(p.payload.get("evidence")):
@@ -267,8 +267,7 @@ class DecisionStore:
         """{decision: {action: count}} since `since`."""
         out: dict[str, dict[str, int]] = {}
         for decision, action, n in self.db.execute(
-                "select case when decision = 'rejected' and coalesce(reason, '') = 'private' then 'private' else decision end, action, count(*) "
-                "from decisions where ts >= ? group by 1, action", (since,)):
+                "select decision, action, count(*) from decisions where ts >= ? group by decision, action", (since,)):
             out.setdefault(decision, {})[action] = n
         return out
 

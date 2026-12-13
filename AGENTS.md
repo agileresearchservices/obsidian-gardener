@@ -15,7 +15,7 @@ and is worth running before you do. Do not add CI triggers (Actions minutes are 
 user can understand over a clever one.
 
 ## Rules that must not be broken
-- **Private folders** (`no_llm_folders`): their notes are never sent to the Anthropic API and never changed.
+- **Claude only by explicit yes** (`"claude": true` in `config.json`): without it no note is sent to the Anthropic API. With it, any note can be.
 - **Only what passes the rule is written** (`decisions.skip_reason`): an enabled action at or above its floor. Nobody is asked, so a new action
   needs a floor or a safety condition, and tests for it.
 - **What a user undoes is never redone**, and a change is made once: a hand revert sticks too (addenda: see docs/reference.md).

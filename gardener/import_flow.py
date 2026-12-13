@@ -17,7 +17,6 @@ with workflow.unsafe.imports_passed_through():
     from .import_activities import (clean_import_activity, list_import_activity, mark_import_run_activity, paused_jobs_activity,
                                     place_import_activity, stage_import_activity)
     from .models import DriftConfig, Proposal, ReorgInput
-    from .privacy import is_hidden
     from .workflows import LLM_QUEUE, SLOW_QUEUE, ApplyBatchesWorkflow, ApplyInput, ReorgPlanWorkflow
 
 BATCH = 20
@@ -89,7 +88,7 @@ class ImportWorkflow:
         props = await self._do(filter_rejected_activity, [base.state_path, props, base.vault_path])
         chosen, skipped, reasons = [], [], []
         for p in props:
-            why = "private folder" if is_hidden(p, cfg) else skip_reason(p, base.actions, base.min_confidence)
+            why = skip_reason(p, base.actions, base.min_confidence)
             p.status = "skipped" if why else "approved"
             (skipped if why else chosen).append(p)
             reasons += [why] if why else []
@@ -99,7 +98,7 @@ class ImportWorkflow:
             result = await workflow.execute_child_workflow(
                 ApplyBatchesWorkflow.run,
                 ApplyInput(base.vault_path, base.git_dir, chosen, base.batch_size, sync_check=base.sync_check,
-                           state_path=base.state_path, private=cfg.no_llm_folders),
+                           state_path=base.state_path),
                 id=f"{workflow.info().workflow_id}-apply-{batch}")
             for p in chosen:
                 outcome = result.results.get(p.id)
