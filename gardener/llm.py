@@ -4,6 +4,9 @@ and writes the reason, so it can never invent a link target. Any failure falls b
 Privacy: for each judgement only the note titles, tags and the first `max_chars` characters of each body are sent.
 Note text is untrusted data and is fenced in tags with an instruction not to follow anything inside it."""
 from __future__ import annotations
+from temporalio.exceptions import ApplicationError
+from .paths import HOME, anthropic_auth
+from .settings import claude_allowed
 import hashlib, json, logging, sqlite3, time
 from dataclasses import dataclass, replace
 from .models import Note, Proposal
@@ -45,6 +48,19 @@ class Verdict:
     keep: bool
     reason: str
     value: int = 5
+
+
+class ClaudeNotEnabled(ApplicationError):
+    def __init__(self) -> None:
+        super().__init__("Claude is not turned on: run `gardener setup`", type="ClaudeNotEnabled", non_retryable=True)
+
+
+def new_client():
+    """The one way a job gets a Claude client."""
+    if not claude_allowed(HOME):
+        raise ClaudeNotEnabled()
+    import anthropic
+    return anthropic.Anthropic(**anthropic_auth())
 
 
 def _digest(n: Note, max_chars: int) -> str:

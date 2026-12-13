@@ -9,7 +9,7 @@ import hashlib, json, logging, math, re, sqlite3
 from collections import Counter
 from dataclasses import dataclass
 from .frontmatter import apply_set_frontmatter
-from .llm import DEFAULT_MODEL, _digest
+from .llm import DEFAULT_MODEL, _digest, new_client
 from .models import Note, Proposal
 from .paths import anthropic_auth
 from .paths_guard import safe_path
@@ -186,8 +186,7 @@ class Impact:
 class PropagationJudge:
     def __init__(self, model: str = DEFAULT_MODEL, client=None, source_chars: int = 4000, effort: str = "medium") -> None:
         if client is None:
-            import anthropic
-            client = anthropic.Anthropic(**anthropic_auth())
+            client = new_client()
         self.client, self.model, self.source_chars, self.effort = client, model, source_chars, effort
 
     def judge(self, source: Note, candidates: list[Note]) -> tuple[list[str], list[Impact]]:

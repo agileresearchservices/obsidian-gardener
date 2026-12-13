@@ -11,6 +11,20 @@ from pathlib import Path
 HOME = os.environ.get("GARDENER_HOME", "~/.gardener")
 STATE = f"{HOME}/state.db"
 
+# Gardener runs its own Temporal server, on its own ports, so that it never uses one that is there for something else.
+TEMPORAL_PORT, TEMPORAL_UI_PORT = 7234, 8234
+TEMPORAL_UI = f"http://localhost:{TEMPORAL_UI_PORT}"
+
+
+def temporal_address() -> str:
+    return os.environ.get("TEMPORAL_ADDRESS") or f"localhost:{TEMPORAL_PORT}"
+
+
+def temporal_server_args(db: Path) -> list[str]:
+    """`temporal ...` arguments for Gardener's server: this computer only, and nothing fetched from the internet."""
+    return ["server", "start-dev", "--db-filename", str(db), "--ip", "127.0.0.1", "--port", str(TEMPORAL_PORT),
+            "--ui-port", str(TEMPORAL_UI_PORT), "--ui-disable-news-fetch"]
+
 
 def home() -> Path:
     return Path(HOME).expanduser()

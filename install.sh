@@ -2,7 +2,7 @@
 # Installs Obsidian Gardener for your user. It installs programs only: it does not touch a vault, write settings or start services.
 # Safe to run again: it adds only what is missing and never upgrades an installed Gardener (see docs/operations.md for that).
 #
-#   sh install.sh             install
+#   sh install.sh             install, then start the guided set-up
 #   sh install.sh --dry-run   show what it would run, and change nothing
 #
 # Run from a clone, it installs that clone. Piped from curl, it installs from GitHub (branch or tag: GARDENER_REF, default main).
@@ -84,6 +84,7 @@ main() {
 
     if have brew; then
         if ! have temporal; then missing="$missing temporal"; fi
+        if ! have ollama; then missing="$missing ollama"; fi      # required: it makes the search index
         for tool in $missing; do
             run brew install "$tool"
         done
@@ -102,6 +103,7 @@ main() {
             [ "$os" = Linux ] || die "install Homebrew (https://brew.sh) or the Temporal CLI (https://docs.temporal.io/cli/setup-cli), then run this again"
             download_temporal
         fi
+        if ! have ollama; then say "Ollama is required and not installed: https://ollama.com/download (then: gardener setup)"; fi
     fi
 
     if [ -n "$installed" ]; then
@@ -120,11 +122,16 @@ main() {
            [ -n "$dry" ] || PATH=$old_path "$(command -v pipx)" ensurepath || true
            say "Open a new terminal so that $bin is on your PATH." ;;
     esac
-    if [ -n "$dry" ]; then say "Dry run: nothing was changed."; else
-        say "Done. Next:"
-        say "  gardener demo --offline              try it on a throwaway vault"
-        say "  gardener init --vault ~/Vault --private Taxes    then point it at yours, naming folders to keep private"
-        say "  Claude is optional: $REPO#add-claude-optional"
+    if [ -n "$dry" ]; then say "Dry run: nothing was changed."; return 0; fi
+    say "Installed."
+    # a terminal to ask in: under `curl | sh` stdin is the script itself, so the questions are read from the terminal
+    if [ -t 1 ] && (: </dev/tty) 2>/dev/null && have gardener; then
+        say "Starting the guided set-up (Ctrl-C to leave it for later: gardener setup)"
+        gardener setup </dev/tty
+    else
+        say "Next:"
+        say "  gardener setup                  guided set-up"
+        say "  gardener demo --offline         try it on a throwaway vault first"
     fi
 }
 

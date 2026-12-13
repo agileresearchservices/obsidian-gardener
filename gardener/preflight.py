@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from .llm import DEFAULT_MODEL
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
-from .paths import anthropic_auth, home, vault_arg
+from .paths import anthropic_auth, home, vault_arg, temporal_address
 
 from .paths import HOME
 from .privacy import unmatched
@@ -115,9 +115,9 @@ def check_ollama(url: str, model: str, get=None) -> Check:
     try:
         names = [m["name"] for m in get(url.rstrip("/") + "/api/tags")["models"]]
     except Exception:
-        return Check("ollama", WARN, f"not reachable at {url}; fine: search is keyword-only and similar-note evidence is off. For semantic search run `ollama serve`")
+        return Check("ollama", FAIL, f"not reachable at {url}; it is required: run `gardener setup`, or `ollama serve`")
     if not any(n == model or n.split(":")[0] == model for n in names):
-        return Check("ollama", WARN, f"up, but model {model!r} is not pulled (keyword-only search until you run `ollama pull {model}`)")
+        return Check("ollama", FAIL, f"up, but model {model!r} is not pulled: `ollama pull {model}`")
     return Check("ollama", OK, f"up at {url}, {model} available")
 
 
@@ -171,7 +171,7 @@ async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://local
         checks.append(check_anthropic(llm_model))
     if temporal:
         queues = [SLOW_QUEUE] + ([LLM_QUEUE] if llm else []) + ([WRITE_QUEUE] if write else [])
-        checks += await check_temporal(address or os.getenv("TEMPORAL_ADDRESS", "localhost:7233"), queues)
+        checks += await check_temporal(address or temporal_address(), queues)
     return checks
 
 

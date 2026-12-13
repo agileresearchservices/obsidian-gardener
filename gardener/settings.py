@@ -31,6 +31,14 @@ def load_settings(home: str | Path) -> dict:
     return conf
 
 
+def claude_allowed(home: str | Path) -> bool:
+    """Notes are sent to Claude only after the person said yes (`gardener setup` records it). Having a credential is not consent."""
+    try:
+        return load_settings(home).get("claude") is True
+    except (OSError, ValueError):
+        return False
+
+
 def _union(*lists) -> list:
     return list(dict.fromkeys(x for xs in lists for x in xs))
 

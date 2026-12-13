@@ -35,7 +35,7 @@ def checks(home: str) -> list[Check]:
     return [Check("plugin:wispr", OK if ok else FAIL, detail)]
 
 
-def turn_on() -> None:
+def turn_on(history: bool = True) -> None:
     """Signing in is how you opt in: switch the plugin on and schedule the import. Safe to repeat."""
     plugins.set_enabled("wispr", True)
     vault = paths.vault_default()
@@ -43,7 +43,8 @@ def turn_on() -> None:
         if not vault:
             raise RuntimeError("no vault configured: run `gardener init` first")
         print(f"New meetings will be imported: {asyncio.run(install_schedule('wispr', vault, str(paths.home())))}.")
-        print(f"Your history: {asyncio.run(start_bulk('wispr', vault, str(paths.home())))}.")
+        if history:
+            print(f"Your history: {asyncio.run(start_bulk('wispr', vault, str(paths.home())))}.")
     except Exception as e:  # signed in either way; the schedule can come later
         print(f"Not scheduled yet ({e}). Start Gardener, then run `gardener schedule install`.")
 
@@ -57,6 +58,12 @@ def turn_off() -> None:
         print(f"Signed out and plugin off. The schedule could not be removed ({e}): run `gardener wispr logout` again once Temporal is up.")
 
 
+def _wants_history() -> bool:
+    if not sys.stdin.isatty():
+        return True
+    return input("Import all your past meetings too? (No = recent and new ones only) [Y/n]: ").strip().lower() not in ("n", "no")
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="gardener wispr", description="Wispr Flow meetings")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -68,7 +75,7 @@ def main(argv: list[str]) -> int:
             turn_off()
             return 0
         print(f"Signed in. {asyncio.run(wispr.login())} meeting(s) visible.")
-        turn_on()
+        turn_on(history=_wants_history())
         ok, detail = status(wispr.TokenFile())
         print(detail)
         return 0 if ok else 1

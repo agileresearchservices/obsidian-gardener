@@ -10,7 +10,7 @@ from .applier import apply_add_link, apply_move, apply_create_note
 from .frontmatter import apply_set_frontmatter, plan_frontmatter, spare_commented_tags
 from .tagging import apply_add_tag, apply_rename_tag, parse_taxonomy, plan_tags
 from .decisions import DecisionStore, drop_rejected, keys
-from .privacy import is_private, sendable_links
+from .privacy import is_private, sendable_links, unmatched
 from .paths import anthropic_auth
 from .paths_guard import safe_path
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, change_hash, detect_changes, plan_propagation
@@ -19,7 +19,7 @@ from .snapshot import head_label, snapshot_or_zip, vault_lock
 from .planner import parse_never_move, parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
-from .llm import (DEFAULT_MODEL, BatchHandle, apply_verdicts, batch_status, cancel_batch, fetch_batch_verdicts,
+from .llm import (new_client, DEFAULT_MODEL, BatchHandle, apply_verdicts, batch_status, cancel_batch, fetch_batch_verdicts,
                   submit_link_batch, VerdictCache, merge, partition, remember)
 from .vault import parse_note, scan_vault
 
@@ -86,7 +86,19 @@ def heartbeating(every: float = 10.0):
 def resolve_input_activity(inp: ReorgInput) -> ReorgInput:
     """Merge <home>/config.json (read now, on the worker's machine) into the run's input, so a scheduled run always uses the
     current settings, above all the current never-send folders."""
-    return apply_settings(inp, load_settings(inp.home))
+    out = apply_settings(inp, load_settings(inp.home))
+    check_private_folders(out)
+    return out
+
+
+def check_private_folders(inp: ReorgInput) -> None:
+    """A private folder that was renamed or deleted protects nothing, and nobody watches a scheduled run: stop instead."""
+    if missing := unmatched(inp.vault_path, inp.config.no_llm_folders):
+        why = (f"private folder(s) {', '.join(map(repr, missing))} not found in the vault, so nothing was run: "
+               "choose your private folders again with `gardener setup`")
+        if inp.state_path:
+            record_event_activity(inp.state_path, why)
+        raise ApplicationError(why, type="PrivateFolderMissing", non_retryable=True)
 
 
 def _skip_keys(state_path: str) -> set[str]:
@@ -316,8 +328,7 @@ def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, ol
 
 
 def _anthropic():
-    import anthropic
-    return anthropic.Anthropic(**anthropic_auth())
+    return new_client()
 
 
 @activity.defn

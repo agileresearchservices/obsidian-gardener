@@ -11,11 +11,12 @@ from collections import Counter
 from pathlib import Path
 from temporalio.client import Client, WorkflowFailureError
 from . import preflight
+from .settings import claude_allowed
 from .llm import DEFAULT_MODEL
 from .models import DriftConfig, ReorgInput
 from .settings import apply_settings, load_settings
 from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
-from .paths import HOME, vault_arg
+from .paths import HOME, vault_arg, temporal_address
 
 
 PLAN_WAIT_SECONDS = 90   # most runs take seconds; judged links and propagation can take longer
@@ -68,6 +69,9 @@ async def main(argv: list[str]) -> int:
     uses_llm = bool(a.llm) or a.mode in ("links", "propagate")   # neither can change anything without Claude
     if uses_llm and not a.llm:
         a.llm = DEFAULT_MODEL
+    if uses_llm and not claude_allowed(a.home):
+        print("Claude is not turned on: run `gardener setup`. Nothing started.")
+        return 1
     inp = build_input(a)
     if not a.skip_preflight:
         checks = await preflight.run(inp.vault_path, inp.sqlite_path, a.ollama_url, "nomic-embed-text", uses_llm,
@@ -77,7 +81,7 @@ async def main(argv: list[str]) -> int:
         if any(c.level == preflight.FAIL for c in checks):
             print("\nNOT READY; nothing started.")
             return 1
-    client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
+    client = await Client.connect(temporal_address())
     wid = f"gardener-{a.mode}-{uuid.uuid4().hex[:8]}"
     handle = await client.start_workflow(ReorgPlanWorkflow.run, inp, id=wid, task_queue=SLOW_QUEUE)
     print(f"\nstarted {wid}; working...", flush=True)

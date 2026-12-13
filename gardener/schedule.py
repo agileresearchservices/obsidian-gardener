@@ -19,8 +19,9 @@ from temporalio.client import (Client, Schedule, ScheduleActionStartWorkflow, Sc
 from .run import flags_to_input, make_parser
 from .llm import DEFAULT_MODEL
 from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
-from .paths import HOME, vault_arg
+from .paths import HOME, vault_arg, temporal_address
 from . import plugins
+from .settings import claude_allowed
 
 # name -> (mode, interval, uses the Anthropic API)
 PLANS = {
@@ -61,12 +62,12 @@ def build_schedules(vault: str, home: str = HOME, *, paused: bool = False, claud
 
 
 async def _client() -> Client:
-    return await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
+    return await Client.connect(temporal_address())
 
 
 async def install(vault: str, home: str, rules_note: str = "Folder Rules.md", paused: bool = False) -> None:
     client = await _client()
-    claude = not paused and await asyncio.to_thread(claude_works)
+    claude = not paused and claude_allowed(home) and await asyncio.to_thread(claude_works)
     created = []
     full = str(Path(vault).expanduser())
     wanted = build_schedules(full, home, paused=paused, claude=claude, rules_note=rules_note)
@@ -88,7 +89,7 @@ async def install(vault: str, home: str, rules_note: str = "Folder Rules.md", pa
     if llm and claude:
         print(f"{' and '.join(llm)} send excerpts of notes outside your private folders to the Anthropic API.")
     elif llm and not paused:
-        print(f"{' and '.join(llm)} stay paused: no working Claude credential. After `ant auth login`, run `gardener schedule enable {' '.join(llm)}`.")
+        print(f"{' and '.join(llm)} stay paused until Claude is turned on: `gardener setup`.")
 
 
 async def set_paused(names: list[str], paused: bool) -> None:

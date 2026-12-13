@@ -16,7 +16,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
-from .paths import HOME
+from gardener.paths import HOME
 
 PORT, PAGE_SIZE, POOL = 8765, 20, 200
 TEMPORAL_UI = "http://localhost:8233"
@@ -130,7 +130,7 @@ class App:
                 f"<code>gardener service install</code>. Search still works.</div>")
 
     def settings(self) -> dict:
-        from .settings import load_settings
+        from gardener.settings import load_settings
         try:
             return load_settings(self.home)
         except Exception:  # noqa: BLE001 - a broken config.json must not take the page down
@@ -149,9 +149,9 @@ class App:
     # --- Search -------------------------------------------------------------------------------------------------------
 
     def search(self, qs: dict) -> str:
-        from .frontmatter import normalize_tag
-        from .query import browse, search
-        from .sqlite_index import SqliteIndex, ollama_embedder
+        from gardener.frontmatter import normalize_tag
+        from gardener.query import browse, search
+        from gardener.sqlite_index import SqliteIndex, ollama_embedder
         q = qs.get("q", [""])[0].strip()
         tags = [t for t in qs.get("tag", []) if t]
         folder = qs.get("folder", [""])[0]
@@ -242,8 +242,8 @@ class App:
     # --- Observability --------------------------------------------------------------------------------------------------
 
     def jobs(self, qs: dict) -> str:
-        from . import preflight
-        from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
+        from gardener import preflight
+        from gardener.workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
 
         async def work(c):
             running = [wf async for wf in c.list_workflows('ExecutionStatus="Running"', limit=100)]
@@ -320,7 +320,7 @@ class App:
         return _page("/log", "Worker log", body, live=True)
 
     def recent(self, qs: dict) -> str:
-        from .decisions import DecisionStore
+        from gardener.decisions import DecisionStore
         now = time.time()
         try:
             runs = self.temporal(lambda c: _collect(c.list_workflows('WorkflowType="ReorgPlanWorkflow" AND ExecutionStatus!="Running"', limit=50)))

@@ -3,7 +3,7 @@ import shutil, threading, urllib.error, urllib.request, uuid
 from contextlib import contextmanager
 from pathlib import Path
 import pytest
-from gardener import web
+from gardener_ui import web
 from gardener.models import DriftConfig
 from gardener.sqlite_index import SqliteIndex
 from gardener.vault import scan_vault
