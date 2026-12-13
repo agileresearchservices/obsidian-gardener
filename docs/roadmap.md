@@ -1,7 +1,7 @@
 # Roadmap
 
 What Gardener gets next: notes from Wispr Flow. Nothing here is built or promised. Below are the goal, what the owner has decided,
-the design, phases that could each be one small pull request, how to tell it works, risks, and what is still open.
+the design, the phases (commits on one pull request), how to tell it works, risks, and what is still open.
 
 **Recommendation** marks a choice proposed here, to confirm before any code. **Unverified** marks something nobody has checked yet.
 Statements about the current code were checked against `main` on 2026-12-13, and Wispr Flow facts
@@ -14,18 +14,17 @@ never a real vault, `~/.gardener`, Wispr account or running server.
 
 ## Notes from Wispr Flow
 
-**Goal.** A scheduled Temporal job that watches Wispr Flow for new meeting notes, writes each one into the
-vault once, and leaves tagging and filing to the existing jobs, so notes arrive and settle over time without anyone running anything.
+**Goal.** Meetings recorded by Wispr Flow appear in the vault, already in the right folder, tagged and linked, with nothing to sort by
+hand: the history once, in bulk, and new meetings from then on. Temporal runs all of it.
 
 **Decided (2026-12-13).**
 - Your own meetings only. Scratchpad notes may come later; meetings shared with you are left out.
 - One note per meeting, with the summary and the full transcript.
-- Notes land in `Meetings/`, which is added to `inbox_folders` (default `inbox`, `unsorted`, `misc`) so that `reorg` can file them.
-- The first run goes back 30 days.
-- **No sorting by hand.** Every imported note gets every job (frontmatter, tags, links, filing, `propagate`) without the owner doing
-  anything. A meeting that fits no folder stays in `Meetings/`, tagged and linked: that is its home, not a queue to clear.
-- Imported notes are sources for `propagate`, so decisions made in a meeting reach related older notes. That sends meeting text to
-  Anthropic.
+- **No inbox.** A note is created straight into the folder where it belongs. One that fits no folder lives in `Meetings/`, which is a
+  home, not a queue.
+- **No sorting by hand.** Every imported note gets every job (frontmatter, tags, links, filing, `propagate`).
+- **An initial bulk import, then scheduled maintenance.** The bulk import goes back 30 days unless you ask for more.
+- **Temporal** runs the import and every job after it. Only the browser sign-in is a plain command.
 
 **Transcription.** Wispr Flow's Notetaker already transcribes meetings; Gardener fetches the transcript and summary and does not process
 audio. Wispr's developer API ([api-docs.wisprflow.ai](https://api-docs.wisprflow.ai/introduction)) converts audio that you send into
@@ -51,67 +50,65 @@ text, with its own key and billing; it is not needed here (non-goal), and dictat
 - Not recommended: reading the desktop app's local files, which are undocumented and can change with any update.
 
 **Design.**
-- **A new job, `import`:** a mode of `ReorgPlanWorkflow`, so it uses the same decide, apply and log path, and a schedule
-  `gardener-import` in `schedule.PLANS` (every 30 minutes, created paused until `gardener wispr login` has worked). Its fetch activity
-  runs on `gardener-llm`, the queue for anything that calls an outside API. The client uses the official `mcp` Python package, a new
-  pinned dependency (**Unverified** that its OAuth support suits an unattended worker). The token is a second secret, kept in
-  `~/.gardener/wispr_token.json`, readable by the owner alone.
-- **What is new:** meetings that started in the last N days (`search_meetings`, `sort: "start"`, `since`), minus shared ones, minus ids
-  already imported, minus any without a summary or that ended less than a few hours ago (the summary may still change). This needs no
-  modified time.
-- **No note text in workflow history:** the activity writes each finished note to `~/.gardener/imports/<id>.md`, outside the vault, and
-  returns proposals that carry only the id, the target path and the file's hash.
-- **The note:** frontmatter (`source: wispr-flow`, `wispr_id`, `date`, attendee names), then the summary, then the transcript. All Wispr
-  text is made inert first, like Claude's addenda: no embeds, HTML, code or live links, so a transcript cannot run a plugin or load a
-  remote image. `propagate.safe_addendum` also cuts text to 1,500 characters (`MAX_ADDENDUM`), so it needs a variant without the cap.
-  The file name holds the date and a short id, so two meetings with the same title do not collide.
-- **The rule:** `create_note` joins `decisions.ACTIONS`, with a safety condition instead of a confidence floor: the target is inside the
-  import folder, not private (`privacy.is_hidden`), does not exist, the staged file still has its hash, and the id is not in the ledger.
-  `auto_max_per_run` (20) already caps it per run, so a first backfill also arrives over several runs.
-- **Writing:** `apply_create_note`, registered in `activities._apply_one`, writes with `rawio.write_atomic` and refuses an existing
-  file. It runs inside `apply_snapshotted_batch_activity`, so under `vault_lock` with snapshots before and after.
-- **Imported once:** a new `imports(source, source_id, path, ts)` table in `state.db`, written when the note is created. A path-keyed
-  decision is not enough: `DecisionStore.forget_gone` forgets what was applied to a note that is gone, so a note you deleted or moved by
-  hand would come back. The ledger is never forgotten by itself.
-- **Undo:** `gardener undo` already deletes a file its batch added if it is unchanged, and records the undo; the ledger keeps it away.
-- **All jobs, straight after the import.** When notes were created, the import run then does, for those notes: re-index, frontmatter,
-  tags, links, filing, `propagate`. In that order, because tags and links are the evidence that filing uses. It does not wait for the
-  daily or weekly schedules, and each change still passes the rule, is snapshotted and can be undone.
-- **Why the jobs as they are would not do it (checked):** `tags` proposes only when two signals agree on a tag the vault already uses.
-  `reorg` uses no model: it needs `Folder Rules.md` and a move needs 3 units of evidence from 2 kinds (wikilinks, tags, similar notes),
-  and a new transcript has no links or tags. `links` runs weekly. If the watcher runs, it triggers `reorg` 2 minutes after a note
-  appears, before `tags` has run.
-- **Claude files what the rules cannot:** for an imported note still without tags or still in `Meetings/`, one request asks Claude to
-  choose a folder from `Folder Rules.md` (or none) and tags from the vault's existing tags. Code checks that both are on those lists and
-  applies a confidence floor, so Claude still only proposes. Its confidence is its own estimate, not a measurement: a wrong choice is
-  undone with `gardener undo` and not repeated. A meeting already filed is not moved again.
-- **What it needs once:** `Folder Rules.md` listing the folders (with a line on what belongs in each, which is what Claude reads), and
-  `Meetings` in `inbox_folders`. `doctor` reports either one missing.
-- **Claude jobs' input:** `propagate` sends the first 4,000 characters of an imported note, so in a long meeting only what is in them
-  reaches older notes: the summary comes first. The filing request sends the title, summary and attendee names.
 
-**Phases.**
-- **1. Sign-in test, no vault writes.** `gardener wispr login` and `gardener wispr list` (ids, titles, dates of your own meetings). Run
-  `list` again after the access token has expired to learn whether unattended use works. Tests with a fake MCP server: a tool outside
-  the allowlist is refused by the client.
-- **2. The `create_note` action, without Wispr.** Rule, applier, ledger and undo, fed from a staged file. Tests: refuses an existing
-  target, a private target and a changed staged file; after delete, hand move or undo the note is not created again; undo deletes it;
-  snapshots are taken; the golden test is unchanged (no planner changes).
-- **3. The import job.** Fetch, stage, propose; the `gardener-import` schedule; a step in `gardener demo` with a fake Wispr. Tests:
-  shared and unfinished meetings are skipped; the per-run cap holds; the recorded workflow history contains no transcript text; embeds,
-  HTML and URLs in a transcript arrive inert; a recorded history added to `tests/test_replay.py`.
-- **4. All jobs after import.** The import run chains the jobs for its new notes, with Claude's folder and tag choice. Tests with a fake
-  client: a folder or tag not on the lists is never applied; a private folder is never chosen; the order is kept; an undone move or tag
-  is not repeated. On the demo vault, every imported note ends up tagged, and filed or deliberately left in `Meetings/`.
-- With phase 3: [SECURITY.md](../SECURITY.md) (the second secret; transcripts enter the vault and the Claude jobs' input like any note), the
-  README and the jobs table in [reference.md](reference.md).
+*One workflow, two ways to start it.* `WisprImportWorkflow` lists meetings, fetches them in batches of 20, files, tags and creates the
+notes, then runs the follow-on jobs as child workflows. Activities that call Wispr or Claude run on `gardener-llm`. The client uses the
+official `mcp` Python package, a new pinned dependency. The token is a second secret, `~/.gardener/wispr_token.json`, readable by the
+owner alone.
+- **Initial bulk:** `gardener wispr import --since DATE` (default 30 days ago). `--preview` first says how many meetings it would import.
+  It works through date windows (`search_meetings` stops paging at 1,000 results), carries on in a new run of itself so that history
+  stays small, and can be stopped and started again: what is already imported is skipped. Each batch is one snapshot, so it can be
+  undone on its own. Recommendation: send its Claude requests as a Message Batch, at half the price.
+- **Ongoing:** a schedule `gardener-import`, every 30 minutes, created paused until sign-in works. Each run looks back 7 days, or to the
+  last successful run if that was longer ago, so a late summary or a few days with the computer off loses nothing.
+- **Maintenance:** imported notes are ordinary notes, so the scheduled `frontmatter`, `tags`, `links`, `reorg` and `propagate` jobs keep
+  looking after them like any other.
 
-**Done when** a new meeting arrives in the vault within one schedule interval of its summary being final, is tagged, linked and filed
-by the same run with nothing for you to do, appears once, stays
-deleted or moved when you do that, can be undone, and the job has run unattended for a week without signing in again.
+*Which meetings.* Your own, not yet imported, with a summary, ended a few hours ago (the summary may still change). `get_meeting` gives
+long notes and transcripts in ranges of 40,000 characters, so the fetch reads until there is no more.
+
+*Folder and tags, chosen before the note exists.* For each meeting one request gives Claude the title, summary, attendee names, the
+vault's folders (with their lines from `Folder Rules.md` if there is one; it is not required) and the tags already in use. Claude
+chooses one folder or none, and some tags. Code accepts only what is on those lists, never a private or `## Never move` folder, and
+uses `Meetings/` when the choice is missing or below the confidence floor. Claude only proposes. Its confidence is its own estimate:
+a wrong choice can be undone, and a note you move by hand stays where you put it.
+
+*The note:* frontmatter (`source: wispr-flow`, `wispr_id`, `date`, attendees, tags), the summary, then the transcript. All Wispr text is
+made inert first, like Claude's addenda: no embeds, HTML, code or live links. `propagate.safe_addendum` cuts text at 1,500 characters
+(`MAX_ADDENDUM`), so it needs a variant without the cap. The file name holds the date and a short id.
+
+*Writing it.* `create_note` joins `decisions.ACTIONS`, with a safety condition: the folder passed the checks above, the file does not
+exist, the staged file still has its hash, and the id is not in the ledger. The fetch activity stages each note in
+`~/.gardener/imports/`, so workflow history carries ids, paths and hashes, never meeting text. It is written with `rawio.write_atomic`
+inside `apply_snapshotted_batch_activity`, so under `vault_lock` with snapshots before and after.
+
+*Imported once.* An `imports(source, source_id, path, ts)` table in `state.db`. A path-keyed decision is not enough:
+`DecisionStore.forget_gone` forgets a note that is gone, so one you deleted or moved would come back. `gardener undo` deletes an
+imported note that is unchanged, and the ledger keeps it away.
+
+*After the import,* for the new notes: re-index, then `frontmatter`, `tags`, `links` and `propagate`, without waiting for their own
+schedules. `propagate` sends the first 4,000 characters of a note to Claude, so the summary comes first. Recommendation: the bulk import
+skips `propagate`, so that old meetings do not add outdated decisions to newer notes.
+
+**Phases.** All on one pull request.
+1. **Sign-in test, no vault writes.** `gardener wispr login` and `gardener wispr list`. Run `list` again after the access token has
+   expired to learn whether unattended use works. A tool outside the allowlist is refused by the client.
+2. **`create_note`.** Rule, applier, ledger and undo, fed from a staged file. Refuses an existing file, a private folder and a changed
+   staged file; after delete, hand move or undo the note is not created again; undo deletes it.
+3. **The workflow and schedule.** Fetch, stage, create; `gardener status` and `doctor` report the last good run and a failed sign-in; a
+   fake Wispr in `gardener demo`. Shared and unfinished meetings are skipped; history holds no meeting text; transcripts arrive inert;
+   a recorded history is added to `tests/test_replay.py`.
+4. **Folder, tags and the follow-on jobs,** with a fake Claude. Nothing outside the lists is applied; a private folder is never chosen.
+5. **Bulk import.** Preview, date windows, stop and resume, no duplicates.
+
+[SECURITY.md](../SECURITY.md) (the second secret, and what is sent to Claude), the README and the jobs table in
+[reference.md](reference.md) change with them.
+
+**Done when** the bulk import has run once without duplicates, a new meeting arrives in its folder, tagged and linked, within one
+schedule interval of its summary being final, a deleted or moved note stays that way, and the schedule has run unattended for a week
+without signing in again.
 
 **Risks.** The sign-in stops working and imports stop silently: `gardener status` and `doctor` must report it. Wispr changes its tools.
 Transcripts hold other people's words and can be sensitive. A transcript can contain instructions that reach Claude through `propagate`.
 
-**To decide.** How long after a meeting to wait (a few hours is proposed), and how often the job runs once the sign-in test shows what
-Wispr allows.
+**To decide.** How long after a meeting to wait (a few hours is proposed), and whether the bulk import skips `propagate`.
