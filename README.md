@@ -35,12 +35,12 @@ Gardener needs [Ollama](https://ollama.com) with the `nomic-embed-text` model (a
 search. Set-up gets it for you where it can. Everything else is optional.
 
 ## Set up
-    gardener setup                           # guided: sign-ins, background services, jobs
+    gardener setup                           # guided: asks a few questions, then everything runs
 
-It asks for your vault (picked from Obsidian's list) and gets the search model, then offers the optional parts: Claude, plugins,
-background services and jobs. Press Enter to take the default; no plugin is ticked unless you tick it.
+It asks for your vault (picked from Obsidian's list), then about Claude, the two add-ons and running in the background. Pressing
+Enter says yes; answer `n` to leave something out. When it finishes, search is ready and the jobs you allowed are running.
 
-Run it again any time to add or remove plugins, turn Claude on or off, or change jobs. On a later run, Enter changes nothing.
+Run it again any time to add or remove add-ons, turn Claude on or off, or change jobs. On a later run, Enter changes nothing.
 
 On Linux there are no background services: run `gardener up` under your own service manager, then run setup again to schedule the jobs.
 

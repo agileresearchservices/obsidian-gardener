@@ -107,7 +107,15 @@ async def list_import_activity(inp: ReorgInput, source: str, since: str) -> list
         store.close()
     async with _beating(), _reading(home, source) as session:
         items = await session.list_new(since_for(state_path, source, since), seen)
-    return [i for i in items if i.id not in seen]   # not-ready ones too: they hold back the watermark
+    items = [i for i in items if i.id not in seen]   # not-ready ones too: they hold back the watermark
+    if there := importing.in_vault(inp.vault_path, {i.id for i in items}):   # imported before this history began
+        store = DecisionStore(state_path)
+        try:
+            for source_id, path in there.items():
+                store.record_import(source, source_id, path)
+        finally:
+            store.close()
+    return [i for i in items if i.id not in there]
 
 
 @activity.defn

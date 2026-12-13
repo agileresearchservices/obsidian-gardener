@@ -19,3 +19,4 @@ The first release.
   `gardener demo` is an end-to-end test on a throwaway vault.
 - `install.sh` installs Gardener and whatever it is missing on macOS or Linux; it is safe to run again and has `--dry-run`.
 - Every dependency is pinned to an exact version.
+- Imported notes are recognised in the vault, so a fresh install neither copies nor re-sends them.

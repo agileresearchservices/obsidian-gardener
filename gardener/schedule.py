@@ -92,6 +92,13 @@ async def install(vault: str, home: str, rules_note: str = "Folder Rules.md", pa
         print(f"{' and '.join(llm)} stay paused until Claude is turned on: `gardener setup`.")
 
 
+async def trigger(names: list[str]) -> None:
+    """Run these schedules once now."""
+    client = await _client()
+    for n in names:
+        await client.get_schedule_handle(n).trigger()
+
+
 async def set_paused(names: list[str], paused: bool) -> None:
     client = await _client()
     for n in names:
@@ -123,8 +130,9 @@ def main(argv: list[str]) -> None:
     known = {*PLANS, *plugins.schedules()}
 
     def name(n: str) -> str:   # an import schedule can outlive its plugin, and must still be possible to pause
-        if n in known or n.startswith("gardener-import-"):
-            return n
+        for full in (n, f"gardener-{n}"):   # `gardener status` prints the short name
+            if full in known or full.startswith("gardener-import-") and (full == n or n.startswith("import-")):
+                return full
         raise argparse.ArgumentTypeError(f"unknown schedule {n!r}; one of: {', '.join(sorted(known))}")
 
     for c in ("enable", "disable"):

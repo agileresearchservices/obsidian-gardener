@@ -139,7 +139,7 @@ def problems() -> dict[str, str]:
     return out
 
 
-def install(names: list[str], home: Path, vault: str = "", rules_note: str = "Folder Rules.md") -> int:
+def install(names: list[str], home: Path, vault: str = "", rules_note: str = "Folder Rules.md", quiet: bool = False) -> int:
     """Write and load the services named. One that is unchanged and loaded is not touched."""
     from .snapshot import vault_lock
     uid, all_specs = os.getuid(), specs(home, vault=vault, rules_note=rules_note)
@@ -149,18 +149,18 @@ def install(names: list[str], home: Path, vault: str = "", rules_note: str = "Fo
         return 1
     todo = changed(names, home, vault, rules_note)
     for n in names:
-        if n not in todo:
+        if n not in todo and not quiet:
             print(f"{n}: unchanged")
     if not todo:
         return 0
     (home / "logs").mkdir(parents=True, exist_ok=True)
     if any(n in WRITERS for n in todo):   # never stop a worker or watcher half-way through writing a note
         with vault_lock(str(home / "snapshots.git"), lambda: print("  waiting for a change being written to the vault to finish", flush=True)):
-            return _load(todo, all_specs, uid)
-    return _load(todo, all_specs, uid)
+            return _load(todo, all_specs, uid, quiet)
+    return _load(todo, all_specs, uid, quiet)
 
 
-def _load(names: list[str], all_specs: dict, uid: int) -> int:
+def _load(names: list[str], all_specs: dict, uid: int, quiet: bool = False) -> int:
     for n in names:                     # reload cleanly if we already manage it
         _launchctl("bootout", f"gui/{uid}/{PREFIX}.{n}")
     ports = {"temporal": TEMPORAL_PORT, "ollama": 11434, **{n: port for n, (_, port) in plugins.services(every=True).items() if port}}
@@ -176,16 +176,18 @@ def _load(names: list[str], all_specs: dict, uid: int) -> int:
         path.write_bytes(plistlib.dumps(all_specs[n]))
         r = _launchctl("bootstrap", f"gui/{uid}", str(path))
         failed |= r.returncode != 0
-        print(f"{n}: {'loaded' if r.returncode == 0 else 'FAILED ' + r.stderr.strip()}")
+        if r.returncode or not quiet:
+            print(f"{n}: {'loaded' if r.returncode == 0 else 'FAILED ' + r.stderr.strip()}")
     return int(failed)
 
 
-def uninstall(names: list[str]) -> int:
+def uninstall(names: list[str], quiet: bool = False) -> int:
     """Stop and remove the services named. It does not take the vault lock: whoever stops the worker holds it."""
     for n in names:
         _launchctl("bootout", f"gui/{os.getuid()}/{PREFIX}.{n}")
         plist_path(n).unlink(missing_ok=True)
-        print(f"{n}: removed")
+        if not quiet:
+            print(f"{n}: removed")
     return 0
 
 

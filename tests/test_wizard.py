@@ -45,7 +45,7 @@ def machine(tmp_path, monkeypatch):
     monkeypatch.setattr(wizard.time, "sleep", lambda s: None)
     monkeypatch.setattr(wizard.shutil, "which", lambda name: f"/bin/{name}")
 
-    def run(cmd, quiet=False, env=None):
+    def run(cmd, quiet=False, env=None, doing=""):
         m.run.append(cmd if env is None else [*(f"{k}={v}" for k, v in env.items()), *cmd])
         if cmd[:2] == ["brew", "list"]:
             return False
@@ -55,6 +55,12 @@ def machine(tmp_path, monkeypatch):
             m.installed.pop(cmd[-1].removeprefix("gardener-"), None)
         return True
     monkeypatch.setattr(wizard, "_run", run)
+    m.indexed, m.triggered = [], []
+    monkeypatch.setattr(wizard, "_index", lambda vault: m.indexed.append(vault))
+
+    async def trigger(names):
+        m.triggered += names
+    monkeypatch.setattr(schedule, "trigger", trigger)
     monkeypatch.setattr(wizard, "_listening", lambda port: port in m.ports)
     monkeypatch.setattr(wizard, "_wait", lambda port, seconds=30: True)
     monkeypatch.setattr(wizard, "_temporal_up", lambda: m.temporal)
@@ -134,24 +140,46 @@ def plists(m) -> dict:
 
 # ---------------------------------------------------------------- first run
 
-def test_the_basics_need_only_the_vault_and_install_only_what_is_missing(machine, monkeypatch):
-    answers(monkeypatch, str(machine.vault), "n", "", "")   # vault, basics only, apply automatically, default jobs
+def test_saying_no_to_every_option_needs_only_the_vault(machine, monkeypatch):
+    # vault, rules, claude, search page, wispr, watcher, keep awake, change notes
+    answers(monkeypatch, str(machine.vault), "n", "n", "n", "n", "n", "n", "y")
     assert wizard.setup([]) == 0
-    assert config(machine) == {"vault": str(machine.vault.resolve())}
+    assert config(machine) == {"vault": str(machine.vault.resolve()), "automation": "on"}
     assert ["/bin/ollama", "pull", "nomic-embed-text"] in machine.run and record.read() == [("model", "nomic-embed-text")]
     assert machine.launchd.loaded == {"ollama", "temporal", "worker"}
     assert not any(c[0] in ("brew", "pipx", "ant", "open") or "login" in c for c in machine.run)
-    assert machine.states["gardener-reorg"] is True               # no Folder Rules.md: filing stays off
+    assert not (machine.vault / "Folder Rules.md").exists()
     assert machine.states["gardener-links"] is True and machine.states["gardener-tags"] is False
+    assert "gardener-tags" in machine.triggered and "gardener-links" not in machine.triggered
+    assert machine.indexed == [machine.vault.resolve()]
 
 
-def test_enter_at_every_question_of_a_first_run_turns_on_nothing_optional(machine, monkeypatch):
+def test_enter_at_every_question_of_a_first_run_turns_everything_on_and_runs_it(machine, monkeypatch):
+    machine.claude = OK
     answers(monkeypatch, str(machine.vault), then="")
     assert wizard.setup([]) == 0
-    assert "claude" not in config(machine) and "plugins" not in config(machine)
-    assert not settings.claude_allowed(machine.home) and not machine.installed
-    assert machine.launchd.loaded == {"ollama", "temporal", "worker", "watcher"}
-    assert not (machine.vault / "Folder Rules.md").exists()
+    assert settings.claude_allowed(machine.home) and machine.installed == {"ui": True, "wispr": True}
+    assert machine.launchd.loaded == {"ollama", "temporal", "worker", "ui", "watcher", "keepawake"}
+    assert (machine.vault / "Folder Rules.md").exists() and config(machine)["automation"] == "on"
+    assert not any(machine.states[n] for n in schedule.PLANS)
+    assert set(schedule.PLANS) <= set(machine.triggered)
+
+
+def test_not_letting_it_change_notes_is_recorded(machine, monkeypatch):
+    answers(monkeypatch, str(machine.vault), "n", "n", "n", "n", "n", "n", "n")
+    assert wizard.setup([]) == 0 and config(machine)["automation"] == "off"
+
+
+def test_a_later_run_schedules_jobs_that_are_missing(machine, monkeypatch):
+    configured(machine, monkeypatch)
+    del machine.states["gardener-tags"]
+    answers(monkeypatch, "")
+    assert wizard.setup([]) == 0 and ("install",) in machine.sched and "gardener-tags" in machine.states
+
+
+def test_numbers_may_be_separated_by_spaces(monkeypatch):
+    answers(monkeypatch, "1 3")
+    assert wizard.Ask().pick("?", ["a", "b", "c"], []) == [0, 2]
 
 
 def test_setup_stops_without_ollama_and_installs_nothing(machine, monkeypatch, capsys):
@@ -226,7 +254,7 @@ def test_a_pasted_key_is_saved_for_the_owner_only(machine, monkeypatch):
 def test_a_sign_in_alone_does_not_turn_claude_on(machine, monkeypatch):
     machine.claude = OK
     answers(monkeypatch, "")
-    assert wizard._claude(wizard.Ask()) == (False, False) and not settings.claude_allowed(machine.home)
+    assert wizard._claude(wizard.Ask()) == (False, False) and not settings.claude_allowed(machine.home)   # a later run
 
 
 def test_claude_stays_off_without_a_working_sign_in(machine, monkeypatch):
@@ -335,22 +363,21 @@ def test_the_catalogue_lists_exactly_the_plugins_in_the_repository():
     assert set(wizard.CATALOGUE) == {p.name for p in (ROOT / "plugins").iterdir() if (p / "pyproject.toml").is_file()}
 
 
-def test_no_plugin_is_ticked_on_a_first_run_and_ticking_installs_and_signs_in(machine, monkeypatch):
+def test_each_add_on_is_one_question_and_yes_installs_and_signs_in(machine, monkeypatch):
     machine.home.mkdir()
     (machine.home / "config.json").write_text(json.dumps({"vault": str(machine.vault)}))
-    asked = answers(monkeypatch, "1,2", "")      # tick both; sign in to Wispr (Enter = yes for one just added)
+    answers(monkeypatch, "", "", "")      # add both (yes on a first run); sign in to Wispr
     added = wizard._plugins(wizard.Ask(), first=True)
-    assert "[none]" in asked[0] and added == {"ui", "wispr"} and config(machine)["plugins"] == ["ui"]
+    assert added == {"ui", "wispr"} and config(machine)["plugins"] == ["ui"]
     wizard._sign_ins(wizard.Ask(), added)
     assert machine.run[-1][-2:] == ["wispr", "login"]
 
 
-def test_unticking_a_plugin_asks_and_then_signs_out_and_removes_it(machine, monkeypatch):
+def test_removing_an_add_on_takes_a_yes(machine, monkeypatch):
     configured(machine, monkeypatch)
-    answers(monkeypatch, "1", "1", "")           # plugins; keep only ui; Enter = do not remove wispr
+    answers(monkeypatch, "1", "", "")            # add-ons; Enter keeps both
     assert wizard.setup([]) == 0 and machine.run == [] and "wispr" in machine.installed
-    machine.run.clear()
-    answers(monkeypatch, "1", "2", "y")          # keep only wispr; yes, remove ui
+    answers(monkeypatch, "1", "y", "n")          # remove the search page; keep Wispr
     assert wizard.setup([]) == 0
     assert "ui" not in machine.installed and "ui" not in config(machine)["plugins"] and "ui" not in machine.launchd.loaded
     assert machine.run == [["pipx", "uninject", wizard.Path(wizard.sys.prefix).name, "gardener-ui"]]
@@ -359,9 +386,9 @@ def test_unticking_a_plugin_asks_and_then_signs_out_and_removes_it(machine, monk
 def test_a_sign_in_is_offered_only_when_the_plugin_check_fails(machine, monkeypatch):
     configured(machine, monkeypatch)
     machine.wispr = FAIL
-    answers(monkeypatch, "1", "", "")            # Enter keeps the plugins; Enter at the offered sign-in = not now
+    answers(monkeypatch, "1", "", "", "")        # Enter keeps the add-ons; Enter at the offered sign-in = not now
     assert wizard.setup([]) == 0 and machine.run == []
-    answers(monkeypatch, "1", "", "y")
+    answers(monkeypatch, "1", "", "", "y")
     assert wizard.setup([]) == 0 and machine.run[-1][-2:] == ["wispr", "login"]
 
 
@@ -483,9 +510,9 @@ def test_uninstall_goes_in_order_and_stops_the_writers_holding_the_lock(machine,
         return ["gardener-tags"], 1
     monkeypatch.setattr(wizard, "vault_lock", lock)
     monkeypatch.setattr(wizard, "_drop_now", drop)
-    monkeypatch.setattr(service, "uninstall", lambda names: events.append(("services", *names)) or 0)
+    monkeypatch.setattr(service, "uninstall", lambda names, quiet=False: events.append(("services", *names)) or 0)
     real_run = wizard._run
-    monkeypatch.setattr(wizard, "_run", lambda cmd, quiet=False, env=None: events.append(cmd[-3:] if env else cmd[-2:]) or real_run(cmd, quiet, env))
+    monkeypatch.setattr(wizard, "_run", lambda cmd, quiet=False, env=None, doing="": events.append(cmd[-3:] if env else cmd[-2:]) or real_run(cmd, quiet, env))
     real_move = wizard.shutil.move
     monkeypatch.setattr(wizard.shutil, "move", lambda a, b: events.append("data") or real_move(a, b))
     answers(monkeypatch, "", "", "", "y", "y", "n")        # remove; backup; notes stay; model: yes; temporal: yes; keep program
