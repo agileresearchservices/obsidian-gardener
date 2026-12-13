@@ -60,9 +60,9 @@ def main(argv: list[str]) -> int:
             if cmd == "summary":
                 print(summary_text(store.summary(cutoff), int(days)) or f"nothing in the last {int(days)} days")
             else:
-                kinds = ("auto", "would_auto", "undone") + (("suppressed", "would_suppress") if "--all" in rest else ())
+                kinds = ("auto", "approved", "would_auto", "undone") + (("suppressed", "would_suppress") if "--all" in rest else ())
                 rows = store.audit(cutoff, kinds)
-                names = {"auto": "applied", "would_auto": "would apply", "suppressed": "skipped", "would_suppress": "would skip"}
+                names = {"auto": "applied", "approved": "applied", "would_auto": "would apply", "suppressed": "skipped", "would_suppress": "would skip"}
                 for ts, decision, action, target, conf, key in rows:
                     print(f"{_when(ts)}  {names.get(decision, decision):<12}{action:<16}{_conf(conf):>5}  {target or key}")
                 print(f"{len(rows)} item(s) in the last {int(days)} days" if rows else f"nothing in the last {int(days)} days")

@@ -1,4 +1,4 @@
-"""CI minutes are limited while the repo is private, and macOS counts tenfold. Keep the workflows from growing back."""
+"""CI minutes are limited while the repo is private (and macOS counts tenfold). Keep the workflows from growing back."""
 from pathlib import Path
 
 import yaml
@@ -6,14 +6,17 @@ import yaml
 WORKFLOWS = Path(__file__).parents[1] / ".github" / "workflows"
 
 
-def test_one_macos_job_and_no_second_run_on_merge():
-    macos = 0
+def load(name):
+    wf = yaml.safe_load((WORKFLOWS / name).read_text())
+    return wf[True], wf["jobs"]  # YAML reads the key `on` as a boolean
+
+
+def test_a_pull_request_runs_one_linux_job():
+    on_pr = []
     for f in WORKFLOWS.glob("*.yml"):
-        wf = yaml.safe_load(f.read_text())
-        on = wf[True]  # YAML reads the key `on` as a boolean
-        assert "branches" not in (on.get("push") or {}), f"{f.name}: a pull request has already run this"
-        for job in wf["jobs"].values():
-            matrix = job.get("strategy", {}).get("matrix", {})
-            assert not any("macos" in str(os) for os in matrix.get("os", [])), f"{f.name}: add macOS as a single `include` entry"
-            macos += "macos" in str(job["runs-on"]) or sum("macos" in str(i.get("os")) for i in matrix.get("include", []))
-    assert macos == 1
+        on, jobs = load(f.name)
+        assert "branches" not in (on.get("push") or {}), f"{f.name}: the pull request has already run this"
+        assert all(j["runs-on"] == "ubuntu-latest" and "strategy" not in j for j in jobs.values()) or f.name == "release.yml", f.name
+        if "pull_request" in on:
+            on_pr += [f"{f.name}:{name}" for name in jobs]
+    assert on_pr == ["test.yml:test"]

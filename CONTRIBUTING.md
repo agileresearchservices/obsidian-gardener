@@ -8,8 +8,9 @@ passes the rule in `decisions.py` is written, and nothing touching `no_llm_folde
 A workflow change needs a `workflow.patched` guard unless it is deployed with nothing running; new `Proposal` fields need defaults.
 
 ## Workflow
-Changes go through a branch and a pull request; `main` only receives squash-merges with passing CI (ubuntu with Python 3.11 to 3.13, macOS with 3.13).
-CI runs on pull requests, and every push to one costs minutes, so run `pytest` and `ruff` locally first and push when it passes.
+Changes go through a branch and a pull request; `main` only receives squash-merges with passing CI.
+CI is one Linux job (Python 3.12) per push to a pull request, to save Actions minutes: run `pytest` and `ruff` locally first, push once,
+and run macOS or other supported Python versions yourself when a change could differ there.
 Fill in the pull request template: what changed, how you verified it, and whether it touches privacy, workflow code or vault writes.
 Never put note contents, API keys or private folder names in an issue, a pull request, a test fixture or a log line. Test fixtures use made-up notes.
 

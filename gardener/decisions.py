@@ -104,13 +104,15 @@ def scopes(p: Proposal) -> list[str]:
 
 def summary_text(summary: dict[str, dict[str, int]], days: int = 7) -> str:
     """A count-only line from DecisionStore.summary(). Empty when nothing happened."""
-    names = {"auto": "applied", "undone": "undone by you", "suppressed": "skipped", "would_auto": "would apply (nothing written)",
-             "would_suppress": "would skip (nothing written)"}
-    parts = []
+    names = {"auto": "applied", "approved": "applied", "undone": "undone by you",      # "approved", "rejected": the earlier
+             "rejected": "rejected by you", "auto_rejected": "rejected",               # approval workflow's words
+             "suppressed": "skipped", "would_auto": "would apply (nothing written)", "would_suppress": "would skip (nothing written)"}
+    counts: dict[str, dict[str, int]] = {}
     for decision, label in names.items():
-        by = summary.get(decision)
-        if by:
-            parts.append(f"{label} {sum(by.values())} (" + ", ".join(f"{n} {a}" for a, n in sorted(by.items())) + ")")
+        for action, n in summary.get(decision, {}).items():
+            by = counts.setdefault(label, {})
+            by[action] = by.get(action, 0) + n
+    parts = [f"{label} {sum(by.values())} (" + ", ".join(f"{n} {a}" for a, n in sorted(by.items())) + ")" for label, by in counts.items()]
     return f"last {days} days: " + "; ".join(parts) if parts else ""
 
 
@@ -122,7 +124,7 @@ class DecisionStore:
         # what a batch was about to change, so that undoing it can remember exactly those proposals
         self.db.execute("create table if not exists applied(batch text, path text, key text, action text, ts real, unique(batch, path, key))")
         self.db.execute("create table if not exists events(ts real, text text)")   # things that went wrong, shown by `gardener status`
-        for col, typ in (("confidence", "real"), ("target", "text"), ("scopes", "text"), ("reason", "text"), ("evidence", "text"), ("run", "text")):  # added later: older files lack them
+        for col, typ in (("confidence", "real"), ("target", "text"), ("scopes", "text"), ("reason", "text"), ("evidence", "text"), ("run", "text"), ("gone", "real")):  # added later: older files lack them
             try:
                 self.db.execute(f"alter table decisions add column {col} {typ}")
             except sqlite3.OperationalError:
@@ -132,7 +134,7 @@ class DecisionStore:
         """Settled, never proposed again: applied, undone by you (or rejected under an earlier version). What was said about a
         note holds under each path Gardener's own moves gave it, so a change undone before or after a move is not redone."""
         keys = {k for (k,) in self.db.execute("select key from decisions where decision in ('undone', 'rejected', 'auto_rejected')"
-                                           " or (decision in ('auto', 'approved') and action != 'add_addendum')")}
+                                           " or (decision in ('auto', 'approved') and action != 'add_addendum' and gone is null)")}
         for move, dest in self.db.execute("select key, path from applied where action = 'move' order by ts"):
             src = move.removeprefix("move:")
             if dest != src:
@@ -218,7 +220,7 @@ class DecisionStore:
         self.db.commit()
         return n
 
-    def audit(self, since: float, kinds: tuple[str, ...] = ("auto", "would_auto", "undone")) -> list[tuple[float, str, str, str, float | None, str]]:
+    def audit(self, since: float, kinds: tuple[str, ...] = ("auto", "approved", "would_auto", "undone")) -> list[tuple[float, str, str, str, float | None, str]]:
         """(ts, decision, action, target, confidence, key) of automatic decisions since `since`, newest first."""
         q = ",".join("?" * len(kinds))
         return list(self.db.execute(
@@ -260,20 +262,21 @@ class DecisionStore:
 
     def forget_gone(self, vault: str) -> None:
         """A note deleted or renamed away takes "already made" with it, so a new note reusing its name (`Untitled.md`) starts
-        fresh. Gone means: no file under any path Gardener's own moves link it to. Undos are kept."""
+        fresh. Gone means: no file under any path Gardener's own moves link it to. The rows stay, marked, so `history` still shows
+        what was done; undos keep holding."""
         root = Path(vault)
         if not root.is_dir():
             return
         moves = self._moves()
         gone = []
-        for rowid, target in self.db.execute("select rowid, target from decisions where decision in ('auto', 'approved') and target != ''"):
+        for rowid, target in self.db.execute("select rowid, target from decisions where decision in ('auto', 'approved') and target != '' and gone is null"):
             paths = {target}
             for src, dest in moves:
                 if src in paths or dest in paths:
                     paths |= {src, dest}
             if not any((root / path).exists() or (root / path).with_name(f".{Path(path).name}.icloud").exists() for path in paths):
-                gone.append((rowid,))
-        self.db.executemany("delete from decisions where rowid = ?", gone)
+                gone.append((time.time(), rowid))
+        self.db.executemany("update decisions set gone = ? where rowid = ?", gone)
         self.db.commit()
 
     def release(self, prefix: str, dry_run: bool = False) -> int:

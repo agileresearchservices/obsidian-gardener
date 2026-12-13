@@ -1,11 +1,9 @@
 # Tag a commit on main with vX.Y.Z and this builds it and drafts a GitHub release. A person reviews the draft and publishes it.
-# On pull requests that touch the release files it only runs the checks. Nothing is published to PyPI.
+# Runs only on a tag, to save Actions minutes. Nothing is published to PyPI.
 name: release
 on:
   push:
     tags: ["v*"]
-  pull_request:
-    paths: [.github/workflows/release.yml, scripts/release_check.py, pyproject.toml, CHANGELOG.md]
 permissions:
   contents: read
 jobs:

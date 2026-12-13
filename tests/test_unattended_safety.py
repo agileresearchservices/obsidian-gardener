@@ -1,9 +1,10 @@
 """Nobody reviews a change any more, so these cases must be refused or remembered by the code itself."""
 import subprocess
+import time
 
-from gardener import snapshot, undo
+from gardener import history, snapshot, undo
 from gardener.applier import apply_move
-from gardener.decisions import DecisionStore, drop_rejected, keys
+from gardener.decisions import DecisionStore, drop_rejected, keys, summary_text
 from gardener.frontmatter import apply_set_frontmatter, plan_frontmatter, spare_commented_tags
 from gardener.models import DriftConfig, Proposal
 from gardener.paths_guard import safe_path
@@ -100,3 +101,29 @@ def test_a_comment_in_tags_holds_back_only_the_tags(tmp_path):
     assert p.payload == {"set": {"status": "current"}, "expect": {"status": None}}
     assert apply_set_frontmatter(str(tmp_path), p) == "applied" and "# keep me" in (tmp_path / "a.md").read_text()
     assert spare_commented_tags(str(tmp_path), fm("a.md", {"tags": ["foo"]}, {"tags": ["Foo"]})) is None
+
+
+def test_history_still_shows_what_was_done_to_a_note_that_is_gone(tmp_path):
+    (tmp_path / "v").mkdir()
+    st = DecisionStore(str(tmp_path / "s.db"))
+    done = fm("a.md", {"status": "current"}); done.status = "applied"
+    st.record([done])
+    st.forget_gone(str(tmp_path / "v"))
+    assert st.rejected() == set() and [r[3] for r in st.audit(0)] == ["a.md"] and st.summary(0)["auto"] == {"set_frontmatter": 1}
+    st.record([done])                                        # a new note of that name is changed, and that is settled again
+    assert st.rejected() == {"fm:a.md#status"} and len(st.audit(0)) == 2
+    st.close()
+
+
+def test_decisions_made_under_the_approval_workflow_are_counted_and_listed(tmp_path, capsys):
+    path = str(tmp_path / "s.db")
+    st = DecisionStore(path)
+    st.db.executemany("insert into decisions(key, action, decision, ts, target) values (?,?,?,?,?)",
+                      [("link:a.md->B", "add_link", "approved", time.time(), "a.md"), ("move:c.md", "move", "rejected", time.time(), "c.md")])
+    st.record([Proposal("link:d.md->B", "add_link", "d.md", "r", {"link": "B"}, status="applied")])
+    st.db.commit()
+    assert summary_text(st.summary(0)) == "last 7 days: applied 2 (2 add_link); rejected by you 1 (1 move)"
+    st.close()
+    history.main(["log", "--state", path])
+    out = capsys.readouterr().out
+    assert "a.md" in out and "d.md" in out and "2 item(s)" in out
