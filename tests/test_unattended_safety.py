@@ -1,13 +1,15 @@
 """Nobody reviews a change any more, so these cases must be refused or remembered by the code itself."""
 import subprocess
 import time
+from pathlib import Path
 
-from gardener import history, snapshot, undo
-from gardener.applier import apply_move
+from gardener import history, paths, snapshot, undo
+from gardener.applier import apply_add_link, apply_move
 from gardener.decisions import DecisionStore, drop_rejected, keys, summary_text
 from gardener.frontmatter import apply_set_frontmatter, plan_frontmatter, spare_commented_tags
 from gardener.models import DriftConfig, Proposal
 from gardener.paths_guard import safe_path
+from gardener.planner import parse_rules
 from gardener.vault import parse_note, scan_vault
 
 
@@ -41,15 +43,6 @@ def test_listing_batches_of_a_repo_with_no_commit_is_empty(tmp_path):
     g = tmp_path / "snap.git"
     subprocess.run(["git", "init", "-q", "--bare", str(g)], check=True)
     assert undo.batches(str(g)) == []
-
-
-def test_a_move_never_edits_a_private_note_even_in_an_ignored_folder(tmp_path):
-    (tmp_path / "inbox").mkdir(); (tmp_path / "archive/Taxes").mkdir(parents=True)
-    (tmp_path / "inbox/x.md").write_text("x\n")
-    (tmp_path / "archive/Taxes/s.md").write_text("see [[ inbox/x]]\n")
-    move = Proposal("move:inbox/x.md", "move", "inbox/x.md", "r", {"to": "proj/x.md"})
-    assert apply_move(str(tmp_path), move, private=("archive/Taxes",)) == "skipped:linked_from_private"
-    assert (tmp_path / "inbox/x.md").exists() and (tmp_path / "archive/Taxes/s.md").read_text() == "see [[ inbox/x]]\n"
 
 
 def test_what_was_applied_is_not_applied_again_after_a_hand_revert_until_released(tmp_path):
@@ -127,3 +120,26 @@ def test_decisions_made_under_the_approval_workflow_are_counted_and_listed(tmp_p
     history.main(["log", "--state", path])
     out = capsys.readouterr().out
     assert "a.md" in out and "d.md" in out and "2 item(s)" in out
+
+
+def test_a_symlink_is_neither_read_nor_written(tmp_path):
+    (tmp_path / "Real").mkdir(); (tmp_path / "Work").mkdir(); (tmp_path / "Real/Note.md").write_text("mine\n")
+    (tmp_path / "Work/Copy.md").symlink_to(tmp_path / "Real/Note.md")
+    (tmp_path / "Shortcut").symlink_to(tmp_path / "Real", target_is_directory=True)
+    assert [n.path for n in scan_vault(str(tmp_path), [])] == ["Real/Note.md"]
+    for target in ("Work/Copy.md", "Shortcut/Note.md"):
+        assert apply_add_link(str(tmp_path), Proposal("link:x", "add_link", target, "r", {"link": "A"})) == "skipped:outside_vault"
+    assert (tmp_path / "Work/Copy.md").is_symlink() and (tmp_path / "Real/Note.md").read_text() == "mine\n"
+
+
+def test_proposals_cannot_leave_the_vault(tmp_path):
+    vault = tmp_path / "v"; (vault / "inbox").mkdir(parents=True)
+    (vault / "inbox/n.md").write_text("x\n"); (tmp_path / "outside.md").write_text("x\n")
+    assert apply_move(str(vault), Proposal("move:inbox/n.md", "move", "inbox/n.md", "r", {"to": "../n.md"})) == "skipped:outside_vault"
+    assert apply_add_link(str(vault), Proposal("link:x", "add_link", "../outside.md", "r", {"link": "A"})) == "skipped:outside_vault"
+    assert (vault / "inbox/n.md").exists() and (tmp_path / "outside.md").read_text() == "x\n"
+    assert parse_rules("## Folders\n- ..\n- .\n- People\n") == ["People"]
+
+
+def test_tests_cannot_reach_the_real_gardener_home():
+    assert paths.home() != Path.home() / ".gardener"

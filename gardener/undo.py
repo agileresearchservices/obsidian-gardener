@@ -11,11 +11,10 @@ What is reversed is remembered and never proposed again (`gardener history relea
 from __future__ import annotations
 import argparse, subprocess, sys
 from pathlib import Path, PurePosixPath
-from .applier import public, relink, rewrite_links
+from .applier import relink, rewrite_links
 from .decisions import DecisionStore
 from .paths_guard import safe_path
 from .rawio import SkipFile, decode, encode, write_atomic
-from .settings import load_settings
 from .snapshot import snapshot_or_zip, vault_lock
 from .paths import HOME, vault_arg
 
@@ -80,7 +79,7 @@ def _keep_links(data: bytes, stayed: list[tuple[str, str]]) -> bytes:
     return data if text == tf.text else encode(tf, text)
 
 
-def undo(vault: str, git_dir: str, sha: str, apply: bool = False, state_path: str = "", private: tuple[str, ...] = ()) -> list[str]:
+def undo(vault: str, git_dir: str, sha: str, apply: bool = False, state_path: str = "") -> list[str]:
     """Report (and with apply=True perform) the reversal. Returns one line per file or move."""
     if not apply:
         return _undo(vault, git_dir, sha, apply)
@@ -92,10 +91,10 @@ def undo(vault: str, git_dir: str, sha: str, apply: bool = False, state_path: st
             print("waiting for an apply in progress to finish...", flush=True)
 
     with vault_lock(git_dir, waiting):   # never while a batch is being applied
-        return _undo(vault, git_dir, sha, apply, state_path, private)
+        return _undo(vault, git_dir, sha, apply, state_path)
 
 
-def _undo(vault: str, git_dir: str, sha: str, apply: bool, state_path: str = "", private: tuple[str, ...] = ()) -> list[str]:
+def _undo(vault: str, git_dir: str, sha: str, apply: bool, state_path: str = "") -> list[str]:
     sha = str(_git(git_dir, "rev-parse", sha))
     before, after = _pair(git_dir, sha)
     root = Path(vault).resolve()
@@ -147,7 +146,7 @@ def _undo(vault: str, git_dir: str, sha: str, apply: bool, state_path: str = "",
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 write_atomic(dest, data)
         notes = [m for m in root.rglob("*.md") if not {".obsidian", ".git", ".trash"} & set(m.relative_to(root).parts)]
-        notes = [m for m in public(root, notes, private) if safe_path(vault, m.relative_to(root).as_posix()) is not None]
+        notes = [m for m in notes if safe_path(vault, m.relative_to(root).as_posix()) is not None]
         for old, new in back:   # links in notes edited or written since the batch follow the note back too
             relink(root, new, old, notes)
         snapshot_or_zip(git_dir, vault, f"after undo of {after[:10]}")
@@ -182,8 +181,7 @@ def main(argv: list[str]) -> None:
     if not a.vault:
         ap.error("no vault configured: run `gardener init --vault <path to your vault>`, or pass --vault")
     try:
-        lines = undo(str(Path(a.vault).expanduser()), git_dir, a.sha, a.apply, str(Path(a.home).expanduser() / "state.db"),
-                     tuple(load_settings(a.home).get("no_llm_folders", [])))
+        lines = undo(str(Path(a.vault).expanduser()), git_dir, a.sha, a.apply, str(Path(a.home).expanduser() / "state.db"))
     except ValueError as e:
         sys.exit(str(e))
     except subprocess.CalledProcessError:

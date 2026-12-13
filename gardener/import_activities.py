@@ -1,7 +1,6 @@
 """The activities of ImportWorkflow. Meeting text stays in files under <home>/imports: workflow history carries only ids,
 titles, paths and hashes."""
 from __future__ import annotations
-from .activities import check_private_folders
 from . import paths
 from .settings import claude_allowed
 from .llm import new_client
@@ -16,7 +15,6 @@ from temporalio.exceptions import ApplicationError
 from . import importing, plugins
 from .decisions import DecisionStore
 from .models import Proposal, ReorgInput
-from .paths import anthropic_auth
 from .settings import load_settings
 from .vault import scan_vault
 
@@ -89,8 +87,7 @@ async def _beating():
 
 
 def check_import_folder(inp: ReorgInput) -> None:
-    """The folder for meetings that fit nowhere must be writable and sendable, or nothing is fetched at all."""
-    check_private_folders(inp)
+    """The folder for meetings that fit nowhere must be usable, or nothing is fetched at all."""
     folder, rules = load_folder(inp.home), Path(inp.vault_path) / inp.rules_note
     text = rules.read_text(encoding="utf-8-sig", errors="replace") if rules.is_file() else ""
     why = importing.folder_problem(inp.vault_path, folder, inp.config, text)

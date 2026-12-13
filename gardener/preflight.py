@@ -14,7 +14,6 @@ from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
 from .paths import anthropic_auth, home, vault_arg, temporal_address
 
 from .paths import HOME
-from .privacy import unmatched
 from .settings import load_settings
 from . import plugins
 
@@ -57,13 +56,6 @@ def check_outside_vault(vault: str, **paths: str) -> list[Check]:
         except OSError as e:
             out.append(Check(name, FAIL, f"{d} not writable ({e})"))
     return out
-
-
-def check_private(vault: str, entries: list[str]) -> Check:
-    bad = unmatched(vault, entries)
-    if bad:
-        return Check("private-folders", FAIL, f"{bad} match nothing in the vault, so they protect nothing; fix no_llm_folders in config.json")
-    return Check("private-folders", OK, f"{len(entries)} found in the vault")
 
 
 def check_git() -> Check:
@@ -111,7 +103,7 @@ def check_ollama(url: str, model: str, get=None) -> Check:
     get = get or (lambda u: json.load(urllib.request.urlopen(u, timeout=3)))
     host = (urllib.parse.urlsplit(url).hostname or "").lower()
     if host not in ("localhost", "::1") and not host.startswith("127."):
-        return Check("ollama", WARN, f"{host} is not this machine: the text of every note, private folders included, is sent to it for indexing")
+        return Check("ollama", WARN, f"{host} is not this machine: the text of every note is sent to it for indexing")
     try:
         names = [m["name"] for m in get(url.rstrip("/") + "/api/tags")["models"]]
     except Exception:
@@ -159,10 +151,8 @@ async def check_temporal(address: str, queues: list[str], namespace: str = "defa
 async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://localhost:11434",
               embed_model: str = "nomic-embed-text", llm: bool = False, llm_model: str = DEFAULT_MODEL,
               write: bool = False, state_path: str = "", cache_path: str = "", git_dir: str = "",
-              address: str = "", temporal: bool = True, private: list[str] | None = None) -> list[Check]:
+              address: str = "", temporal: bool = True) -> list[Check]:
     checks = [check_vault(vault), check_git(), check_temporal_cli()]
-    if private:
-        checks.append(check_private(vault, private))
     paths = {k: v for k, v in {"state": state_path, "llm-cache": cache_path, "snapshots": git_dir}.items() if v}
     paths["index"] = sqlite_path
     checks += [check_sqlite_vec(), check_ollama(ollama_url, embed_model)]
@@ -195,8 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-temporal", action="store_true")
     a = ap.parse_args(argv)
     checks = asyncio.run(run(a.vault, a.sqlite_path, a.ollama_url, a.embed_model, a.llm, a.llm_model, a.write,
-                             a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal,
-                             private=load_settings(HOME).get("no_llm_folders", [])))
+                             a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal))
     checks += check_config(load_settings(HOME))
     checks += check_plugins(HOME)
     print(render(checks))

@@ -190,7 +190,7 @@ async def test_an_addendum_that_was_not_written_is_retried(tmp_path, monkeypatch
     v, inp, decide = ops_vault(tmp_path, monkeypatch, judged)
 
     @activity.defn(name="apply_snapshotted_batch_activity")
-    async def refuses(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str, private: list[str]) -> dict[str, str]:
+    async def refuses(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str) -> dict[str, str]:
         return {p.id: result for p in batch} if result else {}          # {}: applying stopped before this one
 
     async with gardening(refuses) as run:

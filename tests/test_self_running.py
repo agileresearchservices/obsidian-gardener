@@ -24,7 +24,7 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "PropagationJudge", Quiet)
     v = tmp_path / "v"; v.mkdir()
     demo.build_sample(v)
-    cfg = DriftConfig(no_llm_folders=["Private"], frontmatter_defaults={"status": "current"})
+    cfg = DriftConfig(frontmatter_defaults={"status": "current"})
 
     def inp(mode, **kw):
         kw = {"search_backend": "local", "state_path": str(tmp_path / "state.db"), "git_dir": str(tmp_path / "s.git"),
@@ -36,7 +36,6 @@ def setup(tmp_path, monkeypatch):
 
 async def test_a_second_full_cycle_with_no_edits_changes_nothing(tmp_path, monkeypatch):
     v, inp = setup(tmp_path, monkeypatch)
-    private = (v / "Private/Salary.md").read_bytes()
     async with gardening() as run:
         first = [p for mode in JOBS for p in await run(inp(mode))]
         after_first = files(v)
@@ -45,8 +44,6 @@ async def test_a_second_full_cycle_with_no_edits_changes_nothing(tmp_path, monke
     assert any(p.status == "applied" for p in first)
     assert not [p for p in second + third if p.status in ("applied", "would_apply", "deferred")], [(p.id, p.status) for p in second + third]
     assert files(v) == after_first
-    assert (v / "Private/Salary.md").read_bytes() == private
-    assert not [p for p in first + second if "Private/" in p.id]
 
 
 async def test_what_is_undone_is_not_redone_move_included(tmp_path, monkeypatch):

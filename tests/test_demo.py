@@ -12,7 +12,7 @@ async def test_demo_runs_offline_without_ollama_or_a_key(capsys, monkeypatch):
     assert await demo.main(["--offline"]) == 0, capsys.readouterr().out[-3000:]
     out = capsys.readouterr().out
     assert "== frontmatter ==" in out and "== reorg ==" in out and "== links ==" not in out
-    assert "16 passed, 0 failed" in out and "worker log: tags: " in out
+    assert "14 passed, 0 failed" in out and "worker log: tags: " in out
 
 
 def _reply(data) -> NS:
@@ -61,8 +61,7 @@ async def test_demo_runs_all_five_jobs(capsys, monkeypatch):
     assert "== links ==" in out and "== propagate ==" in out and "[FAIL]" not in out
 
 
-def test_sample_vault_has_a_private_folder(tmp_path):
+def test_sample_vault_has_folder_rules(tmp_path):
     demo.build_sample(tmp_path)
     demo.build_features(tmp_path)
-    assert (tmp_path / "Private/Salary.md").exists() and (tmp_path / "Folder Rules.md").exists()
-    assert demo.CANARY in (tmp_path / "Private/Expense Notes.md").read_text()
+    assert (tmp_path / "Folder Rules.md").exists()

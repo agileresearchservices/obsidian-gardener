@@ -41,12 +41,10 @@ def test_cooccurrence_adds_a_second_signal():
     assert "acme" in got["Cust/half.md"]                          # folder 66% + 75% of #customer notes have acme
 
 
-def test_caps_blocklist_and_private_notes():
+def test_caps_and_blocklist():
     cfg = DriftConfig(tag_blocklist=["Acme"])
     assert all(p.payload["tag"] != "acme" for p in plan_tags(corpus(), cfg))
     assert len(plan_tags(corpus(), DriftConfig(tag_max_notes=1))) <= 3
-    private = DriftConfig(no_llm_folders=["Cust"])
-    assert plan_tags(corpus(), private) == []                     # private notes are neither sources nor targets
 
 
 def test_neighbour_tags_count_as_a_signal():

@@ -91,7 +91,7 @@ async def test_apply_halts_on_conflict(tmp_path):
     (tmp_path / "v").mkdir(); v = mkvault(tmp_path / "v")
 
     @activity.defn(name="apply_snapshotted_batch_activity")
-    async def apply_with_conflict(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str = "", private: list[str] | None = None) -> dict[str, str]:
+    async def apply_with_conflict(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str = "") -> dict[str, str]:
         out = {p.id: apply_move(vault_path, p) for p in batch}
         (Path(vault_path) / "projects/a 2.md").write_text("icloud conflict copy")  # iCloud misbehaves mid-batch
         return out
@@ -116,7 +116,7 @@ async def test_apply_halts_on_conflict_without_the_icloud_wait(tmp_path):
     (tmp_path / "v").mkdir(); v = mkvault(tmp_path / "v")
 
     @activity.defn(name="apply_snapshotted_batch_activity")
-    async def apply_with_conflict(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str = "", private: list[str] | None = None) -> dict[str, str]:
+    async def apply_with_conflict(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str = "") -> dict[str, str]:
         out = {p.id: apply_move(vault_path, p) for p in batch}
         (Path(vault_path) / "projects/a 2.md").write_text("conflict copy")
         return out
