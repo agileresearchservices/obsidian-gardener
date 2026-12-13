@@ -155,7 +155,8 @@ Keys in `config.json`:
 - `min_confidence`: per-action floors, e.g. `{"add_link": 0.9, "add_tag": 0.7}`. `gardener history skipped` shows what a floor is holding back.
 - `auto_max_per_run` (20): most changes of one action per run; the rest wait for a later run.
 - `automation`: `"on"` (default) or `"off"`: plan and log what would be applied, write nothing. It wins over any schedule flag.
-- `sync_check` (default true): wait for a quiet period between batches, only needed for a vault synced by iCloud/Dropbox. With `false` the wait is
+- `sync_check` (default true; `gardener setup` sets it from your answer): wait for a quiet period between batches, only needed for a
+  vault synced to other devices. With `false` the wait is
   skipped, but a new conflict copy still halts the apply.
 
 ## Seeing and reversing

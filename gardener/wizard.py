@@ -334,6 +334,35 @@ def _vault(ask: Ask) -> Path:
         print("  that is not a folder")
 
 
+def _cloud_folder(vault: Path) -> bool:
+    """Whether the vault is in a folder another program keeps in step with other devices."""
+    parts = [p.casefold() for p in vault.parts]
+    return (any(p.startswith(("dropbox", "onedrive", "google drive", "iclouddrive")) for p in parts)
+            or "mobile documents" in parts or "cloudstorage" in parts
+            or any((d / ".stfolder").exists() for d in (vault, *vault.parents)))          # Syncthing
+
+
+def _obsidian_sync_on(vault: Path) -> bool:
+    try:
+        on = json.loads((vault / ".obsidian" / "core-plugins.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return bool(on.get("sync")) if isinstance(on, dict) else "sync" in on
+
+
+def _sync(ask: Ask, vault: Path, first: bool = False) -> None:
+    """A vault shared with other devices needs a pause after each batch of changes, for the sync to catch up; a local one does
+    not. Obsidian's own Sync cannot be told apart from merely being switched on, so the person says."""
+    if _cloud_folder(vault):
+        print("Your vault is in a synced folder, so Gardener pauses between batches of changes to let it catch up.")
+        return
+    now = _config().get("sync_check", _obsidian_sync_on(vault) if first else True)
+    answer = ask.yes("Is this vault synced to your other devices, for example with Obsidian Sync?\n"
+                     "(If so, Gardener pauses between batches of changes to let the sync catch up.)", now)
+    if first or answer != now:
+        _update(sync_check=answer)
+
+
 def _rules(ask: Ask, vault: Path, first: bool = False) -> None:
     if (vault / "Folder Rules.md").exists():
         print("Folder Rules.md lists the folders loose notes may be moved into.")
@@ -645,6 +674,7 @@ def _first(ask: Ask) -> int:
     _title(next(step), 6, "Your notes")
     vault = _vault(ask)
     _update(vault=str(vault))
+    _sync(ask, vault, first=True)
     _title(next(step), 6, "Search")
     _search(ask)
     _title(next(step), 6, "Claude")
@@ -689,6 +719,7 @@ def _later(ask: Ask, conf: dict) -> int:
         step = iter(range(1, 7))
         _title(next(step), 6, "Search")
         _search(ask)
+        _sync(ask, vault)
         _rules(ask, vault)
         _title(next(step), 6, "Claude")
         before, after = _claude(ask)
