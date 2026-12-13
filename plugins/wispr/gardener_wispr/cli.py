@@ -3,7 +3,8 @@ from __future__ import annotations
 import argparse, asyncio, sys, time
 
 from gardener import paths, plugins
-from gardener.import_cli import install_schedule, remove_schedule
+from gardener.import_cli import blocked, install_schedule, remove_schedule
+from gardener.importing import local_date
 from gardener.preflight import FAIL, OK, Check
 
 from . import client as wispr
@@ -21,12 +22,17 @@ def status(storage: wispr.TokenFile) -> tuple[bool, str]:
     tokens = saved.get("tokens")
     if not tokens:
         return False, wispr.SIGN_IN
+    expires = saved.get("expires_at")
+    if expires and expires < time.time() and not tokens.get("refresh_token"):
+        return False, f"sign-in expired and cannot renew. {wispr.SIGN_IN}"
     renews = "renews by itself" if tokens.get("refresh_token") else "cannot renew: you will have to sign in again"
     return True, f"signed in; access token {_when(saved.get('expires_at'))}; {renews}"
 
 
 def checks(home: str) -> list[Check]:
     ok, detail = status(wispr.TokenFile())
+    if ok and (why := blocked(home)):
+        ok, detail = False, why
     return [Check("plugin:wispr", OK if ok else FAIL, detail)]
 
 
@@ -35,7 +41,7 @@ async def _list(since: str) -> None:
         found = await wispr.meetings(c, since)
     for m in found:
         flags = "" if m.get("finalized") else " (not final yet)"
-        print(f"{(m.get('start') or '')[:10]}  {m.get('id')}  {m.get('title') or '(untitled)'}{flags}")
+        print(f"{local_date(m.get('start') or '')}  {m.get('id')}  {m.get('title') or '(untitled)'}{flags}")
     print(f"{len(found)} meeting(s)")
 
 
@@ -58,7 +64,7 @@ def turn_off() -> None:
     try:
         print(f"Signed out, plugin off, {asyncio.run(remove_schedule('wispr'))}. Imported notes stay in your vault.")
     except Exception as e:
-        print(f"Signed out and plugin off. The schedule could not be removed ({e}).")
+        print(f"Signed out and plugin off. The schedule could not be removed ({e}): run `gardener wispr logout` again once Temporal is up.")
 
 
 def main(argv: list[str]) -> int:

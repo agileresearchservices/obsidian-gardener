@@ -105,3 +105,11 @@ async def test_a_sign_in_that_fails_keeps_the_working_one(tmp_path, monkeypatch)
     with pytest.raises(wispr.WisprError):
         await wispr.login(store)
     assert store.read()["tokens"]["access_token"] == "keep" and [p.name for p in tmp_path.iterdir()] == ["t.json"]
+
+
+def test_an_expired_sign_in_that_cannot_renew_is_not_reported_as_fine(tmp_path):
+    store = wispr.TokenFile(tmp_path / "token.json")
+    store.write(tokens={"access_token": "a"}, expires_at=1.0)
+    assert cli.status(store)[0] is False
+    store.write(tokens={"access_token": "a", "refresh_token": "r"})
+    assert cli.status(store)[0] is True

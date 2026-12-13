@@ -17,6 +17,7 @@ A Temporal workflow that is part-way through is continued by whatever code the w
    otherwise stop `gardener up`). Update the code (`git pull --ff-only` or check out the release tag), then reinstall: `pipx install --force .`; if you installed with the
    `curl` line, `pipx install --force git+https://github.com/agileresearchservices/obsidian-gardener@main` (nothing to pull). For a development
    install `pip install -e .` whenever `pyproject.toml` changed. Do not upgrade unrelated packages in the same environment.
+   A plugin is upgraded separately: `pipx inject --force obsidian-gardener ./plugins/wispr` (see [plugins.md](plugins.md)).
 5. Start them again. macOS services: `gardener service install --only worker`, and
    `gardener service install --only watcher --vault <vault>` if you use it. Otherwise `gardener up`.
 6. `gardener schedule install --vault <vault>` if the changelog says schedules changed (existing ones stay as they are; new ones start enabled

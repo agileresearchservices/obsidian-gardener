@@ -12,14 +12,26 @@ from temporalio.service import RPCError, RPCStatusCode
 from . import plugins
 from .decisions import DecisionStore
 from .import_activities import since_for, source_named
+from .importing import local_date
 from .import_flow import ImportInput, ImportWorkflow
 from .llm import DEFAULT_MODEL
 from .paths import HOME, vault_arg
 from .run import flags_to_input, make_parser
+from .settings import load_settings
 from .workflows import SLOW_QUEUE
 
 EVERY = timedelta(minutes=30)
 FIRST_BULK_DAYS = 30
+
+
+def blocked(home: str) -> str:
+    """Why config.json stops every import, or "". The workflow does nothing then, so say so up front."""
+    conf = load_settings(home)
+    if conf.get("automation", "on") != "on":
+        return 'nothing will be imported while "automation" is "off" in config.json'
+    if "create_note" not in conf.get("actions", ["create_note"]):
+        return 'nothing will be imported: add "create_note" to "actions" in config.json'
+    return ""
 
 
 def schedule_id(source: str) -> str:
@@ -73,12 +85,18 @@ async def _preview(source: str, home: str, state: str, since: str) -> None:
     async with source_named(home, source).open() as session:
         items = await session.list_new(since_for(state, source, since), seen)
     for i in items:
-        print(f"{i.date[:10]}  {i.title or '(untitled)'}{'' if i.ready else '  (not final yet: later)'}")
+        print(f"{local_date(i.date)}  {i.title or '(untitled)'}{'' if i.ready else '  (not final yet: later)'}")
     print(f"{sum(i.ready for i in items)} would be imported. Nothing was changed.")
+    if why := blocked(home):
+        print(f"Note: {why}.")
 
 
 async def _import(source: str, vault: str, home: str, since: str) -> int:
+    if why := blocked(home):
+        print(why, file=sys.stderr)
+        return 1
     client = await _client()
+    print("Importing. This needs a running worker (`gardener status` shows it).", flush=True)
     result = await client.execute_workflow(
         ImportWorkflow.run, ImportInput(base_input(vault, home), source, since, bulk=True),
         id=f"gardener-import-{source}-bulk", task_queue=SLOW_QUEUE, id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE)
@@ -86,7 +104,7 @@ async def _import(source: str, vault: str, home: str, since: str) -> int:
     for p in made:
         print(f"added {p.target}")
     if not result:
-        print("Nothing to import (or writing is off: see `automation` in config.json).")
+        print("Nothing new to import.")
         return 0
     print(f"{len(made)} imported" + (f", {len(result) - len(made)} not (see `gardener history skipped`)" if len(result) > len(made) else ""))
     return 0

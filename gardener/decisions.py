@@ -319,10 +319,15 @@ class DecisionStore:
         rows: set[int] = set()
         for one in prefixes:
             rows |= {r for (r,) in self.db.execute(f"select rowid from decisions where {where}", (one, one))}
+        imports: set[int] = set()
+        for one in prefixes:
+            imports |= {r for (r,) in self.db.execute(
+                "select rowid from imports where instr('create:' || source || ':' || source_id, ?) = 1", (one,))}
         if not dry_run:
             self.db.executemany("delete from decisions where rowid = ?", [(r,) for r in rows])
+            self.db.executemany("delete from imports where rowid = ?", [(r,) for r in imports])
             self.db.commit()
-        return len(rows)
+        return max(len(rows), len(imports))
 
     def stats(self) -> list[tuple[str, int, int, int, float | None]]:
         """(action, applied, skipped, undone, lowest applied confidence) per action."""
