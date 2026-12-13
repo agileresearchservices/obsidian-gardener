@@ -3,6 +3,7 @@
   gardener init --vault ~/Vault [--private Taxes ...]   write ~/.gardener/config.json (nothing in the vault is touched)
   gardener doctor                                        check what is installed and running, in plain words
   gardener status                                        one screen: running? what happened? did anything go wrong?
+  gardener ui                                            search your notes and watch the jobs in your browser (read-only)
   gardener up                                            run Temporal (dev server) and the worker in this terminal
   gardener run tags|frontmatter|reorg|links|propagate    run one job now; what passes the rules is applied (--preview: write nothing)
   gardener history log|why|stats|skipped|release         what was applied or skipped, and why (see `gardener history`)
@@ -203,12 +204,17 @@ async def status(argv: list[str]) -> int:
     return 0
 
 
+def ui(argv: list[str]) -> int:
+    from . import web
+    return web.main(argv)
+
+
 def demo(argv: list[str]) -> int:
     from . import demo as d
     return asyncio.run(d.main(argv))
 
 
-COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(status(argv)), "up": up, "demo": demo, "run": _forward("run"), "history": _forward("history"),
+COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(status(argv)), "up": up, "ui": ui, "demo": demo, "run": _forward("run"), "history": _forward("history"),
             "undo": _forward("undo"), "schedule": _forward("schedule"), "service": _forward("service"), "watch": _forward("watch"),
             "query": _forward("query"),
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}

@@ -117,7 +117,10 @@ def summary_text(summary: dict[str, dict[str, int]], days: int = 7) -> str:
 
 
 class DecisionStore:
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, readonly: bool = False) -> None:
+        if readonly:   # queries only (the web UI): an existing file, opened so that nothing in it can change
+            self.db = sqlite3.connect(f"file:{os.path.expanduser(path)}?mode=ro", uri=True, timeout=30)
+            return
         self.db = sqlite3.connect(os.path.expanduser(path), timeout=30)
         self.db.execute("pragma journal_mode=wal")
         self.db.execute("create table if not exists decisions(key text, action text, decision text, ts real)")

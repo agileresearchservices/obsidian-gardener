@@ -16,6 +16,8 @@ The first release.
 - Every dependency is pinned to an exact version.
 - `gardener schedule install` creates the schedules enabled (`links` and `propagate` only if Claude works); `--paused` turns that off.
 - `gardener demo` is now an end-to-end test: all five jobs, with Claude, and a pass/fail list (`--offline` leaves Claude out).
+- `gardener ui`: a local, read-only web page to search the vault (hybrid, with facets and pages) and watch running jobs, schedules,
+  the worker log and recent results; also a `ui` service.
 - The worker log gets one line per run: the job and how many notes were checked, applied and skipped.
 - The Anthropic API key can be kept in `~/.gardener/anthropic_api_key`, which background services can read.
 - No approvals: each run applies what passes a fixed rule (per-action confidence floors and safety conditions) and logs the rest. `--preview` and

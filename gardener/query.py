@@ -53,16 +53,25 @@ def tagged_paths(index: SqliteIndex, tags: list[str]) -> set[str] | None:
     return out
 
 
-def keyword_hits(index: SqliteIndex, query: str, k: int, allowed: set[str] | None = None) -> list[tuple[str, str]]:
-    """(path, snippet) best first. Terms are ORed; BM25 puts notes matching more of them on top."""
+def folder_paths(index: SqliteIndex, folder: str) -> set[str] | None:
+    """Paths of the notes in top-level `folder` ("." = the vault root), or None when no folder was asked for."""
+    if not folder:
+        return None
+    return {p for (p,) in index.db.execute("select path from notes")
+            if (folder == "." and "/" not in p) or p.split("/", 1)[0] == folder and "/" in p}
+
+
+def keyword_hits(index: SqliteIndex, query: str, k: int, allowed: set[str] | None = None,
+                 marks: tuple[str, str] = ("[", "]")) -> list[tuple[str, str]]:
+    """(path, snippet) best first. Terms are ORed; BM25 puts notes matching more of them on top. `marks` go around matches."""
     terms = _terms(query)
     if not terms:
         return []
     q = " OR ".join(_fts_quote(t) for t in terms)
     rows = index.db.execute(
-        "select path, snippet(fts, 3, '[', ']', '…', 14) from fts where fts match ?"
+        "select path, snippet(fts, 3, ?, ?, '…', 14) from fts where fts match ?"
         + (" and path in (select value from json_each(?))" if allowed is not None else "") + " order by bm25(fts, 0, 4.0, 2.0, 1.0) limit ?",
-        (q, *([json.dumps(sorted(allowed))] if allowed is not None else []), k)).fetchall()
+        (*marks, q, *([json.dumps(sorted(allowed))] if allowed is not None else []), k)).fetchall()
     return [(p, s.replace("\n", " ")) for p, s in rows]
 
 
@@ -77,11 +86,15 @@ def semantic_hits(index: SqliteIndex, vec: list[float], k: int, allowed: set[str
 
 
 def search(index: SqliteIndex, query: str, limit: int = 10, cfg: DriftConfig | None = None, redact: bool = False,
-           embed=None, tags: list[str] = ()) -> tuple[list[Hit], str, int]:
-    """(hits, mode, withheld). mode is "hybrid", or "keyword: <why it fell back>". `tags`: only notes carrying all of them."""
+           embed=None, tags: list[str] = (), folder: str = "", marks: tuple[str, str] = ("[", "]")) -> tuple[list[Hit], str, int]:
+    """(hits, mode, withheld). mode is "hybrid", or "keyword: <why it fell back>". `tags`: only notes carrying all of them;
+    `folder`: only notes in that top-level folder ("." = the vault root)."""
     pool = limit * 5 if redact else limit * 2     # redaction removes hits, so look further down the list first
     allowed = tagged_paths(index, list(tags))
-    kw = keyword_hits(index, query, pool, allowed)
+    in_folder = folder_paths(index, folder)
+    if in_folder is not None:
+        allowed = in_folder if allowed is None else allowed & in_folder
+    kw = keyword_hits(index, query, pool, allowed, marks)
     sem: list[str] = []
     mode = "keyword: index has no vectors" if not index.vectors_enabled else "keyword: no embedder"
     if index.vectors_enabled and embed:

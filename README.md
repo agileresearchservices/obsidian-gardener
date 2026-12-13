@@ -65,11 +65,20 @@ made-up sample notes to the Anthropic API and usually takes a few minutes.
 `schedule install` enables the jobs; `links` and `propagate` only if a Claude sign-in or key works, and `--paused` enables none. They run
 while `gardener up` does. On macOS, to keep them running across reboots, stop `gardener up` and run:
 
-    gardener service install                                   # Temporal and the worker
+    gardener service install                                   # Temporal, the worker and the web page
     gardener service install --only watcher --vault ~/Vault    # optional: file loose notes soon after they arrive
 
 **Start with `--preview`.** It writes nothing and `gardener history log --all` shows what would be applied and skipped. To keep every job in that
 mode, scheduled ones included, put `"automation": "off"` in `config.json`.
+
+## See it in your browser
+
+    gardener ui
+
+opens http://127.0.0.1:8765 (the `ui` service keeps it there all the time). **Search** looks through every note by keyword and, when
+Ollama is running, by meaning too, with tag and folder filters and pages. **Running**, **Schedules**, **Worker log** and **Recent results**
+show what the jobs are doing and have done. The page is read-only and only this computer can open it. It searches private folders too,
+because nothing it shows leaves your computer.
 
 ## Add Claude (optional)
 Claude is needed for links (`gardener run links --llm`) and propagation (`gardener run propagate`). Sign in with `ant auth login`, or save an

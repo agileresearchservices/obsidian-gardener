@@ -2,7 +2,7 @@
 
   python -m gardener.service plist [--only NAME]     print the plists (writes nothing)
   python -m gardener.service install [--only NAME]   write ~/Library/LaunchAgents/com.gardener.*.plist and load them
-                                                     (Temporal and the worker; add watcher, keepawake, ollama with --only)
+                                                     (Temporal, the worker and the ui; add watcher, keepawake, ollama with --only)
   python -m gardener.service uninstall | status
 
 Stop any copies started by hand first (Temporal holds port 7233, Ollama 11434). `ollama` runs `ollama serve` for the embeddings, so
@@ -25,6 +25,7 @@ def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: st
     cmds = {
         "temporal": ([tb, "server", "start-dev", "--db-filename", str(home / "temporal.db")], {}),
         "worker": ([py, "-m", "gardener.worker"], {"GARDENER_ROLE": "control"}),
+        "ui": ([py, "-m", "gardener.web", "--no-open"], {}),   # http://127.0.0.1:8765, this computer only
         "ollama": ([shutil.which("ollama") or "/usr/local/bin/ollama", "serve"], {}),  # embeddings for the search index
         # -s: stay awake while on AC power (schedules only fire while the Mac is awake)
         "keepawake": (["/usr/bin/caffeinate", "-s"], {}),
@@ -61,6 +62,9 @@ def install(names: list[str], home: Path, vault: str = "", rules_note: str = "Fo
     if "temporal" in names and _port_open():
         print("port 7233 is in use: stop the Temporal dev server started by hand first", file=sys.stderr)
         return 1
+    if "ui" in names and _port_open(8765):
+        print("port 8765 is in use: stop a `gardener ui` started by hand first", file=sys.stderr)
+        return 1
     if "ollama" in names and _port_open(11434):
         print("port 11434 is in use: stop the Ollama started by hand (or quit the Ollama app) first", file=sys.stderr)
         return 1
@@ -92,7 +96,7 @@ def status(names: list[str]) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["plist", "install", "uninstall", "status"])
-    ap.add_argument("--only", action="append", choices=["temporal", "worker", "watcher", "keepawake", "ollama"])
+    ap.add_argument("--only", action="append", choices=["temporal", "worker", "ui", "watcher", "keepawake", "ollama"])
     ap.add_argument("--home", default=HOME)
     ap.add_argument("--vault", default="", help="vault the watcher service watches (required for the watcher)")
     ap.add_argument("--rules-note", default="Folder Rules.md", help="the reorg rules note (the watcher never counts it as a loose note)")
@@ -101,9 +105,9 @@ def main(argv: list[str]) -> int:
         print("`gardener service` uses macOS launchd. Elsewhere, run `gardener up` under your own service manager.", file=sys.stderr)
         return 2
     home = Path(a.home).expanduser()
-    every = ["temporal", "worker", "watcher", "keepawake", "ollama"]
+    every = ["temporal", "worker", "ui", "watcher", "keepawake", "ollama"]
     # installing adds only what every setup needs; the rest is opt-in with --only. Removing and status cover everything.
-    names = a.only or (every if a.cmd in ("uninstall", "status") else ["temporal", "worker"])
+    names = a.only or (every if a.cmd in ("uninstall", "status") else ["temporal", "worker", "ui"])
     if "watcher" in names and not a.vault and a.cmd in ("plist", "install"):
         print("the watcher needs --vault <path to your vault>", file=sys.stderr)
         return 2
