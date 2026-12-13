@@ -35,3 +35,8 @@ def test_release_guards_refuse(tag, py, log, why):
 def test_the_repository_itself_is_releasable():
     py = (ROOT / "pyproject.toml").read_text()
     assert rc.release_notes("v" + rc.project_version(py), py, (ROOT / "CHANGELOG.md").read_text())
+
+
+def test_the_installer_defaults_to_this_release():
+    version = rc.project_version((ROOT / "pyproject.toml").read_text())
+    assert f'@${{GARDENER_REF:-v{version}}}' in (ROOT / "install.sh").read_text()
