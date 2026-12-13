@@ -24,12 +24,12 @@ def _prop(action, target, conf=0.9, **payload): return Proposal(f"{action}:{targ
 
 def test_the_actions_and_floors_are_the_documented_ones():
     assert set(ACTIONS) == {"set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum", "create_note"}   # create_note has a safety condition, not a floor
-    assert FLOORS == {"rename_tag": 0.9, "add_tag": 0.85, "add_link": 0.8, "move": 0.9, "add_addendum": 0.5}
+    assert FLOORS == {"rename_tag": 0.9, "add_tag": 0.85, "add_link": 0.55, "move": 0.9, "add_addendum": 0.5}
     assert ReorgInput("/v").actions == list(ACTIONS) and ReorgInput("/v").automation == "on"       # a new install changes notes
 
 
 @pytest.mark.parametrize("action,floor,payload", [
-    ("rename_tag", 0.9, {"old": "a", "new": "b"}), ("add_tag", 0.85, {"tag": "x"}), ("add_link", 0.8, {"link": "b", "judged": True}),
+    ("rename_tag", 0.9, {"old": "a", "new": "b"}), ("add_tag", 0.85, {"tag": "x"}), ("add_link", 0.55, {"link": "b", "judged": True}),
     ("move", 0.9, {"to": "X/a.md", "evidence": EVIDENCE}), ("add_addendum", 0.5, {"text": "t"})])
 def test_each_floor_applies_at_it_and_skips_below_it(action, floor, payload):
     assert skip_reason(_p(action, floor, **payload), ACTIONS) == ""
