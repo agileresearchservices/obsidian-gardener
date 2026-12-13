@@ -10,8 +10,8 @@ Start with [docs/architecture.md](docs/architecture.md), [SECURITY.md](SECURITY.
     pip install -e plugins/wispr && pytest -q plugins/wispr/tests                 # only if you work on that plugin
     gardener demo                                                                # end to end on a throwaway vault
 
-Work on a branch and open a PR; `main` is protected: after pushing, run `scripts/check.sh`, which runs the
-checks on this machine and marks the commit. Do not add CI triggers (Actions minutes are limited). Keep it simple: this project favours a small change that a new
+Work on a branch and open a PR. No status check is required to merge; `scripts/check.sh` runs the checks on this machine
+and is worth running before you do. Do not add CI triggers (Actions minutes are limited). Keep it simple: this project favours a small change that a new
 user can understand over a clever one.
 
 ## Rules that must not be broken
