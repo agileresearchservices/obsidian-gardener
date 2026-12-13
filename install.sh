@@ -115,7 +115,9 @@ main() {
 
     case ":$old_path:" in
         *":$bin:"*) ;;
-        *) run pipx ensurepath || true
+        *)  # with the PATH you really have: shown the one extended above, pipx would think there is nothing to do
+           say "+ pipx ensurepath"
+           [ -n "$dry" ] || PATH=$old_path "$(command -v pipx)" ensurepath || true
            say "Open a new terminal so that $bin is on your PATH." ;;
     esac
     if [ -n "$dry" ]; then say "Dry run: nothing was changed."; else
