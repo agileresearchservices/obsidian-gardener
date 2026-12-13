@@ -4,8 +4,18 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 [the pre-1.0 policy](docs/operations.md#versions).
 
 ## [Unreleased]
+**If you are upgrading, read [Upgrading](docs/operations.md#upgrading): private folders are gone.**
+
 ### Changed
+- Ollama and `nomic-embed-text` are now required: `gardener doctor` fails and `gardener run` stops without them.
+- Claude is used only after you say yes in `gardener setup`; a credential on its own is not enough. An existing install with Claude jobs
+  on is asked once.
+- Gardener runs its own Temporal server on ports 7234 (UI 8234), on 127.0.0.1 only. It no longer uses one on 7233; set-up moves an
+  existing install over.
+- The web page is now the optional `ui` plugin. `gardener setup` repairs the old `ui` service.
+- Plugins are installed from the same commit as Gardener.
 - Imported notes show bold and italics typed in Wispr, and dollar amounts are no longer read as formulas.
+- Imported meeting summaries no longer show stray backslashes around bold text.
 - An imported meeting with no transcript says so, instead of silently having no Transcript section.
 - `add_link`'s default floor is 0.55 (was 0.8, above what real search scores reach, so no link was ever added). Claude must still keep a link.
 - A build no longer carries files left in `build/` by an earlier one.
@@ -13,9 +23,14 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 - `gardener wispr login` imports your whole meeting history at once; `gardener import` defaults to everything.
 
 ### Removed
+- **Private folders** (`no_llm_folders`, `--private`, `--no-llm-folder`). With Claude on, any note can be sent to the Anthropic API. A
+  config that still lists private folders does not turn Claude on by itself.
 - `gardener wispr list` and `status`, `login --sign-in-only`, the `search_attributes` option, the `reorg_`, `tag_` threshold and
   `link_` settings (built-in values apply; `doctor` names any still in `config.json`), and support for runs started by earlier builds.
 ### Added
+- `gardener setup`: guided set-up that asks for your vault, signs you in, adds or removes plugins and starts the jobs. Safe to run again.
+  `install.sh` starts it.
+- `gardener uninstall`: guided removal that keeps a backup by default and never removes what Gardener did not install.
 - Optional plugins, and a Wispr Flow plugin that imports your meetings, files and tags them ([docs/plugins.md](docs/plugins.md)):
   `gardener wispr login`, `gardener import wispr`, and a `create_note` action that never overwrites and is reversible.
 

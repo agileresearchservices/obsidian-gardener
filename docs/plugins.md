@@ -2,26 +2,28 @@
 
 Optional features that bring things into your vault. Without one installed, Gardener is unchanged.
 
-## Using the Wispr Flow plugin
+## Adding and removing
+Run `gardener setup`: the first run offers the plugins, and on later runs choose **Plugins**. Ticking one installs it and signs you in;
+unticking it asks first, then signs out, removes its service and uninstalls it.
 
-    pipx inject obsidian-gardener ./plugins/wispr    # 1. install (in a venv: pip install ./plugins/wispr)
-    gardener wispr login                             # 2. sign in: turns it on and schedules it
+| Plugin | What it does |
+|---|---|
+| `ui` | a read-only web page to search your notes and watch the jobs, at http://127.0.0.1:8765 |
+| `wispr` | imports your Wispr Flow meetings as notes |
 
-Without a clone of this repository (the `curl` install), step 1 is
-`pipx inject obsidian-gardener "git+https://github.com/agileresearchservices/obsidian-gardener@main#subdirectory=plugins/wispr"`.
+Reinstalling Gardener removes plugins: run `gardener setup` again after [upgrading](operations.md#upgrading).
 
-There is no config file to edit and nothing to restart. Signing in imports **all** your meetings straight away, and from then
-on new ones arrive every 30 minutes. Each meeting's title, date, attendees and summary go to the Anthropic API to be filed, so
-list private folders first and do not sign in if a meeting must not be sent: there is no per-meeting exclude.
+## The Wispr Flow plugin
+Signing in (in set-up, or `gardener wispr login`) imports your meetings, asking whether to include all your past ones, and from then on
+new ones arrive every 30 minutes. With Claude on, each meeting's title, date, attendees and summary go to the Anthropic API to be filed,
+and the note can later be sent like any other: there is no per-meeting exclude. With Claude off, meetings land in `Meetings/`.
 
     gardener import wispr --preview     # what has not been imported yet
     gardener import wispr               # import it now (--since 2026-11-01 for only newer ones)
 
-`gardener wispr logout` signs out and turns it off; imported notes stay. Do that before uninstalling the plugin.
+`gardener wispr logout` signs out and turns it off; imported notes stay.
 `gardener doctor` checks that a sign-in is saved and still renewable; a sign-in Wispr has revoked shows up in `gardener status`
 after the next run.
-
-Upgrading Gardener does not upgrade the plugin: repeat step 1 with `pipx inject --force`.
 
 If you use `"actions"` in `config.json`, add `"create_note"` to it.
 
@@ -32,7 +34,7 @@ again; to allow it, `gardener history release create:wispr:<wispr_id>` and run `
 
 ## What happens to an imported meeting
 - One note per meeting: summary, then transcript. Only your own meetings, and only once Wispr marks them final.
-- Claude picks one of your folders and some of your tags from the title, date, attendees and summary. It only proposes: a choice
+- With Claude on, it picks one of your folders and some of your tags from the title, date, attendees and summary. It only proposes: a choice
   that is not on the list, or that it is unsure of, lands the note in `Meetings/` (change with `"import_folder"` in `config.json`).
   A line per folder in `Folder Rules.md` helps it choose; the note is not required.
 - The text is made inert first (no embeds, HTML, code or live links), written once, snapshotted, and reversible with `gardener undo`.
@@ -42,5 +44,6 @@ again; to allow it, `gardener history release create:wispr:<wispr_id>` and run `
 - Nothing is fetched while `"automation"` is `"off"`.
 
 ## Writing a plugin
-A package declares one `gardener.plugins.Plugin` under the entry-point group `gardener.plugins` (see `plugins/wispr/`). To import
-notes, give it a `sources` entry that follows `gardener/importing.py`: it lists and fetches; Gardener does all the writing.
+A package declares one `gardener.plugins.Plugin` under the entry-point group `gardener.plugins` (see `plugins/wispr/`), and set-up's
+catalogue lists it. A background service goes in `services` (see `plugins/ui/`). To import notes, give it a `sources` entry that follows
+`gardener/importing.py`: it lists and fetches; Gardener does all the writing.

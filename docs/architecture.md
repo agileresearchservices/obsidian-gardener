@@ -4,7 +4,7 @@
             │
             ▼
     ReorgPlanWorkflow ── plan activities (read-only): scan vault → SQLite index → planner
-            │             drop what you undid before; private notes never planned
+            │             drop what you undid before
             │             decide each proposal by rule: apply, or skip and log
             ▼
     ApplyBatchesWorkflow ─ snapshot → apply a batch → snapshot (git, outside the vault)
@@ -12,7 +12,7 @@
                            decisions and problems are logged to ~/.gardener/state.db
 
 **Why Temporal.** Runs are scheduled, some wait hours for a batch of model verdicts, and applying must stop on the first problem and be resumable.
-Temporal gives durable waits, retries and one place to see every run (UI at `localhost:8233`). Workflows are deterministic orchestration; everything
+Temporal gives durable waits, retries and one place to see every run (Gardener's own server; UI at `localhost:8234`). Workflows are deterministic orchestration; everything
 that touches files, the index or an API is an activity on one of three task queues: `gardener-slow` (reads, planning), `gardener-write` (the single
 vault writer), `gardener-llm` (anything that calls an API).
 
@@ -21,5 +21,5 @@ and to re-run. **Policy** (`decisions.py`) is the one rule that says what is app
 **Apply** (`applier.py`, `rawio.py`) edits files byte-exactly (line endings, BOM and YAML comments are preserved) and refuses to touch a note that
 changed after it was planned. **Undo** (`undo.py`) reverses a batch and records what it reversed, so it is not proposed again.
 
-**Privacy.** `no_llm_folders` is enforced in layers: planners skip those notes, the API call sites never send them, and the rule never applies
-anything that touches one. See [SECURITY.md](../SECURITY.md).
+**Privacy.** Search and indexing are local. A job gets a Claude client only if `config.json` says `"claude": true` (set by `gardener setup`);
+with it on, any note can be sent to the Anthropic API. See [SECURITY.md](../SECURITY.md).
