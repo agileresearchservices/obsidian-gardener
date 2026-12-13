@@ -8,7 +8,7 @@ of what was applied, skipped and undone, the latest decisions and problems).
 
 It listens on 127.0.0.1 only and answers only requests addressed to 127.0.0.1 or localhost, so other computers and web pages
 cannot reach it. It has no button that changes anything: it opens the index and the decision log read-only and never touches
-the vault. Every note is searchable, private folders included: nothing here leaves your computer. Searches are not logged."""
+the vault. Every note is searchable: nothing here leaves your computer. Searches are not logged."""
 from __future__ import annotations
 import argparse, asyncio, html, os, re, sys, threading, time, webbrowser
 from collections import Counter, defaultdict
@@ -16,10 +16,9 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
-from gardener.paths import HOME
+from gardener.paths import HOME, TEMPORAL_UI, temporal_address
 
 PORT, PAGE_SIZE, POOL = 8765, 20, 200
-TEMPORAL_UI = "http://localhost:8233"
 TABS = (("/", "Search"), ("/jobs", "Running"), ("/schedules", "Schedules"), ("/log", "Worker log"), ("/recent", "Recent results"))
 RUN_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (\w+): (\d+) notes checked, (\d+) applied, (\d+) skipped(.*)$")
 MARK_ON, MARK_OFF = "\x02", "\x03"     # around matches in snippets: never in a note, so escaping cannot break them
@@ -453,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--no-open", action="store_true", help="do not open a browser (the service uses this)")
     ap.add_argument("--home", default=HOME)
-    ap.add_argument("--address", default=os.getenv("TEMPORAL_ADDRESS", "localhost:7233"), help="Temporal server")
+    ap.add_argument("--address", default=temporal_address(), help="Temporal server")
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--embed-model", default="nomic-embed-text")
     a = ap.parse_args(argv)
