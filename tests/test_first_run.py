@@ -101,5 +101,6 @@ async def test_the_jobs_that_need_claude_ask_for_it_without_a_flag(tmp_path, mon
         return [preflight.Check("stop", preflight.FAIL, "stop here: nothing is started")]
 
     monkeypatch.setattr(preflight, "run", checks)
+    (tmp_path / "config.json").write_text('{"claude": true}')
     assert await run_main([mode, "--vault", str(tmp_path), "--home", str(tmp_path)]) == 1
     assert seen == {"uses_llm": asks, "model": DEFAULT_MODEL}

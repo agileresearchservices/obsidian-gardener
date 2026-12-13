@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Please do not paste note contents, tokens or private folder names.** Titles and counts are enough.
+        **Please do not paste note contents, tokens or folder names from your vault.** Titles and counts are enough.
   - type: textarea
     id: what
     attributes: {label: What happened, description: "And what you expected instead."}

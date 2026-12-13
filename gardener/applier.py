@@ -2,8 +2,7 @@
 from __future__ import annotations
 import hashlib, logging, re
 from pathlib import Path
-from .models import Proposal, DriftConfig
-from .privacy import is_private
+from .models import Proposal
 from .paths_guard import safe_path
 from .propagate import change_hash, find_section_end
 from .rawio import SkipFile, load, save, write_new
@@ -24,7 +23,7 @@ def rewrite_links(text: str, old_rel: str, new_rel: str) -> str:
     return _LINK.sub(sub, text)
 
 
-def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", ".git", ".trash"), private: tuple[str, ...] = ()) -> str:
+def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", ".git", ".trash")) -> str:
     """Returns applied | already_applied | skipped:<reason>, with "+skipped:links_not_rewritten:<n>" appended when some notes
     that link to the old path could not be updated."""
     root = Path(vault)
@@ -35,28 +34,23 @@ def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", 
         if not dst.exists():
             return "skipped:source_missing"
         # a retry after the worker died between the rename and the link rewrite: finish the rewrite
-        return _with_failures("already_applied", relink(root, p.target, p.payload["to"], public(root, _notes(root, ignore), private)))
+        return _with_failures("already_applied", relink(root, p.target, p.payload["to"], _notes(root, ignore)))
     if dst.exists():
         return "skipped:destination_exists"
     mds = _notes(root, ignore)  # one walk serves the clash check and the link rewrite
     # moving would make [[stem]] ambiguous if another note already has this stem
     if any(m.name == src.name and m != src for m in mds):
         return "skipped:stem_collision"
-    open_notes = public(root, mds, private)
-    if any(_would_rewrite(m, p.target, p.payload["to"]) for m in set(mds) - set(open_notes)):
-        return "skipped:linked_from_private"   # moving would mean editing a private note, or breaking its link
     dst.parent.mkdir(parents=True, exist_ok=True)
     src.rename(dst)
-    return _with_failures("applied", relink(root, p.target, p.payload["to"], [dst if m == src else m for m in open_notes]))
+    return _with_failures("applied", relink(root, p.target, p.payload["to"], [dst if m == src else m for m in mds]))
 
 
-def apply_create_note(vault: str, p: Proposal, private: tuple[str, ...] = ()) -> str:
+def apply_create_note(vault: str, p: Proposal) -> str:
     """Write a new note staged outside the vault (imports). Never replaces a file."""
     staged, dst = Path(p.payload["staged"]), safe_path(vault, p.target)
     if dst is None or not p.target.endswith(".md"):
         return "skipped:outside_vault"
-    if is_private(p.target, DriftConfig(no_llm_folders=list(private))):
-        return "skipped:private"
     if staged.parent.parent.name != "imports":
         return "skipped:not_staged"
     try:
@@ -70,19 +64,6 @@ def apply_create_note(vault: str, p: Proposal, private: tuple[str, ...] = ()) ->
         return "already_applied" if dst.read_bytes() == data else "skipped:destination_exists"
     write_new(dst, data)
     return "applied"
-
-
-def public(root: Path, notes: list[Path], private: tuple[str, ...]) -> list[Path]:
-    cfg = DriftConfig(no_llm_folders=list(private))
-    return [m for m in notes if not is_private(m.relative_to(root).as_posix(), cfg)]
-
-
-def _would_rewrite(md: Path, old_rel: str, new_rel: str) -> bool:
-    try:
-        text = load(md).text
-    except (SkipFile, OSError):
-        return False   # relink could not write it either
-    return rewrite_links(text, old_rel, new_rel) != text
 
 
 def _notes(root: Path, ignore: tuple[str, ...]) -> list[Path]:

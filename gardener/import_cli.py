@@ -1,6 +1,6 @@
 """gardener import <source> [--since DATE] [--preview], and the schedule that keeps a source up to date."""
 from __future__ import annotations
-import argparse, asyncio, os, sys
+import argparse, asyncio, sys
 from datetime import timedelta
 from pathlib import Path
 

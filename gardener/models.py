@@ -35,7 +35,6 @@ class DriftConfig:
     ignore_dirs: list[str] = field(default_factory=lambda: [".obsidian", ".git", ".trash", "archive"])  # planners (reorg, frontmatter, links, propagate) skip these
     index_ignore_dirs: list[str] = field(default_factory=lambda: [".obsidian", ".git", ".trash"])  # the search index skips only system folders: archived notes stay searchable
     frontmatter_defaults: dict[str, str] = field(default_factory=dict)  # opt-in: e.g. {"status": "current"}; a required key with no default is only reported
-    no_llm_folders: list[str] = field(default_factory=list)  # folders whose notes are never sent to the Anthropic API (still searched and indexed locally)
     frontmatter_no_default_folders: list[str] = field(default_factory=list)  # top-level folders where defaults are never added (e.g. a folder whose `status` means something else)
     reorg_min_confidence: float = 0.6  # reorg: the winning folder must hold at least this share of the evidence
     reorg_min_evidence: float = 1.0  # reorg: total evidence (links + tags + similar-note weight) needed before proposing a move

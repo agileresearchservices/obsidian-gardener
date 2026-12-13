@@ -224,7 +224,6 @@ def test_calibration_is_cached_until_the_index_changes(tmp_path, monkeypatch):
 # --- free-text query (gardener.query) ---
 
 def _qindex(tmp_path, embed=fake_embed):
-    from gardener.models import DriftConfig
     v = tmp_path / "v"
     (v / "Payroll and Tax").mkdir(parents=True)
     (v / "Projects").mkdir()
@@ -233,42 +232,40 @@ def _qindex(tmp_path, embed=fake_embed):
     (v / "Projects" / "Garden.md").write_text("# Garden\nTomatoes and basil\n")
     ix = SqliteIndex(str(tmp_path / "i.db"), embed)
     ix.index_notes(notes_of(v))
-    return ix, DriftConfig(no_llm_folders=["Payroll and Tax"])
+    return ix
 
 
 @requires_vec
-def test_query_hybrid_finds_notes_and_redact_hides_private(tmp_path):
+def test_query_hybrid_finds_notes(tmp_path):
     from gardener.query import search
-    ix, cfg = _qindex(tmp_path)
-    hits, mode, withheld = search(ix, "tax 2025", 5, cfg, embed=fake_embed)
+    ix = _qindex(tmp_path)
+    hits, mode = search(ix, "tax 2025", 5, embed=fake_embed)
     assert mode == "hybrid" and {h.path for h in hits} >= {"Payroll and Tax/W2.md", "Projects/Taxes.md"}
-    hits, _, withheld = search(ix, "tax 2025", 5, cfg, redact=True, embed=fake_embed)
-    assert all("Payroll" not in h.path and "W2" not in h.title for h in hits) and withheld >= 1
 
 
 def test_query_falls_back_to_keyword_when_embedding_fails(tmp_path):
     from gardener.query import search
-    ix, cfg = _qindex(tmp_path)
+    ix = _qindex(tmp_path)
     def down(_):
         raise ConnectionError("ollama down")
-    hits, mode, _ = search(ix, "tomatoes", 5, cfg, embed=down)
+    hits, mode = search(ix, "tomatoes", 5, embed=down)
     assert mode.startswith("keyword") and hits[0].path == "Projects/Garden.md" and "[" in hits[0].snippet
 
 
 def test_query_without_vectors_is_keyword_only(tmp_path):
     from gardener.query import search
-    ix, cfg = _qindex(tmp_path, embed=None)
-    hits, mode, _ = search(ix, "basil", 5, cfg)
+    ix = _qindex(tmp_path, embed=None)
+    hits, mode = search(ix, "basil", 5)
     assert mode.startswith("keyword") and [h.path for h in hits] == ["Projects/Garden.md"]
-    assert search(ix, "!!!", 5, cfg)[0] == []   # punctuation-only query must not crash FTS
+    assert search(ix, "!!!", 5)[0] == []   # punctuation-only query must not crash FTS
 
 
 def test_query_ignores_stop_words_but_keeps_all_stopword_queries(tmp_path):
     from gardener.query import _terms, search
     assert _terms("How do I onboard a new hire") == ["onboard", "new", "hire"]
     assert _terms("to be or not to be") == ["to", "be", "or", "not", "to", "be"]
-    ix, cfg = _qindex(tmp_path, embed=None)
-    assert [h.path for h in search(ix, "what about the basil", 5, cfg)[0]] == ["Projects/Garden.md"]
+    ix = _qindex(tmp_path, embed=None)
+    assert [h.path for h in search(ix, "what about the basil", 5)[0]] == ["Projects/Garden.md"]
 
 
 def _tagged(path, tags, body):
@@ -304,8 +301,8 @@ def test_query_tag_filters_keyword_and_semantic_and_nested(tmp_path):
     ix = SqliteIndex(str(tmp_path / "i.db"), fake_embed)
     ix.index_notes(notes_of(v))
     for embed in (fake_embed, None):
-        assert {h.path for h in search(ix, "renewal contract", 10, None, embed=embed)[0]} == {"A/one.md", "A/two.md", "A/three.md"}
-        assert [h.path for h in search(ix, "renewal contract", 10, None, embed=embed, tags=["#Personal"])[0]] == ["A/two.md"]
-        assert [h.path for h in search(ix, "renewal contract", 10, None, embed=embed, tags=["project"])[0]] == ["A/one.md"]   # nested
-        assert [h.path for h in search(ix, "renewal contract", 10, None, embed=embed, tags=["ops", "project/alpha"])[0]] == ["A/one.md"]
-        assert search(ix, "renewal contract", 10, None, embed=embed, tags=["ops", "personal"])[0] == []                       # all must match
+        assert {h.path for h in search(ix, "renewal contract", 10, embed=embed)[0]} == {"A/one.md", "A/two.md", "A/three.md"}
+        assert [h.path for h in search(ix, "renewal contract", 10, embed=embed, tags=["#Personal"])[0]] == ["A/two.md"]
+        assert [h.path for h in search(ix, "renewal contract", 10, embed=embed, tags=["project"])[0]] == ["A/one.md"]   # nested
+        assert [h.path for h in search(ix, "renewal contract", 10, embed=embed, tags=["ops", "project/alpha"])[0]] == ["A/one.md"]
+        assert search(ix, "renewal contract", 10, embed=embed, tags=["ops", "personal"])[0] == []                       # all must match

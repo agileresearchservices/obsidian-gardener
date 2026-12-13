@@ -21,7 +21,7 @@ GOLDEN = Path(__file__).parent / "goldens" / "sample_vault.json"
 
 
 def _cfg() -> DriftConfig:   # the same settings `gardener demo` writes to its throwaway home
-    return DriftConfig(no_llm_folders=["Private"], frontmatter_defaults={"status": "current"})
+    return DriftConfig(frontmatter_defaults={"status": "current"})
 
 
 def record(vault: Path) -> dict:
@@ -51,9 +51,3 @@ def test_planners_match_the_recorded_sample_vault_proposals(tmp_path, request):
         assert sorted(g) == sorted(w), f"{job}: proposals appeared or vanished: +{sorted(set(g) - set(w))} -{sorted(set(w) - set(g))}"
         for pid in w:
             assert g[pid] == w[pid], f"{job} {pid} changed:\n  recorded: {w[pid]}\n  now:      {g[pid]}"
-
-
-def test_golden_never_proposes_anything_in_the_private_folder():
-    for job, props in json.loads(GOLDEN.read_text()).items():
-        assert props, f"{job} recorded no proposals: the sample vault should exercise every job"
-        assert not [p for p in props if "Private/" in p["id"] or "Private/" in p["target"] or "Private/" in json.dumps(p["payload"])], job

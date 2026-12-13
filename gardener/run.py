@@ -6,7 +6,7 @@
 The run plans, applies every proposal that passes the rule in decisions.py (snapshotted first) and logs the rest:
 `gardener history log` shows what changed, `gardener undo` reverses it. With --preview nothing is written."""
 from __future__ import annotations
-import argparse, asyncio, os, sys, uuid
+import argparse, asyncio, sys, uuid
 from collections import Counter
 from pathlib import Path
 from temporalio.client import Client, WorkflowFailureError
@@ -34,7 +34,6 @@ def make_parser() -> argparse.ArgumentParser:
     ap.add_argument("--preview", action="store_true", help="write nothing: log what would be applied")
     ap.add_argument("--min-score", type=float, default=None)
     ap.add_argument("--include-existing", action="store_true", help="propagate: treat every note as changed on the first run")
-    ap.add_argument("--no-llm-folder", action="append", default=[], metavar="FOLDER", help="never send notes under FOLDER to the API (repeatable)")
     ap.add_argument("--fm-default", action="append", default=[], metavar="KEY=VALUE", help="frontmatter mode: add KEY: VALUE where a required key is missing (opt-in)")
     ap.add_argument("--quiet-minutes", type=int, default=10)
     ap.add_argument("--max-notes", type=int, default=20)
@@ -54,8 +53,7 @@ def flags_to_input(a: argparse.Namespace) -> ReorgInput:
         state_path=str(home / "state.db"),
         git_dir="" if a.preview else str(home / "snapshots.git"), min_score=a.min_score,
         propagate_include_existing=a.include_existing, propagate_quiet_minutes=a.quiet_minutes, propagate_max_notes=a.max_notes,
-        config=DriftConfig(no_llm_folders=list(a.no_llm_folder),
-                           frontmatter_defaults=dict(kv.split("=", 1) for kv in a.fm_default)))
+        config=DriftConfig(frontmatter_defaults=dict(kv.split("=", 1) for kv in a.fm_default)))
 
 
 def build_input(a: argparse.Namespace) -> ReorgInput:
@@ -75,8 +73,7 @@ async def main(argv: list[str]) -> int:
     inp = build_input(a)
     if not a.skip_preflight:
         checks = await preflight.run(inp.vault_path, inp.sqlite_path, a.ollama_url, "nomic-embed-text", uses_llm,
-                                     a.llm or DEFAULT_MODEL, not a.preview, inp.state_path, inp.llm_cache_path, inp.git_dir,
-                                     private=inp.config.no_llm_folders)
+                                     a.llm or DEFAULT_MODEL, not a.preview, inp.state_path, inp.llm_cache_path, inp.git_dir)
         print(preflight.render(checks))
         if any(c.level == preflight.FAIL for c in checks):
             print("\nNOT READY; nothing started.")

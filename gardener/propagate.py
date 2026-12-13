@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from .frontmatter import apply_set_frontmatter
 from .llm import DEFAULT_MODEL, _digest, new_client
 from .models import Note, Proposal
-from .paths import anthropic_auth
 from .paths_guard import safe_path
 from .rawio import SkipFile, load, save
 from .search import tokens
@@ -207,7 +206,7 @@ def _marker(target: Note, source: Note) -> str:
 
 
 def plan_propagation(notes: list[Note], changed_paths: list[str], searcher, judge, today: str, min_score: float,
-                     max_candidates: int = 8, private=lambda path: False) -> tuple[list[Proposal], dict[str, str]]:
+                     max_candidates: int = 8) -> tuple[list[Proposal], dict[str, str]]:
     """(proposals, {path: change_hash judged}). A changed note whose judging fails is NOT in the dict, so it is retried;
     the hash is of the exact text that was judged, so an edit made while judging is still detected next run."""
     by_path = {n.path: n for n in notes}
@@ -218,14 +217,11 @@ def plan_propagation(notes: list[Note], changed_paths: list[str], searcher, judg
         src = by_path.get(path)
         if src is None:
             continue
-        if private(path):  # never sent to the API; recorded as handled so it is not retried
-            processed[path] = change_hash(src)
-            continue
         try:
             cands = []
             for c in searcher.related(src, limit=max_candidates):
                 t = by_title.get(c.target.lower())
-                if t is None or t.path == src.path or c.score < min_score or private(t.path) or f"See [[{src.title}]]." in t.body:
+                if t is None or t.path == src.path or c.score < min_score or f"See [[{src.title}]]." in t.body:
                     continue  # unknown, itself, weak, or already carries an update from this source (re-edits don't stack)
                 cands.append((t, c.score))
             if cands:

@@ -33,34 +33,27 @@ def plan_reorg(notes: list[Note], cfg: DriftConfig, allowed: list[str], neighbor
                never_move: list[str] = (), skip_paths: tuple[str, ...] = (), skip: frozenset | set = frozenset()) -> list[Proposal]:
     """Triage: loose notes (inbox folders, or the vault root unless a hub) get a destination from three kinds of evidence:
     wikilinks, tags and, when `neighbors(path) -> {path: similarity}` is given, the folders of the most similar notes.
-    Private and never-move folders are never a source or a destination."""
-    from .privacy import is_private
+    Never-move folders are never a source or a destination."""
     inbox = {f.lower() for f in cfg.inbox_folders}
     blocked = {f.lower() for f in never_move}
 
-    def private(path: str) -> bool:
-        return is_private(path, cfg) or PurePosixPath(path).parts[0].lower() in blocked
-
     top = lambda path: PurePosixPath(path).parts[0]
-    allowed_l = {a.lower(): a for a in allowed if not private(a + "/x")}
+    allowed_l = {a.lower(): a for a in allowed if PurePosixPath(a).parts[0].lower() not in blocked}
     folder_of = {n.title.lower(): top(n.path) for n in notes if len(PurePosixPath(n.path).parts) > 1}
     backlinks = Counter(t for n in notes for t in set(n.links))
     out: list[Proposal] = []
     for n in notes:
         parts = PurePosixPath(n.path).parts
-        if n.path in skip_paths or private(n.path):
+        if n.path in skip_paths or PurePosixPath(n.path).parts[0].lower() in blocked:
             continue
         loose_root = len(parts) == 1 and backlinks[n.title.lower()] < cfg.reorg_hub_backlinks
         if not (loose_root or (len(parts) > 1 and parts[0].lower() in inbox)):
             continue
-        by_path = "[[" + n.path.removesuffix(".md")
-        if any(by_path + end in other.body for other in notes if is_private(other.path, cfg) for end in ("]]", "|", "#", ".md")):
-            continue   # moving would mean rewriting a link inside a private note, or breaking it
         votes: Counter[str] = Counter()
         counts = {"links": 0, "tags": 0}
         for t in n.links:
             f = folder_of.get(t)
-            if f and f.lower() not in inbox and f.lower() in allowed_l:     # a link to a private/never-move note is not evidence
+            if f and f.lower() not in inbox and f.lower() in allowed_l:     # a link to a never-move note is not evidence
                 votes[f] += 1; counts["links"] += 1
         for t in n.tags:
             f = allowed_l.get(t.split("/")[0].lower())
@@ -107,23 +100,17 @@ def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_not
     (Archived notes never appear: scan_vault skips them.) `skip` holds reject keys already undone or judged out: they are passed over
     BEFORE the per-note cap, so they cannot hold the slots a new candidate should take."""
     out: list[Proposal] = []
-    from .privacy import is_private
-    by_title = {x.title.lower(): x.path for x in notes}
-    private_titles = {t for t, path in by_title.items() if cfg is not None and is_private(path, cfg)}
     for n in notes:
-        if cfg is not None and is_private(n.path, cfg):
-            continue                                    # a private note neither gets links nor is linked to
         existing = set(n.links)
         picked = 0
         for c in searcher.related(n, limit=max_per_note * 3):
             if picked >= max_per_note or c.score < min_score:
                 break
-            if c.target.lower() in existing or c.target.lower() == n.title.lower() or f"link:{n.path}->{c.target}" in skip \
-                    or c.target.lower() in private_titles:
+            if c.target.lower() in existing or c.target.lower() == n.title.lower() or f"link:{n.path}->{c.target}" in skip:
                 continue
             why = ", ".join(f"{k} {v:g}" for k, v in c.signals.items() if v)
             out.append(Proposal(id=f"link:{n.path}->{c.target}", action="add_link", target=n.path,
-                                reason=f"{c.target} looks related ({why})", payload={"link": c.target, "link_path": by_title.get(c.target.lower(), ""), "target_hash": change_hash(n)},
+                                reason=f"{c.target} looks related ({why})", payload={"link": c.target, "target_hash": change_hash(n)},
                                 confidence=c.score,
                                 evidence={"signals": {k: round(v, 3) for k, v in c.signals.items()}, "score": round(c.score, 3), "min_score": min_score}))
             picked += 1
