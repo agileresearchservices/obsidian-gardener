@@ -7,11 +7,6 @@ Where Gardener could go next. None of it is promised or scheduled; the current s
 - Tag `v0.1.0` and date it in the [changelog](../CHANGELOG.md). This is the first run of the release workflow, so check its draft.
 - When the repository becomes public, turn on private vulnerability reporting and secret scanning.
 
-## Easier setup for Claude (worth doing before inviting others)
-- Background services do not receive `ANTHROPIC_API_KEY`: today they only work with an `ant auth login` profile. Read the key from a
-  private file in `~/.gardener`, and say in the README how to provide it.
-- List the prerequisites (Python, pipx, the Temporal CLI, with Linux links) before the first command.
-
 ## Tune the rule
 The floors in [the reference](reference.md#what-gets-applied) are cautious first guesses. Use `gardener history skipped` and what gets undone to
 adjust them. Links need a high search score, and moves without embeddings need two kinds of evidence, so both apply rarely.

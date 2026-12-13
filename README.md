@@ -15,9 +15,16 @@ applied; the rest is left alone and logged. Nothing to review and nothing to cli
 - **Reversible.** A git snapshot (outside your vault) before and after every batch; `gardener undo` reverses one, and it is never redone. Each change is made only once, so reverting by hand sticks too.
 - **Boring to run.** Plain Temporal workflows and a SQLite index; a worker you can leave running, or schedule.
 
+## Before you start
+macOS or Linux, with:
+- [Python](https://www.python.org/downloads/) 3.11 to 3.13
+- [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (`brew install pipx` or `sudo apt install pipx`, then `pipx ensurepath`)
+- the [Temporal CLI](https://docs.temporal.io/cli/setup-cli) (`brew install temporal`; on Linux, download it from that page and put `temporal` on your `PATH`)
+- git
+
 ## Try it in two minutes (touches nothing of yours)
 
-    git clone https://github.com/agileresearchservices/obsidian-gardener && cd obsidian-gardener && pipx install .      # Python 3.11 to 3.13, plus the Temporal CLI: brew install temporal
+    git clone https://github.com/agileresearchservices/obsidian-gardener && cd obsidian-gardener && pipx install .
     gardener demo
 
 The demo builds a sample vault in a temp folder, runs three jobs, shows what was applied and skipped, undoes a batch and shows it stays undone.
@@ -32,11 +39,20 @@ The demo builds a sample vault in a temp folder, runs three jobs, shows what was
     gardener history log                     # what changed
     gardener undo --list                     # not what you wanted? reverse a batch; it is not proposed again
 
-`gardener doctor` checks what is installed, in plain words. Nothing here needs Ollama or an API key. With a key (`ANTHROPIC_API_KEY` or
-`ant auth login`) you can add links (`gardener run links --llm`) and propagation (`gardener run propagate`).
+`gardener doctor` checks what is installed, in plain words. Nothing here needs Ollama or an API key. With one you can
+[add Claude](#add-claude-optional).
 
 **Start with `--preview`.** It writes nothing and `gardener history log --all` shows what would be applied and skipped. To keep every job in that
 mode, scheduled ones included, put `"automation": "off"` in `config.json`.
+
+## Add Claude (optional)
+Claude is needed for links (`gardener run links --llm`) and propagation (`gardener run propagate`). Sign in with `ant auth login`, or save an
+[API key](https://platform.claude.com/settings/keys) in a file only you can read:
+
+    (umask 077; cat > ~/.gardener/anthropic_api_key)      # after `gardener init`: paste the key, press Enter, then Ctrl-D
+    gardener doctor --llm                                 # checks that it works
+
+Background services do not see your shell's variables, so use one of these two for them. An `ANTHROPIC_API_KEY` that is set wins over the file.
 
 ## What it does
 

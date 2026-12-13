@@ -26,7 +26,8 @@ names its source note. To turn it off, leave `add_addendum` out of `actions`, or
 the workflow history. Gardener sets the folder to owner-only. The index is built with Ollama on this machine by default; pointing `--ollama-url`
 at another machine sends it the text of every note, private ones included.
 
-**Secrets.** The only secret is your Anthropic credential (`ANTHROPIC_API_KEY` or `ant auth login`). Gardener does not store it. Do not commit it.
+**Secrets.** The only secret is your Anthropic credential: `ANTHROPIC_API_KEY`, an `ant auth login` profile, or a key you put in
+`~/.gardener/anthropic_api_key`. Gardener only reads it and never writes or logs it. Keep that file readable by you alone, and do not commit it.
 
 **Dependencies.** Every library has a minimum version, Dependabot proposes updates monthly, and a monthly `pip-audit` job fails when an
 advisory is published against anything installed. Supported: Python 3.11 to 3.13; pull requests are tested on the author's machine.
