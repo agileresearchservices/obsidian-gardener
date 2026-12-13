@@ -20,7 +20,7 @@ TAG_KEYS = ("tag_min_tags", "tag_min_uses", "tag_min_confidence", "tag_max_per_n
 
 
 REMOVED_KEYS = ("auto_calibrate", "reject_expired", "auto_approve", "auto_approve_min_confidence", "auto_reject_below",   # ignored if
-                "auto_reject_learn_after", "auto_spot_check_percent", "approval_timeout_days", "slack_channel", "review_rejections",   # config.json
+                "auto_reject_learn_after", "auto_spot_check_percent", "approval_timeout_days", "review_rejections",   # config.json
                 "review_max_chars", "digest_high_confidence", "tag_new_min_notes", "tag_max_new_tags")   # still has them; `doctor` says so
 
 
