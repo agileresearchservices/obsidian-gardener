@@ -6,7 +6,7 @@
   gardener up                                            run Temporal (dev server) and the worker in this terminal
   gardener run tags|frontmatter|reorg|links|propagate    run one job now; what passes the rules is applied (--preview: write nothing)
   gardener history log|why|stats|skipped|release         what was applied or skipped, and why (see `gardener history`)
-  gardener demo                                          try everything on a throwaway sample vault; touches nothing of yours
+  gardener demo [--offline]                              every feature end to end on a throwaway vault (--offline: no Claude)
   gardener undo --list | <sha> [--apply]                 reverse an applied batch
   gardener schedule | service | watch | worker           unattended running (service: macOS), the file watcher
   gardener --version
@@ -91,7 +91,7 @@ def init(argv: list[str]) -> int:
             print(f"  could not install schedules ({type(e).__name__}): start Temporal with `gardener up`, then run `gardener schedule install`")
     print("\nGardener changes notes by itself: nothing asks you first. Every batch is snapshotted and `gardener undo` reverses it."
           '\nTo have it only plan and log, add "automation": "off" to config.json.')
-    print("\n" + QUICKSTART + "\nNot ready to commit to a service? `gardener demo` shows the whole flow on a sample vault first.")
+    print("\n" + QUICKSTART + "\nNot ready to commit to a service? `gardener demo --offline` shows it on a sample vault first.")
     return 0
 
 

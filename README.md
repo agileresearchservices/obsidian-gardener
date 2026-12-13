@@ -43,9 +43,11 @@ Install these, then run `pipx install .` in the clone and `pipx ensurepath`:
 ## Try it in two minutes (touches nothing of yours)
 In a new terminal:
 
-    gardener demo
+    gardener demo --offline
 
-The demo builds a sample vault in a temp folder, runs three jobs, shows what was applied and skipped, undoes a batch and shows it stays undone.
+The demo builds a sample vault in a temp folder, runs jobs on it, shows each change, undoes some and checks they stay undone, and ends with a
+pass/fail list. Once Claude is set up (below), `gardener demo` without `--offline` runs all five jobs end to end; it sends excerpts of the
+made-up sample notes to the Anthropic API and usually takes a few minutes.
 
 ## Use it on your vault
 
