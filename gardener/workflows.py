@@ -10,7 +10,7 @@ with workflow.unsafe.imports_passed_through():
     from .privacy import is_hidden
     from .activities import (apply_batch_activity, apply_snapshotted_batch_activity, cancel_judge_batch_activity, collect_judge_batch_activity,
                              conflicts_activity, detect_changes_activity, filter_rejected_activity, index_vault_activity,
-                             judge_batch_status_activity, log_would_apply_activity, mark_seen_activity, plan_frontmatter_activity,
+                             judge_batch_status_activity, log_run_activity, log_would_apply_activity, mark_seen_activity, plan_frontmatter_activity,
                              plan_links_activity, plan_propagation_activity, plan_reorg_activity, plan_tags_activity,
                              record_applied_activity, record_event_activity, record_skipped_activity, resolve_input_activity,
                              settle_activity, snapshot_activity, submit_judge_batch_activity,)
@@ -136,6 +136,24 @@ class ReorgPlanWorkflow:
 
     @workflow.run
     async def run(self, inp: ReorgInput) -> list["Proposal"]:
+        try:
+            return await self._run(inp)
+        except (ActivityError, ApplicationError, ChildWorkflowError):
+            workflow.logger.error("%s: run failed", inp.mode)
+            raise
+
+    async def _log_run(self, inp: "ReorgInput", cfg: "DriftConfig", props: list["Proposal"]) -> None:
+        outcomes: dict[str, int] = {}
+        for p in props:
+            outcomes[p.status] = outcomes.get(p.status, 0) + 1
+        try:
+            await workflow.execute_activity(
+                log_run_activity, args=[inp.vault_path, cfg, inp.mode, outcomes], task_queue=SLOW_QUEUE,
+                start_to_close_timeout=timedelta(minutes=5), retry_policy=RetryPolicy(maximum_attempts=1))
+        except ActivityError as e:   # the run's work is done: a log line must not fail it
+            workflow.logger.warning("%s: could not write the run's log line: %s", inp.mode, e)
+
+    async def _run(self, inp: "ReorgInput") -> list["Proposal"]:
         """Returns every proposal of this run with what became of it in `status`: applied, would_apply (nothing is being
         written), skipped (by the rule, or refused at write time) or deferred (over the per-run cap, or applying stopped)."""
         if inp.home:  # config.json is read now, not baked into the schedule
@@ -193,6 +211,8 @@ class ReorgPlanWorkflow:
         if inp.search_attributes and props:  # filterable in the Temporal UI: job, actions, what became of them
             workflow.upsert_search_attributes([attributes.JOB.value_set(inp.mode), attributes.ACTIONS.value_set(sorted({p.action for p in props})),
                                                attributes.OUTCOMES.value_set(sorted({p.status.replace("_", "-") for p in props}))])
+        if workflow.patched("run-log"):
+            await self._log_run(inp, cfg, props)
         return props
 
     async def _apply(self, inp: "ReorgInput", batch: list["Proposal"]) -> dict[str, str]:
