@@ -23,6 +23,9 @@ A Temporal workflow that is part-way through is continued by whatever code the w
    unless you add `--paused`). Then `gardener schedule enable <the names you paused>`.
 7. Check: `gardener doctor`, `gardener status`, and the newest lines of `~/.gardener/logs/worker.log` (services) or the `gardener up` terminal.
 
+Every finished run adds one line there, such as `tags: 42 notes checked, 0 applied, 0 skipped`, so a job with nothing to do can be told from
+one that did not run.
+
 **For contributors:** a change that alters the commands an already running workflow would issue must be guarded with `workflow.patched`, or it will
 fail to replay. New `Proposal` fields need defaults.
 

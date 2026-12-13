@@ -266,6 +266,19 @@ def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: float) 
 
 @activity.defn
 @offload
+def log_run_activity(vault_path: str, cfg: DriftConfig, job: str, outcomes: dict[str, int]) -> None:
+    """One line per finished run, so a run with nothing to do can be told from one that never ran. Counts only: no names, no text."""
+    parts = [f"{len(scan_vault(vault_path, cfg.ignore_dirs))} notes checked", f"{outcomes.get('applied', 0)} applied",
+             f"{outcomes.get('skipped', 0)} skipped"]
+    if outcomes.get("deferred"):
+        parts.append(f"{outcomes['deferred']} left for a later run")
+    if outcomes.get("would_apply"):
+        parts.append(f"{outcomes['would_apply']} would apply (writing is off)")
+    log.info("%s: %s", job, ", ".join(parts))
+
+
+@activity.defn
+@offload
 def plan_links_activity(vault_path: str, cfg: DriftConfig,
                               min_score: float | None, max_per_note: int, search_backend: str = "sqlite",
                               sqlite_path: str = "", ollama_url: str = "", embed_model: str = "", state_path: str = "") -> list[Proposal]:
