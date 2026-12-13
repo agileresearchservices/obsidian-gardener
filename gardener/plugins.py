@@ -22,11 +22,7 @@ log = logging.getLogger("gardener")
 class Plugin:
     name: str
     help: str = ""                                                  # one line, shown by `gardener --help`
-    workflows: list = field(default_factory=list)
-    read_activities: list = field(default_factory=list)             # run on the read queue
-    llm_activities: list = field(default_factory=list)              # anything that calls an outside service
     commands: dict[str, Callable] = field(default_factory=dict)     # name -> main(argv), run as `gardener <name> ...`
-    schedules: dict[str, Callable] = field(default_factory=dict)    # id -> build(vault, home, paused) -> temporalio Schedule
     checks: Callable | None = None                                  # checks(home) -> list[preflight.Check]
     sources: dict = field(default_factory=dict)                     # name -> importing.Source
 
@@ -69,10 +65,9 @@ def load(home: str | None = None) -> list[Plugin]:
 
 
 def schedules(home: str | None = None) -> dict[str, Callable]:
-    """{schedule id: build(vault, home, paused)} of every plugin turned on: its own, and an import schedule per source."""
+    """{schedule id: build(vault, home, paused)}: an import schedule per source of every plugin turned on."""
     out: dict[str, Callable] = {}
     for p in load(home):
-        out |= p.schedules
         for name, source in p.sources.items():
             from .import_cli import build_schedule, schedule_id   # late: it imports the workflows
             out[schedule_id(name)] = (lambda vault, home, paused, name=name, source=source:

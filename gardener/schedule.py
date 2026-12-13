@@ -16,7 +16,6 @@ from datetime import timedelta
 from pathlib import Path
 from temporalio.client import (Client, Schedule, ScheduleActionStartWorkflow, ScheduleAlreadyRunningError, ScheduleIntervalSpec,
                                ScheduleOverlapPolicy, SchedulePolicy, ScheduleSpec, ScheduleState, ScheduleUpdate)
-from temporalio.service import RPCError, RPCStatusCode
 from .run import flags_to_input, make_parser
 from .llm import DEFAULT_MODEL
 from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
@@ -65,18 +64,8 @@ async def _client() -> Client:
     return await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
 
 
-OBSOLETE = ("gardener-summary", "gardener-review")   # schedules of earlier versions, whose workflows no longer exist
-
-
 async def install(vault: str, home: str, rules_note: str = "Folder Rules.md", paused: bool = False) -> None:
     client = await _client()
-    for name in OBSOLETE:
-        try:
-            await client.get_schedule_handle(name).delete()
-            print(f"removed {name} (no longer used)")
-        except RPCError as e:
-            if e.status != RPCStatusCode.NOT_FOUND:
-                raise
     claude = not paused and await asyncio.to_thread(claude_works)
     created = []
     full = str(Path(vault).expanduser())

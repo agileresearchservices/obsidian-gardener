@@ -4,6 +4,12 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 [the pre-1.0 policy](docs/operations.md#versions).
 
 ## [Unreleased]
+### Changed
+- `gardener wispr login` imports your whole meeting history at once; `gardener import` defaults to everything.
+
+### Removed
+- `gardener wispr list` and `status`, `login --sign-in-only`, the `search_attributes` option, the `reorg_`, `tag_` threshold and
+  `link_` settings (built-in values apply; `doctor` names any still in `config.json`), and support for runs started by earlier builds.
 ### Added
 - Optional plugins, and a Wispr Flow plugin that imports your meetings, files and tags them ([docs/plugins.md](docs/plugins.md)):
   `gardener wispr login`, `gardener import wispr`, and a `create_note` action that never overwrites and is reversible.

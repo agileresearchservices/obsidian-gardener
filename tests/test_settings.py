@@ -15,7 +15,7 @@ def test_apply_settings_merges_lists_and_is_idempotent():
     inp = ReorgInput("/v", config=DriftConfig(no_llm_folders=["Tax"], frontmatter_defaults={"status": "draft"}), min_confidence={"move": 0.95})
     once = apply_settings(inp, conf)
     assert once.config.no_llm_folders == ["Payroll", "Tax"] and once.config.frontmatter_defaults == {"status": "draft"}  # flags win
-    assert once.config.inbox_folders == ["inbox"] and once.config.reorg_max_moves == 3
+    assert once.config.inbox_folders == ["inbox"] and once.config.reorg_max_moves == 10   # thresholds are not settings
     assert once.sync_check is False and once.actions == ["set_frontmatter"] and once.automation == "off"
     assert once.min_confidence == {"move": 0.95, "add_link": 0.9}
     assert len(apply_settings(ReorgInput("/v"), {}).actions) == 7 and apply_settings(ReorgInput("/v"), {"actions": []}).actions == []

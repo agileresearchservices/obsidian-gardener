@@ -14,5 +14,5 @@ def _checks(home: str):
     return checks(home)
 
 
-plugin = Plugin(name="wispr", help="Wispr Flow meetings: login, logout, list, status", commands={"wispr": _main}, checks=_checks,
+plugin = Plugin(name="wispr", help="Wispr Flow meetings: login, logout", commands={"wispr": _main}, checks=_checks,
                 sources={"wispr": WisprSource()})

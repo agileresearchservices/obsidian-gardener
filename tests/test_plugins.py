@@ -31,7 +31,7 @@ def enable(home, *names):
 
 
 FAKE = plugins.Plugin(name="fake", help="a test plugin", commands={"fake": lambda argv: print("ran", *argv)},
-                      schedules={"gardener-fake": lambda vault, home, paused: None})
+                      sources={"fake": object()})
 
 
 def test_installed_but_not_turned_on_runs_nothing_but_its_commands(home, monkeypatch, capsys):
@@ -64,7 +64,7 @@ def test_turned_on_adds_its_command_help_and_schedule(home, monkeypatch, capsys)
     assert capsys.readouterr().out == "ran x y\n"
     cli.main(["--help"])
     assert "a test plugin" in capsys.readouterr().out
-    assert list(plugins.schedules()) == ["gardener-fake"]
+    assert list(plugins.schedules()) == ["gardener-import-fake"]
 
 
 def test_missing_or_broken_plugin_is_reported_and_never_raises(home, monkeypatch):

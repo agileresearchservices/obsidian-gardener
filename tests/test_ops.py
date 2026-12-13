@@ -78,27 +78,3 @@ def test_every_activity_is_registered_on_a_worker():
     defined = {f for f in vars(activities).values() if callable(f) and hasattr(f, "__temporal_activity_definition")}
     registered = set(worker.READ) | set(worker.LLM) | set(worker.WRITE)
     assert defined and defined <= registered, sorted(f.__name__ for f in defined - registered)
-
-
-async def test_installing_schedules_removes_the_obsolete_ones(monkeypatch, capsys):
-    from temporalio.service import RPCError, RPCStatusCode
-    made, deleted = [], []
-
-    class Handle:
-        def __init__(self, name): self.name = name
-
-        async def delete(self):
-            if self.name == "gardener-review":
-                raise RPCError("gone", RPCStatusCode.NOT_FOUND, b"")
-            deleted.append(self.name)
-
-    class Client:
-        def get_schedule_handle(self, name): return Handle(name)
-        async def create_schedule(self, name, sched): made.append(name)
-
-    async def client(): return Client()
-    monkeypatch.setattr(schedule, "_client", client)
-    monkeypatch.setattr(schedule, "claude_works", lambda: False)   # never ask the real API from a test
-    await schedule.install("/v", "/h")
-    assert deleted == ["gardener-summary"] and sorted(made) == sorted(schedule.PLANS)
-    assert "removed gardener-summary" in capsys.readouterr().out

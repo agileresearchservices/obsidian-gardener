@@ -83,7 +83,6 @@ class ReorgInput:
     batch_max_wait_hours: int = 25  # batches expire after 24h; give up (keep heuristics) shortly after
     llm_min_value: int = 4
     state_path: str = ""  # durable state DB outside the vault: propagation baseline, rejected proposals, decision log ("" = none)
-    search_attributes: bool = False  # True: tag runs with GardenerJob/GardenerAction/GardenerOutcome (the worker registers them first)
     automation: str = "on"  # "on" | "off" (plan and log what would be applied, write nothing)
     auto_max_per_run: int = 20  # most proposals one planning run applies per action; the rest wait for a later run
     actions: list[str] = field(default_factory=lambda: ["set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum", "create_note"])

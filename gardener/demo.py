@@ -294,7 +294,7 @@ async def main(argv: list[str]) -> int:
         print(f"Claude: {claude.detail}. Excerpts of the made-up sample notes will be sent to the Anthropic API.")
     from temporalio.testing import WorkflowEnvironment
     from temporalio.worker import Worker
-    from . import attributes, worker as gw
+    from . import worker as gw
     from .workflows import ApplyBatchesWorkflow, LLM_QUEUE, ReorgPlanWorkflow, SLOW_QUEUE, WRITE_QUEUE
     root = Path(tempfile.mkdtemp(prefix="gardener-demo-"))
     vault, home = root / "vault", root / "home"
@@ -312,7 +312,6 @@ async def main(argv: list[str]) -> int:
     level = log.level
     log.addHandler(shown); log.setLevel(logging.INFO)
     try:
-        await attributes.ensure(env.client)
         workers = [Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow], activities=gw.READ),
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=gw.WRITE), Worker(env.client, task_queue=LLM_QUEUE, activities=gw.LLM)]
         tasks = [asyncio.create_task(w.run()) for w in workers]
