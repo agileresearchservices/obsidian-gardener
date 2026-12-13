@@ -153,16 +153,25 @@ def local_date(when: str) -> str:
 
 def file_name(note: StagedNote) -> str:
     title = _UNSAFE_NAME.sub(" ", _one_line(note.title)).replace("`", "").strip(" .")
-    short = hashlib.sha256(note.id.encode()).hexdigest()[:6]
+    short = _short(note.id)
     title = title.encode()[:150].decode(errors="ignore").strip()       # file names are limited in bytes, not characters
     return " ".join(f"{local_date(note.date)} {title or 'Meeting'} ({short})".split()) + ".md"
 
 
+def _short(source_id: str) -> str:
+    """The mark of the item an imported note came from, at the end of its file name."""
+    return hashlib.sha256(source_id.encode()).hexdigest()[:6]
+
+
 def in_vault(vault: str, ids: set[str]) -> dict[str, str]:
-    """{source id: path} for the imported notes already in the vault, wherever they were moved to since (the bin included: a
-    note the person deleted is not brought back)."""
+    """{source id: path} for the items that already have a note in the vault, wherever it was moved to since (the bin
+    included: a note the person deleted is not brought back). Known by the id in its properties, or, should those have been
+    edited away, by the mark in its file name."""
+    marks = {f"({_short(i)})": i for i in ids}
     found: dict[str, str] = {}
     for note in scan_vault(vault, [".obsidian", ".git"]):
+        if (by_name := marks.get(note.title[-8:])) is not None:
+            found[by_name] = note.path
         if "source" in note.frontmatter:
             found.update({v: note.path for v in note.frontmatter.values() if isinstance(v, str) and v in ids})
     return found

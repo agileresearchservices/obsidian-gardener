@@ -7,6 +7,7 @@ from temporalio import activity
 from .models import DriftConfig, PropagationPlan, Proposal, ReorgInput
 from .settings import apply_settings, load_settings
 from .applier import apply_add_link, apply_move, apply_create_note
+from .importing import in_vault
 from .frontmatter import apply_set_frontmatter, plan_frontmatter, spare_commented_tags
 from .tagging import apply_add_tag, apply_rename_tag, parse_taxonomy, plan_tags
 from .decisions import DecisionStore, drop_rejected, keys
@@ -182,6 +183,14 @@ def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number
             try:
                 todo = drop_rejected(batch, store.rejected())   # checked under the lock: an undo may have happened since planning
                 had = {p.id for p in todo if p.action == "create_note" and p.payload["source_id"] in store.imported(p.payload["source"])}
+                # and never a second note for one item, wherever the first one is now. The target itself is left to the apply:
+                # a retry finds its own write there
+                new = [p for p in todo if p.action == "create_note" and p.id not in had]
+                there = in_vault(vault_path, {p.payload["source_id"] for p in new}) if new else {}
+                for p in new:
+                    if (path := there.get(p.payload["source_id"])) not in (None, p.target):
+                        store.record_import(p.payload["source"], p.payload["source_id"], path)
+                        had.add(p.id)
                 todo = [p for p in todo if p.id not in had]
                 left = {p.id for p in todo}
                 out = {p.id: "skipped:already_imported" if p.id in had else "skipped:undone" for p in batch if p.id not in left}
