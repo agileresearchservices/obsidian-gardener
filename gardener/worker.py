@@ -3,7 +3,7 @@ control = the single writer laptop (workflows + write activities); slow = read-o
 import asyncio, logging, os
 from temporalio.client import Client
 from temporalio.worker import Worker
-from . import activities as a, attributes, import_activities as ia, plugins
+from . import activities as a, import_activities as ia
 from .import_flow import ImportWorkflow
 from .paths import secure_home
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ReorgPlanWorkflow
@@ -12,7 +12,7 @@ READ = [a.resolve_input_activity, a.plan_reorg_activity, a.plan_links_activity, 
         a.plan_tags_activity, a.detect_changes_activity, a.mark_seen_activity, a.filter_rejected_activity, a.record_skipped_activity,
         a.log_would_apply_activity, a.record_applied_activity, a.record_event_activity, a.log_run_activity]
 LLM = [a.plan_propagation_activity, a.submit_judge_batch_activity, a.judge_batch_status_activity, a.cancel_judge_batch_activity, a.collect_judge_batch_activity]
-WRITE = [a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]
+WRITE = [a.conflicts_activity, a.apply_snapshotted_batch_activity, a.settle_activity]
 
 
 def log_to_console() -> None:
@@ -30,15 +30,9 @@ async def main() -> None:
     secure_home(create=True)
     client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     role = os.getenv("GARDENER_ROLE", "control")
-    if role == "control":                                   # before polling: a workflow that upserts an unregistered attribute fails
-        added = await attributes.ensure(client)
-        if added:
-            print(f"registered search attributes: {', '.join(added)}")
-    extra = plugins.load()
     # ImportWorkflow is always registered and idle until a plugin is turned on, so turning one on needs no restart
-    wfs = [ReorgPlanWorkflow, ApplyBatchesWorkflow, ImportWorkflow, *(w for x in extra for w in x.workflows)]
-    read = [*READ, *ia.ACTIVITIES_READ, *(f for x in extra for f in x.read_activities)]
-    llm = [*LLM, *ia.ACTIVITIES_LLM, *(f for x in extra for f in x.llm_activities)]
+    wfs = [ReorgPlanWorkflow, ApplyBatchesWorkflow, ImportWorkflow]
+    read, llm = [*READ, *ia.ACTIVITIES_READ], [*LLM, *ia.ACTIVITIES_LLM]
     workers = [Worker(client, task_queue=SLOW_QUEUE, workflows=wfs if role == "control" else [], activities=read)]
     if role == "control":
         workers.append(Worker(client, task_queue=WRITE_QUEUE, activities=WRITE))

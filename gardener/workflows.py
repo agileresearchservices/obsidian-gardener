@@ -8,14 +8,13 @@ from temporalio.exceptions import ActivityError, ApplicationError, ChildWorkflow
 with workflow.unsafe.imports_passed_through():
     from .decisions import FLOORS, JUDGED_OUT, skip_reason
     from .privacy import is_hidden
-    from .activities import (apply_batch_activity, apply_snapshotted_batch_activity, cancel_judge_batch_activity, collect_judge_batch_activity,
+    from .activities import (apply_snapshotted_batch_activity, cancel_judge_batch_activity, collect_judge_batch_activity,
                              conflicts_activity, detect_changes_activity, filter_rejected_activity, index_vault_activity,
                              judge_batch_status_activity, log_run_activity, log_would_apply_activity, mark_seen_activity, plan_frontmatter_activity,
                              plan_links_activity, plan_propagation_activity, plan_reorg_activity, plan_tags_activity,
                              record_applied_activity, record_event_activity, record_skipped_activity, resolve_input_activity,
-                             settle_activity, snapshot_activity, submit_judge_batch_activity,)
+                             settle_activity, submit_judge_batch_activity,)
     from .models import DriftConfig, PropagationPlan, Proposal, ReorgInput
-    from . import attributes
 
 SLOW_QUEUE = "gardener-slow"
 LLM_QUEUE = "gardener-llm"  # served by workers that hold the Anthropic credentials
@@ -208,11 +207,7 @@ class ReorgPlanWorkflow:
             again = {p.id[len(f"addendum:{p.target}<-"):].rsplit(":", 1)[0] for p in props
                      if p.action == "add_addendum" and (p.status == "deferred" or results.get(p.id, "").startswith(("skipped:changed_since_plan", "skipped:error")))}
             await self._state(inp, mark_seen_activity, {path: h for path, h in processed.items() if path not in again})
-        if inp.search_attributes and props:  # filterable in the Temporal UI: job, actions, what became of them
-            workflow.upsert_search_attributes([attributes.JOB.value_set(inp.mode), attributes.ACTIONS.value_set(sorted({p.action for p in props})),
-                                               attributes.OUTCOMES.value_set(sorted({p.status.replace("_", "-") for p in props}))])
-        if workflow.patched("run-log"):
-            await self._log_run(inp, cfg, props)
+        await self._log_run(inp, cfg, props)
         return props
 
     async def _apply(self, inp: "ReorgInput", batch: list["Proposal"]) -> dict[str, str]:
@@ -267,19 +262,11 @@ class ApplyBatchesWorkflow:
             batch = ps[i:i + inp.batch_size]
             n = i // inp.batch_size + 1
             baseline = await workflow.execute_activity(conflicts_activity, inp.vault_path, **opts)
-            if workflow.patched("locked-batch"):  # snapshots and changes in one activity, one batch at a time across runs
-                res = await workflow.execute_activity(
-                    apply_snapshotted_batch_activity, args=[inp.git_dir, inp.vault_path, n, batch, inp.state_path, inp.private],
-                    heartbeat_timeout=timedelta(minutes=2), task_queue=WRITE_QUEUE, retry_policy=WRITE_RETRY,
-                    start_to_close_timeout=timedelta(minutes=30))  # waits for other runs, then two whole-vault snapshots
-                self.done.update(res)
-            else:
-                await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"before batch {n}"], **opts)
-                res = await workflow.execute_activity(
-                    apply_batch_activity, args=[inp.vault_path, batch],
-                    heartbeat_timeout=timedelta(minutes=1), **opts)
-                self.done.update(res)
-                await workflow.execute_activity(snapshot_activity, args=[inp.git_dir, inp.vault_path, f"after batch {n}"], **opts)
+            res = await workflow.execute_activity(   # snapshots and changes in one activity, one batch at a time across runs
+                apply_snapshotted_batch_activity, args=[inp.git_dir, inp.vault_path, n, batch, inp.state_path, inp.private],
+                heartbeat_timeout=timedelta(minutes=2), task_queue=WRITE_QUEUE, retry_policy=WRITE_RETRY,
+                start_to_close_timeout=timedelta(minutes=30))  # waits for other runs, then two whole-vault snapshots
+            self.done.update(res)
             if not inp.sync_check:  # local-only vault: no sync to wait for, but still catch a conflict copy right away
                 now = await workflow.execute_activity(conflicts_activity, inp.vault_path, **opts)  # a cheap scan, not the full settle walk
                 new = sorted(set(now) - set(baseline))

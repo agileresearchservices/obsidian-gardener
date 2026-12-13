@@ -1,5 +1,4 @@
 """A batch that hits trouble part-way still ends in a state the user can see, retry and undo."""
-import asyncio
 
 from temporalio.testing import ActivityEnvironment
 
@@ -68,7 +67,7 @@ def test_one_failing_proposal_does_not_stop_the_batch(tmp_path, monkeypatch):
 
     monkeypatch.setattr(a, "apply_add_link", apply)
     ps = [link("bad.md", "x"), link("ok.md", "x")]
-    out = asyncio.run(ActivityEnvironment().run(a.apply_batch_activity, str(tmp_path), ps))
+    out = ActivityEnvironment().run(a._apply_batch, str(tmp_path), ps)
     assert out == {"link:bad.md->x": "skipped:error:PermissionError", "link:ok.md->x": "applied"}
 
 

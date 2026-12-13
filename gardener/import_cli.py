@@ -1,12 +1,12 @@
 """gardener import <source> [--since DATE] [--preview], and the schedule that keeps a source up to date."""
 from __future__ import annotations
 import argparse, asyncio, os, sys
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 
 from temporalio.client import (Client, Schedule, ScheduleActionStartWorkflow, ScheduleAlreadyRunningError, ScheduleIntervalSpec,
                                ScheduleOverlapPolicy, SchedulePolicy, ScheduleSpec, ScheduleState)
-from temporalio.common import WorkflowIDReusePolicy
+from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 from temporalio.service import RPCError, RPCStatusCode
 
 from . import plugins
@@ -21,7 +21,7 @@ from .settings import load_settings
 from .workflows import SLOW_QUEUE
 
 EVERY = timedelta(minutes=30)
-FIRST_BULK_DAYS = 30
+EVERYTHING = "2000-01-01"   # a bulk import takes the whole history unless told otherwise
 
 
 def blocked(home: str) -> str:
@@ -76,6 +76,21 @@ async def remove_schedule(source: str) -> str:
     return "schedule removed"
 
 
+def bulk_request(source: str, vault: str, home: str, since: str = EVERYTHING) -> dict:
+    """How a bulk import is started, by hand or by signing in. One at a time per source."""
+    return {"arg": ImportInput(base_input(vault, home), source, since, bulk=True), "id": f"gardener-import-{source}-bulk",
+            "task_queue": SLOW_QUEUE, "id_reuse_policy": WorkflowIDReusePolicy.ALLOW_DUPLICATE}
+
+
+async def start_bulk(source: str, vault: str, home: str) -> str:
+    """Start importing everything and return at once; the worker does it."""
+    if why := blocked(home):
+        return why
+    await (await _client()).start_workflow(ImportWorkflow.run, id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                                           **bulk_request(source, vault, home))
+    return "importing everything you have now (`gardener status` shows progress)"
+
+
 async def _preview(source: str, home: str, state: str, since: str) -> None:
     store = DecisionStore(state)
     try:
@@ -97,9 +112,7 @@ async def _import(source: str, vault: str, home: str, since: str) -> int:
         return 1
     client = await _client()
     print("Importing. This needs a running worker (`gardener status` shows it).", flush=True)
-    result = await client.execute_workflow(
-        ImportWorkflow.run, ImportInput(base_input(vault, home), source, since, bulk=True),
-        id=f"gardener-import-{source}-bulk", task_queue=SLOW_QUEUE, id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE)
+    result = await client.execute_workflow(ImportWorkflow.run, **bulk_request(source, vault, home, since))
     made = [p for p in result if p.status == "applied"]
     for p in made:
         print(f"added {p.target}")
@@ -114,13 +127,13 @@ def main(argv: list[str]) -> int:
     sources = sorted({n for p in plugins.load() for n in p.sources})
     ap = argparse.ArgumentParser(prog="gardener import", description="Bring past items in from a plugin's source")
     ap.add_argument("source", choices=sources)
-    ap.add_argument("--since", default="", help=f"from this date, e.g. 2026-11-01 (default: {FIRST_BULK_DAYS} days ago)")
+    ap.add_argument("--since", default="", help="only from this date, e.g. 2026-11-01 (default: everything)")
     ap.add_argument("--preview", action="store_true", help="list what would be imported; change nothing")
     ap.add_argument("--home", default=HOME)
     vault_arg(ap)
     a = ap.parse_args(argv)
     home = str(Path(a.home).expanduser())
-    since = a.since or (datetime.now(timezone.utc) - timedelta(days=FIRST_BULK_DAYS)).date().isoformat()
+    since = a.since or EVERYTHING
     vault = str(Path(a.vault).expanduser())
     try:
         if a.preview:

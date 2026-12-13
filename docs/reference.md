@@ -28,25 +28,25 @@ destinations and may describe them; a `## Never move` section lists folders that
     - Private
 
 Reorg looks at loose notes only: notes in an inbox folder (`inbox`, `unsorted`, `misc`, or `inbox_folders` in `config.json`) and notes
-at the vault root, except hubs (linked from `reorg_hub_backlinks`=3 or more notes). Evidence for a destination is its wikilinks, its tags
+at the vault root, except hubs (linked from 3 or more notes). Evidence for a destination is its wikilinks, its tags
 and the folders of its most similar notes in the local index. A move is proposed only when one folder holds at least
-`reorg_min_confidence` (0.6) of at least `reorg_min_evidence` (1.0), at most `reorg_max_moves` (10) per run, most confident first.
+0.6 of at least 1.0 unit of evidence, at most 10 per run, most confident first.
 A proposed move is applied only if it also meets the stricter [rule](#what-gets-applied).
-`reorg_quiet_minutes` skips notes edited recently. All of these can be set in `config.json`. Nothing leaves the machine.
+Recently edited notes are skipped. These thresholds are built in. Nothing leaves the machine.
 
-**Tags (no LLM).** `gardener run tags --vault ~/Vault`. Notes with fewer than `tag_min_tags` (2) tags get proposals; only tags
-the vault already uses are suggested: the vocabulary is whatever it uses (a tag on `tag_min_uses`=3 or more notes), nothing is ported or invented from outside.
-A tag is proposed only when two signals agree and together reach `tag_min_confidence` (0.6): the share of tagged notes in the same
+**Tags (no LLM).** `gardener run tags --vault ~/Vault`. Notes with fewer than 2 tags get proposals; only tags
+the vault already uses are suggested: the vocabulary is whatever it uses (a tag on 3 or more notes), nothing is ported or invented from outside.
+A tag is proposed only when two signals agree and together reach 0.6: the share of tagged notes in the same
 folder that carry it, its name in the title or (twice or more) the text, co-occurrence with the note's own tags, and the tags of its
 nearest notes in the local index. No new tag is ever invented. Useless tags (`notes`, `misc`, `general`, `todo`, `draft`, `untitled`,
 `temp`...) are never proposed even if the vault uses them; listing one in `Tag Taxonomy.md` overrides that. One proposal per note and tag. At most
-`tag_max_notes` (25) notes and `tag_max_per_note` (3) tags per run, most confident first. Tags are added to frontmatter `tags` only (byte-exact,
+25 notes and 3 tags per note per run, most confident first. Tags are added to frontmatter `tags` only (byte-exact,
 existing tags kept; a note whose tags YAML would coerce, like `yes` or `null`, is skipped). Notes under `no_llm_folders` are neither sources nor
 targets. `tag_blocklist` (config.json) lists tags never proposed.
 
 **Tag clean-up and the taxonomy note.** The same job merges duplicate tags: ones that differ only by plural or hyphenation
 (`meeting`/`meetings`, `machine-learning`/`machinelearning`) become `rename_tag` proposals toward the most used one, one per note,
-at most `tag_max_renames`=100 a run. Only frontmatter `tags` are rewritten; an inline `#tag` in the
+at most 100 a run. Only frontmatter `tags` are rewritten; an inline `#tag` in the
 body is left alone. An optional `Tag Taxonomy.md` at the vault root (`tag_taxonomy_note` in config.json) overrides what is learned:
 
     ## Tags
@@ -172,10 +172,7 @@ See [plugins.md](plugins.md). `gardener import <source> [--since DATE] [--previe
 ## Durable state and config (`~/.gardener/`)
 `index.db` (search index, disposable), `verdicts.db` (judge cache), `state.db` (propagation baseline, what was applied, skipped and undone,
 problems), `snapshots.git`, and `config.json`. Keys: `no_llm_folders`, `frontmatter_defaults`, `frontmatter_no_default_folders`, the keys above,
-`inbox_folders`, `link_max_proposals` (30 per run), `reorg_min_confidence`, `reorg_min_evidence`, `reorg_max_moves`, `reorg_hub_backlinks`,
-`reorg_quiet_minutes`, `reorg_neighbors`, the tag keys `tag_min_tags`, `tag_min_uses`, `tag_min_confidence`, `tag_max_per_note`, `tag_max_notes`,
-`tag_neighbors`, `tag_max_renames`, `tag_taxonomy_note`, `tag_blocklist`, and `search_attributes` (off: tags runs with `GardenerJob`,
-`GardenerAction`, `GardenerOutcome` for filtering in the Temporal UI). It is read when each run starts (and by the watcher on each use), so edits
+`inbox_folders`, `tag_taxonomy_note` and `tag_blocklist`. It is read when each run starts (and by the watcher on each use), so edits
 apply without reinstalling anything; flags add to it.
 The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. Run the
 Temporal dev server with its database here too, so runs survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.

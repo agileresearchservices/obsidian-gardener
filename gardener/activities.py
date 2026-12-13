@@ -160,22 +160,8 @@ def plan_tags_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str = "",
 
 @activity.defn
 @offload
-def snapshot_activity(git_dir: str, vault_path: str, label: str) -> str:
-    # the workflow id tells one run's "batch 1" from another's when undo pairs "before" with "after"
-    return snapshot_or_zip(git_dir, vault_path, f"{label} [{activity.info().workflow_id}]")
-
-
-@activity.defn
-@offload
 def conflicts_activity(vault_path: str) -> list[str]:
     return find_conflicts(vault_path)
-
-
-@activity.defn
-@offload
-def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
-    """Only for histories recorded before apply_snapshotted_batch_activity existed."""
-    return _apply_batch(vault_path, batch)
 
 
 @activity.defn

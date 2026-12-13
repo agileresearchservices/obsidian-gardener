@@ -39,7 +39,7 @@ at another machine sends it the text of every note, private ones included.
 
 **Dependencies.** Every library, including the ones those depend on, is pinned to an exact version, Dependabot proposes updates monthly, and a monthly `pip-audit` job fails when an
 advisory is published against anything installed. Supported: Python 3.11 and newer; pull requests are tested on the author's machine.
-Tested with Temporal CLI 1.10 (server 1.32); the manual CI run installs the latest CLI.
+Tested with Temporal CLI 1.10 (server 1.32).
 
 **Reporting a vulnerability.** Open a private security advisory on the GitHub repository (Security tab), or contact the maintainer,
 [agileresearchservices](https://github.com/agileresearchservices). Please do not file a public issue for a vulnerability.
