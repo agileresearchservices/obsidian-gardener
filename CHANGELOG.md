@@ -4,6 +4,9 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 [the pre-1.0 policy](docs/operations.md#versions).
 
 ## [Unreleased]
+### Added
+- Optional plugins, and a Wispr Flow plugin that imports your meetings, files and tags them ([docs/plugins.md](docs/plugins.md)):
+  `gardener wispr login`, `gardener import wispr`, and a `create_note` action that never overwrites and is reversible.
 
 ## [0.1.0] - not yet released
 The first release.

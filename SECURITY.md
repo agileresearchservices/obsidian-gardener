@@ -23,11 +23,18 @@ Claude jobs when a Claude credential works, so list your private folders first, 
   an entry that matches no folder and `doctor` fails on one (a renamed folder is no longer protected until you update the list). Symlinks inside
   the vault are never read or written, because one could show a private note under a public path.
 
+**Plugins.** A plugin is extra code you install; it runs with your permissions, so install only what you trust. The Wispr Flow plugin
+reads your own meetings through Wispr's MCP server, calling only its two read tools. To file each meeting, its title, date,
+attendee names and summary are sent to the Anthropic API with your folder names and tags; afterwards it is a note like any other,
+so `links` and `propagate` may send excerpts of it. Its sign-in is a second secret, `~/.gardener/wispr_token.json`, readable by you
+alone. Meeting text is staged under `~/.gardener/imports` only while a run is in progress, and does not enter Temporal's history
+(meeting titles do, in file paths).
+
 **Data on disk.** `~/.gardener` holds a full-text index of every note (private folders included, since search is local), snapshots of the vault and
 the workflow history. Gardener sets the folder to owner-only. The index is built with Ollama on this machine by default; pointing `--ollama-url`
 at another machine sends it the text of every note, private ones included.
 
-**Secrets.** The only secret is your Anthropic credential: `ANTHROPIC_API_KEY`, an `ant auth login` profile, or a key you put in
+**Secrets.** Gardener's own only secret is your Anthropic credential: `ANTHROPIC_API_KEY`, an `ant auth login` profile, or a key you put in
 `~/.gardener/anthropic_api_key`. Gardener only reads it and never writes or logs it. Keep that file readable by you alone, and do not commit it.
 
 **Dependencies.** Every library, including the ones those depend on, is pinned to an exact version, Dependabot proposes updates monthly, and a monthly `pip-audit` job fails when an
