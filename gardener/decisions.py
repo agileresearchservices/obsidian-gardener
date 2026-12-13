@@ -13,7 +13,7 @@ from .models import Proposal
 
 ACTIONS = ("set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum", "create_note")
 # Minimum confidence per action (config `min_confidence` overrides). An addendum's confidence is a search score, not model certainty.
-FLOORS = {"rename_tag": 0.9, "add_tag": 0.85, "add_link": 0.8, "move": 0.9, "add_addendum": 0.5}
+FLOORS = {"rename_tag": 0.9, "add_tag": 0.85, "add_link": 0.55, "move": 0.9, "add_addendum": 0.5}
 JUDGE_MEMORY_DAYS = 90   # a link the judge did not keep does not take a planning slot again for this long (the verdict cache's life)
 
 

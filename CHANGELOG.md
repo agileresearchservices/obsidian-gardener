@@ -5,6 +5,8 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 
 ## [Unreleased]
 ### Changed
+- `add_link`'s default floor is 0.55 (was 0.8, above what real search scores reach, so no link was ever added). Claude must still keep a link.
+- A build no longer carries files left in `build/` by an earlier one.
 - `gardener run links` asks Claude without `--llm`; before, a hand run could never add a link.
 - `gardener wispr login` imports your whole meeting history at once; `gardener import` defaults to everything.
 

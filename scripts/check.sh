@@ -24,8 +24,10 @@ plugin_tests() {   # only where the plugin is installed: the core checks never n
     fi
 }
 
-builds() {   # a fresh install must work: tests run on an editable install, which does not notice a broken package
-    out=$(mktemp -d) && git archive HEAD | tar -x -C "$out" && "$python" -m pip wheel -q --no-deps -w "$out/dist" "$out" >/dev/null 2>&1
+builds() {   # a fresh install must work, and hold only what is in the source: tests run on an editable install, which shows neither
+    out=$(mktemp -d) && git archive HEAD | tar -x -C "$out" && mkdir -p "$out/build/lib/gardener" && touch "$out/build/lib/gardener/leftover.py" \
+        && "$python" -m pip wheel -q --no-deps -w "$out/dist" "$out" >/dev/null 2>&1 \
+        && ! "$python" -m zipfile -l "$out"/dist/*.whl | grep -q leftover   # a deleted file must not come back from build/
     ok=$?; rm -rf "$out"; return $ok
 }
 

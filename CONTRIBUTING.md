@@ -8,10 +8,10 @@ passes the rule in `decisions.py` is written, and nothing touching `no_llm_folde
 A workflow change needs a `workflow.patched` guard unless it is deployed with nothing running; new `Proposal` fields need defaults.
 
 ## Workflow
-Changes go through a branch and a pull request; `main` only receives squash-merges with a passing check.
-The required `test` check runs on your machine, to save Actions minutes: commit, push, then `scripts/check.sh` (needs the `gh` CLI and the
-dev install; with `gitleaks` installed it also scans for secrets). It marks that commit on GitHub. Run other supported Python versions yourself
-when a change could differ there.
+Changes go through a branch and a pull request; `main` only receives squash-merges. No status check is required to merge.
+To run the checks, commit, push, then `scripts/check.sh` (needs the `gh` CLI and the dev install; with `gitleaks` installed it
+also scans for secrets). It marks that commit on GitHub. Run other supported Python versions yourself when a change could differ
+there.
 Dependencies are pinned to exact versions in `pyproject.toml` (the comment there says how to redo the lists). Run `scripts/check.sh` on a
 Dependabot pull request before merging it.
 Fill in the pull request template: what changed, how you verified it, and whether it touches privacy, workflow code or vault writes.
