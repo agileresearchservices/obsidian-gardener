@@ -1,7 +1,7 @@
 # Obsidian Gardener
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Python 3.11 to 3.13](https://img.shields.io/badge/python-3.11%20to%203.13-blue)
+![Python 3.11 or newer](https://img.shields.io/badge/python-3.11%2B-blue)
 
 > **Experimental, pre-1.0.** It changes your notes by itself, without asking. Every change can be undone. Keep your own backup anyway, and read
 > [the version policy](docs/operations.md#versions) before upgrading.
@@ -15,16 +15,34 @@ applied; the rest is left alone and logged. Nothing to review and nothing to cli
 - **Reversible.** A git snapshot (outside your vault) before and after every batch; `gardener undo` reverses one, and it is never redone. Each change is made only once, so reverting by hand sticks too.
 - **Boring to run.** Plain Temporal workflows and a SQLite index; a worker you can leave running, or schedule.
 
-## Before you start
-macOS or Linux, with:
-- [Python](https://www.python.org/downloads/) 3.11 to 3.13
-- [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (`brew install pipx` or `sudo apt install pipx`, then `pipx ensurepath`)
+## Install
+macOS or Linux:
+
+    curl -fsSL https://raw.githubusercontent.com/agileresearchservices/obsidian-gardener/main/install.sh | sh
+
+(This line works once the repository is public; until then, use the clone below.) The script installs programs only: no vault is touched, no
+settings are written, no services are started, and it never runs `sudo`. Missing tools come from [Homebrew](https://brew.sh) if you have it;
+on Linux it downloads the Temporal CLI into `~/.local/bin` and prints the command for anything else. Running it again is safe: it adds only
+what is missing and leaves an installed Gardener alone ([upgrading](docs/operations.md#upgrading)).
+
+### Read it first
+Run from a clone, [`install.sh`](install.sh) installs that clone, so the code you read is the code you get.
+
+    git clone https://github.com/agileresearchservices/obsidian-gardener && cd obsidian-gardener
+    less install.sh
+    sh install.sh --dry-run        # shows every command; changes nothing
+    sh install.sh
+
+### By hand
+Install these, then run `pipx install .` in the clone and `pipx ensurepath`:
+- [Python](https://www.python.org/downloads/) 3.11 or newer
+- [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (`brew install pipx` or `sudo apt install pipx`)
 - the [Temporal CLI](https://docs.temporal.io/cli/setup-cli) (`brew install temporal`; on Linux, download it from that page and put `temporal` on your `PATH`)
 - git
 
 ## Try it in two minutes (touches nothing of yours)
+In a new terminal:
 
-    git clone https://github.com/agileresearchservices/obsidian-gardener && cd obsidian-gardener && pipx install .
     gardener demo
 
 The demo builds a sample vault in a temp folder, runs three jobs, shows what was applied and skipped, undoes a batch and shows it stays undone.

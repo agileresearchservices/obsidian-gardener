@@ -22,6 +22,9 @@ Gardener changes notes by itself, by rule. Anything that makes it run for real c
 ## Privacy
 Do not open or quote notes in the user's private folders. When reporting a problem, include `gardener doctor` output, never note contents.
 
+## Installing
+`sh install.sh --dry-run` shows what would be installed and changes nothing; `sh install.sh` installs programs on the user's machine, so ask first.
+
 ## Order for a first run
 `gardener demo`, then `gardener init --vault <path> --private <folder>`, then in one terminal `gardener up` and in another
 `gardener run frontmatter --preview`. Details: README and `docs/reference.md`.
