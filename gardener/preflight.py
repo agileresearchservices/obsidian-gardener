@@ -82,6 +82,14 @@ def check_plugins(home: str) -> list[Check]:
     return checks
 
 
+def check_services() -> list[Check]:
+    """Installed background services that cannot run (macOS)."""
+    if sys.platform != "darwin":
+        return []
+    from . import service
+    return [Check(f"service:{n}", FAIL, why) for n, why in service.problems().items()]
+
+
 def check_temporal_cli() -> Check:
     if shutil.which("temporal"):
         return Check("temporal-cli", OK, "installed")
@@ -188,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
                              a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal))
     checks += check_config(load_settings(HOME))
     checks += check_plugins(HOME)
+    checks += check_services()
     print(render(checks))
     bad = [c for c in checks if c.level == FAIL]
     print(f"\n{'NOT READY: ' + str(len(bad)) + ' check(s) failed' if bad else 'ready'}")

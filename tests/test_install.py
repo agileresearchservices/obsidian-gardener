@@ -239,13 +239,13 @@ def test_pipx_adds_and_removes_the_ui_plugin(tmp_path, copy, how):
     install = ("pipx", "install", "--python", sys._base_executable, source)
     sh(*install)
     assert not has_ui()
+    plugin = sh(python, "-c", "from gardener.wizard import plugin_source; print(plugin_source('ui'))").stdout.strip()
     if how == "clone":       # what setup itself would install from
-        plugin = sh(python, "-c", "from gardener.wizard import plugin_source; print(plugin_source('ui'))").stdout.strip()
         assert plugin == str(copy / "plugins/ui")
     else:                    # as from GitHub: the plugin comes from the very commit that is installed
         read = "from importlib.metadata import distribution as d; print(d('obsidian-gardener').read_text('direct_url.json'))"
         commit = json.loads(sh(python, "-c", read).stdout)["vcs_info"]["commit_id"]
-        plugin = f"git+file://{copy}@{commit}#subdirectory=plugins/ui"
+        assert plugin == f"git+file://{copy}@{commit}#subdirectory=plugins/ui"
     add = ("pipx", "inject", "--force", VENV, plugin)          # the commands setup runs
     sh(*add)
     assert "--port" in sh(gardener, "ui", "--help").stdout

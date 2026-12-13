@@ -1,8 +1,10 @@
 """gardener wispr login | logout"""
 from __future__ import annotations
 import argparse, asyncio, sys, time
+from pathlib import Path
 
 from gardener import paths, plugins
+from gardener.decisions import DecisionStore
 from gardener.import_cli import blocked, install_schedule, remove_schedule, start_bulk
 from gardener.preflight import FAIL, OK, Check
 
@@ -58,7 +60,19 @@ def turn_off() -> None:
         print(f"Signed out and plugin off. The schedule could not be removed ({e}): run `gardener wispr logout` again once Temporal is up.")
 
 
+def _imported_before() -> bool:
+    if not Path(paths.home() / "state.db").exists():
+        return False
+    store = DecisionStore(str(paths.home() / "state.db"))
+    try:
+        return bool(store.imported("wispr"))
+    finally:
+        store.close()
+
+
 def _wants_history() -> bool:
+    if _imported_before():   # signing in again: the history is already there
+        return False
     if not sys.stdin.isatty():
         return True
     return input("Import all your past meetings too? (No = recent and new ones only) [Y/n]: ").strip().lower() not in ("n", "no")

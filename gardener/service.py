@@ -22,10 +22,12 @@ WRITERS = ("worker", "watcher")     # services that change the vault: restarted 
 
 
 def _version() -> str:
+    """The version and when its files were last written: a new build under the same version number counts too."""
     try:
-        return metadata.version("obsidian-gardener")
+        version = metadata.version("obsidian-gardener")
     except metadata.PackageNotFoundError:
-        return "unknown"
+        version = "unknown"
+    return f"{version}+{int(max(f.stat().st_mtime for f in Path(__file__).parent.glob('*.py')))}"
 
 
 def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: str | None = None,

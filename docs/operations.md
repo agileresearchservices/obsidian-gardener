@@ -9,19 +9,16 @@ nothing about whether workflows already running under an older version can conti
 
 ## Upgrading
 A Temporal workflow that is part-way through is continued by whatever code the worker is running now, so upgrade when nothing is running.
-Reinstalling removes your plugins; step 5 puts them back.
 
 1. `gardener status`, and note which schedules are on. Pause them: `gardener schedule disable <those names>`.
 2. Wait until no workflow is running: `temporal workflow list --address localhost:7234 --query 'ExecutionStatus="Running"'`
-3. Stop what is running: `gardener service uninstall --only worker --only watcher --only ui` (leave out what you do not have), or stop
-   `gardener up`.
-4. Update and reinstall: in your clone, `git pull --ff-only` (or check out the release tag), then `pipx install --force .`. If you
+3. Update and reinstall: in your clone, `git pull --ff-only` (or check out the release tag), then `pipx install --force .`. If you
    installed with the `curl` line: `pipx install --force git+https://github.com/agileresearchservices/obsidian-gardener@main`.
-5. `gardener setup`. Choose "Go through everything" and tick the plugins you use.
-6. `gardener schedule enable <the names you paused>`.
-7. Check: `gardener doctor`, `gardener status`, and the newest lines of `~/.gardener/logs/worker.log` (services) or the `gardener up` terminal.
+4. `gardener setup` and press Enter. It reinstalls missing plugins, brings older ones up to date and restarts the services.
+5. `gardener schedule enable <the names you paused>`, then check `gardener doctor` and `gardener status`.
 
-For a development install, `pip install -e .` whenever `pyproject.toml` changed.
+For a development install, `pip install -e .` whenever `pyproject.toml` changed. To move to another vault: `gardener uninstall`
+(keep the backup), then `gardener setup`.
 
 **macOS:** if your vault is in Documents, Desktop or iCloud Drive, macOS may block the background services, so jobs find no notes. If that
 happens, allow the Python that Gardener runs on under System Settings → Privacy & Security → Full Disk Access.
