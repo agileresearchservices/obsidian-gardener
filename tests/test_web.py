@@ -76,6 +76,19 @@ def test_search_pages_facets_and_keyword_fallback(home):
         assert "No notes match" in by
 
 
+def test_no_query_lists_every_note_and_facets_filter_it(home):
+    with running(home) as port:
+        _, first = get(port, "/")
+        assert "28 notes · page 1 of 2" in first and first.count("class=hit>") == 20
+        assert "searched by" not in first and "Matched by" not in first and "class=badge" not in first
+        assert get(port, "/?page=2")[1].count("class=hit>") == 8
+        assert "25 notes" in get(port, "/?tag=project")[1]
+        _, folder = get(port, "/?folder=People")
+        assert "1 note " in folder and "People/Ann.md" in folder and 'href="/?"' in folder    # removing the facet: all again
+        assert "1 note " in get(port, "/?folder=.")[1]
+        assert "28 notes" in get(port, "/?q=&via=semantic")[1]             # a leftover match filter cannot empty the list
+
+
 def test_note_text_is_escaped_and_links_open_obsidian(home):
     with running(home) as port:
         _, page = get(port, "/?q=idea")
