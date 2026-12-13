@@ -5,11 +5,18 @@ from temporalio.client import ScheduleOverlapPolicy
 from gardener import schedule, service, snapshot
 
 
-def test_schedules_are_paused_skip_overlap_and_only_llm_ones_use_the_api():
+def test_schedules_start_enabled_and_claude_ones_only_when_claude_works():
+    on = lambda **kw: {n for n, sc in schedule.build_schedules("/v", "/h", **kw).items() if not sc.state.paused}
+    assert on() == {"gardener-frontmatter", "gardener-reorg", "gardener-tags"}
+    assert on(claude=True) == set(schedule.PLANS)
+    assert on(claude=True, paused=True) == set()
+
+
+def test_schedules_skip_overlap_and_only_llm_ones_use_the_api():
     s = schedule.build_schedules("/v", "/h")
     assert set(s) == {"gardener-propagate", "gardener-frontmatter", "gardener-links", "gardener-reorg", "gardener-tags"}
     for sc in s.values():
-        assert sc.state.paused is True and sc.policy.overlap == ScheduleOverlapPolicy.SKIP
+        assert sc.policy.overlap == ScheduleOverlapPolicy.SKIP
         assert sc.action.task_queue == "gardener-slow"
     llm = {n for n, sc in s.items() if sc.action.args[0].llm_model}
     assert llm == {"gardener-propagate", "gardener-links"}
@@ -90,6 +97,7 @@ async def test_installing_schedules_removes_the_obsolete_ones(monkeypatch, capsy
 
     async def client(): return Client()
     monkeypatch.setattr(schedule, "_client", client)
+    monkeypatch.setattr(schedule, "claude_works", lambda: False)   # never ask the real API from a test
     await schedule.install("/v", "/h")
     assert deleted == ["gardener-summary"] and sorted(made) == sorted(schedule.PLANS)
     assert "removed gardener-summary" in capsys.readouterr().out

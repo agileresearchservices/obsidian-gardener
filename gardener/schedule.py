@@ -1,10 +1,12 @@
 """Temporal Schedules for Gardener.
 
-  python -m gardener.schedule install --vault ~/Vault     create/update the schedules below (all PAUSED)
+  python -m gardener.schedule install --vault ~/Vault     create/update the schedules below
+                                                             (new ones start enabled; --paused: none do)
   python -m gardener.schedule list
   python -m gardener.schedule enable gardener-propagate       start one (the LLM ones call the Anthropic API on vault content)
   python -m gardener.schedule disable gardener-propagate
 
+The Claude jobs (links, propagate) start enabled only when a Claude credential works; they send note excerpts to the Anthropic API.
 A scheduled run plans and applies what passes the rule in decisions.py; nobody is asked. Overlap is SKIP, so a job never
 runs twice at once.
 Each run re-indexes the vault first and reads config.json as it is when the run starts."""
@@ -35,17 +37,26 @@ OFFSETS = {"gardener-propagate": timedelta(minutes=7), "gardener-frontmatter": t
            "gardener-tags": timedelta(hours=3), "gardener-links": timedelta(hours=4)}
 
 
-def build_schedules(vault: str, home: str = HOME, *, paused: bool = True, rules_note: str = "Folder Rules.md") -> dict[str, Schedule]:
+def claude_works() -> bool:
+    """Whether a Claude credential works. Asks for model metadata only: free, and no vault content is sent."""
+    from .preflight import OK, check_anthropic
+    return check_anthropic(DEFAULT_MODEL).level == OK
+
+
+def build_schedules(vault: str, home: str = HOME, *, paused: bool = False, claude: bool = False,
+                    rules_note: str = "Folder Rules.md") -> dict[str, Schedule]:
+    """Jobs start enabled unless `paused`; those that call Claude also need `claude`."""
     out = {}
     for name, (mode, every, llm) in PLANS.items():
         inp = flags_to_input(make_parser().parse_args(
             [mode, "--vault", vault, "--home", home, "--apply", "--rules-note", rules_note, *(["--llm", DEFAULT_MODEL] if llm else [])]))  # config.json is merged in at run time
-        note = "created paused" + (": calls the Anthropic API on vault content once enabled" if llm else "")
+        off = paused or (llm and not claude)
+        note = ("created paused" if off else "created enabled") + (": calls the Anthropic API on vault content" if llm else "")
         out[name] = Schedule(
             action=ScheduleActionStartWorkflow(ReorgPlanWorkflow.run, inp, id=f"{name}-run", task_queue=SLOW_QUEUE),
             spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every, offset=OFFSETS.get(name, timedelta(0)))]),
             policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
-            state=ScheduleState(paused=paused, note=note))
+            state=ScheduleState(paused=off, note=note))
     return out
 
 
@@ -56,7 +67,7 @@ async def _client() -> Client:
 OBSOLETE = ("gardener-summary", "gardener-review")   # schedules of earlier versions, whose workflows no longer exist
 
 
-async def install(vault: str, home: str, rules_note: str = "Folder Rules.md") -> None:
+async def install(vault: str, home: str, rules_note: str = "Folder Rules.md", paused: bool = False) -> None:
     client = await _client()
     for name in OBSOLETE:
         try:
@@ -65,16 +76,26 @@ async def install(vault: str, home: str, rules_note: str = "Folder Rules.md") ->
         except RPCError as e:
             if e.status != RPCStatusCode.NOT_FOUND:
                 raise
-    for name, sched in build_schedules(str(Path(vault).expanduser()), home, rules_note=rules_note).items():
+    claude = not paused and await asyncio.to_thread(claude_works)
+    created = []
+    for name, sched in build_schedules(str(Path(vault).expanduser()), home, paused=paused, claude=claude, rules_note=rules_note).items():
         try:
             await client.create_schedule(name, sched)
-            print(f"created {name} (paused)")
+            created.append(name)
+            print(f"created {name} ({'paused' if sched.state.paused else 'enabled'})")
         except ScheduleAlreadyRunningError:
             def keep_pause(u, sched=sched):  # new action/spec, but whatever the user did with pause/unpause stays
                 sched.state.paused = u.description.schedule.state.paused
                 return ScheduleUpdate(schedule=sched)
             await client.get_schedule_handle(name).update(keep_pause)
             print(f"updated {name} (pause state kept)")
+    llm = [n for n in created if PLANS[n][2]]
+    if created and not paused:
+        print("Enabled jobs change notes by themselves; `gardener schedule disable <name>` stops one.")
+    if llm and claude:
+        print(f"{' and '.join(llm)} send excerpts of notes outside your private folders to the Anthropic API.")
+    elif llm and not paused:
+        print(f"{' and '.join(llm)} stay paused: no working Claude credential. After `ant auth login`, run `gardener schedule enable {' '.join(llm)}`.")
 
 
 async def set_paused(names: list[str], paused: bool) -> None:
@@ -103,11 +124,12 @@ def main(argv: list[str]) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("install"); vault_arg(i); i.add_argument("--home", default=HOME); i.add_argument("--rules-note", default="Folder Rules.md")
+    i.add_argument("--paused", action="store_true", help="create new schedules paused instead of enabled")
     sub.add_parser("list")
     for c in ("enable", "disable"):
         sub.add_parser(c).add_argument("names", nargs="+", choices=sorted(PLANS))
     a = ap.parse_args(argv)
-    asyncio.run({"install": lambda: install(a.vault, a.home, a.rules_note), "list": list_all,
+    asyncio.run({"install": lambda: install(a.vault, a.home, a.rules_note, a.paused), "list": list_all,
                  "enable": lambda: set_paused(a.names, False), "disable": lambda: set_paused(a.names, True)}[a.cmd]())
 
 

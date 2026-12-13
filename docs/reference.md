@@ -15,8 +15,7 @@ Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Five jobs pl
 
     pipx install .                       # from a clone of this repo (or: uv tool install . / pip install .)
     gardener init --vault ~/Vault        # then: gardener up   (terminal 1),   gardener run tags --preview   (terminal 2)
-    gardener schedule install --vault ~/Vault      # all schedules, created paused
-    gardener schedule enable gardener-frontmatter gardener-tags gardener-reorg      # from here on it runs itself
+    gardener schedule install --vault ~/Vault      # from here on it runs itself (--paused: create them off)
 
 **Reorg (triage, no LLM).** Needs a `Folder Rules.md` note at the vault root. Without it reorg proposes nothing. It lists the allowed
 destinations and may describe them; a `## Never move` section lists folders that are never a source or a destination
@@ -193,8 +192,9 @@ Deploying workflow code changes: pause the schedules, wait until nothing is runn
 - **Keep awake:** the `keepawake` service runs `caffeinate -s`, which stops the Mac sleeping on AC power. Schedules only fire while the Mac
   is awake (they catch up after waking). On battery it still sleeps. Remove with `gardener service uninstall --only keepawake`.
 - **Schedules:** `gardener schedule install --vault ~/Vault` creates `gardener-propagate` (30 min), `gardener-frontmatter`
-  (daily), `gardener-reorg` (daily, no LLM), `gardener-tags` (daily, no LLM) and `gardener-links` (weekly), all **paused**. `enable <name>` starts one; propagate and links call the
-  Anthropic API on vault content, so enable them deliberately. An enabled schedule changes notes by itself. A job never runs twice at once.
+  (daily), `gardener-reorg` (daily, no LLM), `gardener-tags` (daily, no LLM) and `gardener-links` (weekly). New ones start **enabled**; propagate and links call the
+  Anthropic API on vault content and start enabled only if a Claude credential works. `--paused` creates them all off; `disable` and `enable`
+  change one. An enabled schedule changes notes by itself. A job never runs twice at once.
   Each run re-indexes first and reads `config.json` as it is at that moment.
 - **Snapshots:** if git fails, the snapshot step writes a zip of the vault to `~/.gardener/snapshot-zips/` instead, so an apply never runs unprotected.
 

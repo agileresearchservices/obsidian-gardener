@@ -15,7 +15,7 @@ Gardener changes notes by itself, by rule. Anything that makes it run for real c
 ## Only when the user explicitly asks for that exact step
 - Anything that sends note excerpts to the Anthropic API: `gardener run propagate` (always, even with `--preview`) and any run with `--llm`.
 - `gardener init` (writes their config): ask for the vault path and which folders are private first.
-- `gardener run <job>` without `--preview`, and `gardener schedule enable`: these change notes. Show a preview first.
+- `gardener run <job>` without `--preview`, `gardener schedule install` and `gardener schedule enable`: these change notes. Show a preview first.
 - `gardener undo <sha> --apply`, `gardener history release`, `gardener service install`.
 - Changing `actions`, `min_confidence` or `automation` in `config.json`: explain what it would then apply by itself.
 

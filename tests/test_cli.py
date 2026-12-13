@@ -115,7 +115,7 @@ def test_the_quickstart_in_the_readme_matches_the_one_the_commands_print():
         assert line.strip() in readme, f"README is missing the quickstart line: {line.strip()}"
 
 
-def test_init_can_install_the_paused_schedules(tmp_path, home, monkeypatch, capsys):
+def test_init_can_install_the_schedules(tmp_path, home, monkeypatch, capsys):
     v = _vault(tmp_path)
     calls = []
     from gardener import schedule
@@ -123,4 +123,4 @@ def test_init_can_install_the_paused_schedules(tmp_path, home, monkeypatch, caps
     monkeypatch.setattr(schedule, "install", fake_install)
     cli.main(["init", "--vault", str(v), "--schedules"])
     out = capsys.readouterr().out
-    assert calls == [str(v.resolve())] and "all paused" in out and "gardener history log" in out
+    assert calls == [str(v.resolve())] and "schedules installed" in out and "gardener history log" in out
