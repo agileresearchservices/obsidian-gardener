@@ -1,16 +1,14 @@
-import asyncio, json, uuid
+import json, re
 from types import SimpleNamespace as NS
 import pytest
-from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
 from gardener import activities as a
 from gardener.llm import (SYSTEM, Verdict, VerdictCache, apply_verdicts, build_prompt, fetch_batch_verdicts, merge,
                           parse_message, partition, remember, request_params, submit_link_batch)
-from gardener.models import Proposal
+from gardener.models import DriftConfig, Proposal
 from gardener.vault import parse_note
-from gardener.workflows import LLM_QUEUE, SLOW_QUEUE, ApplyBatchesWorkflow, ReorgInput, ReorgPlanWorkflow
-from gardener.workflows import ApprovalWorkflow
-from tests.helpers import approval, start_plan
+from gardener.decisions import DecisionStore
+from gardener.workflows import ReorgInput
+from tests.helpers import gardening
 from tests.test_links import vault
 
 
@@ -117,59 +115,73 @@ def test_batch_expired_request_leaves_note_unjudged():
     assert flags == {"b.md": True}  # a.md was judged and its candidate rejected (dropped); b.md's request expired -> kept, unjudged
 
 
-async def test_workflow_batch_mode_polls_durably_and_filters(tmp_path, monkeypatch):
-    (tmp_path / "v").mkdir()
-    v = vault(tmp_path / "v")
-    fb = FakeBatches({"targets": []}, waits=3)
+def bob_judge(monkeypatch, fb):
+    """The fake judge answers per candidate title seen in each request: only links to Bob are worth keeping."""
+    orig_create, sizes = fb.create, []
 
-    class Fake:
-        messages = NS(batches=fb)
-    monkeypatch.setattr(a, "_anthropic", lambda: Fake())
-    # the fake judge answers per candidate title seen in each request
-    orig_create = fb.create
     def create(requests):
-        import re
-        titles = {r["custom_id"]: re.findall(r"<candidate>\ntitle: (.*)\n", r["params"]["messages"][0]["content"]) for r in requests}
-        fb.titles = titles
+        fb.titles = {r["custom_id"]: re.findall(r"<candidate>\ntitle: (.*)\n", r["params"]["messages"][0]["content"]) for r in requests}
+        sizes.append(sum(len(t) for t in fb.titles.values()))
         return orig_create(requests)
-    fb.create = create
+
     def results(bid):
         for r in fb.created:
             text = json.dumps({"verdicts": [{"target": t, "keep": t == "Bob", "reason": "Bob owns it.", "value": 5 if t == "Bob" else 2}
                                             for t in fb.titles[r["custom_id"]]]})
             yield NS(custom_id=r["custom_id"], result=NS(type="succeeded", message=NS(
                 stop_reason="end_turn", stop_details=None, content=[NS(type="text", text=text)])))
-    fb.results = results
-    try:
-        env = await WorkflowEnvironment.start_time_skipping()
-    except Exception as e:
-        pytest.skip(str(e))
-    async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.plan_links_activity]), \
-                   Worker(env.client, task_queue=LLM_QUEUE, activities=[a.submit_judge_batch_activity, a.judge_batch_status_activity,
-                                                                         a.collect_judge_batch_activity]):
-            plan = await env.client.start_workflow(
-                ReorgPlanWorkflow.run, ReorgInput(str(v), mode="links", search_backend="local", min_score=0.1, llm_model="claude-haiku-5-5",
-                                                  approval_timeout_days=1), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
-            from datetime import timedelta
-            h, pend = None, []
-            for _ in range(200):
-                if h is None:
-                    try:
-                        h = await approval(env, plan.id, timeout=0.1)  # appears once the batch is collected
-                    except AssertionError:
-                        pass
-                if h is not None:
-                    pend = await h.query(ApprovalWorkflow.pending)
-                    if pend:
-                        break
-                await asyncio.sleep(0.1)
-                if fb.polls:  # batch submitted and polling: jump the test clock past the 5-minute poll timers
-                    await env.sleep(timedelta(minutes=6))
-            assert pend and {p.payload["link"] for p in pend} == {"Bob"}
-            assert fb.polls == 4  # 3 in_progress polls, each followed by a durable sleep, then ended
-            await h.terminate()
+
+    fb.create, fb.results = create, results
+    monkeypatch.setattr(a, "_anthropic", lambda: NS(messages=NS(batches=fb)))
+    return sizes
+
+
+def link_run(tmp_path, v, **kw):
+    kw = {"mode": "links", "search_backend": "local", "min_score": 0.1, "llm_model": "claude-haiku-5-5",
+          "git_dir": str(tmp_path / "s.git"), "state_path": str(tmp_path / "state.db"), "sync_check": False,
+          "min_confidence": {"add_link": 0.0}, **kw}
+    return ReorgInput(str(v), **kw)
+
+
+async def test_workflow_batch_mode_polls_durably_then_applies_what_the_judge_kept(tmp_path, monkeypatch):
+    (tmp_path / "v").mkdir()
+    v = vault(tmp_path / "v")
+    fb = FakeBatches({"targets": []}, waits=3)
+    bob_judge(monkeypatch, fb)
+    async with gardening() as run:
+        props = await run(link_run(tmp_path, v))
+    assert fb.polls == 4  # 3 in_progress polls, each followed by a durable sleep, then ended
+    assert props and {p.payload["link"] for p in props} == {"Bob"} and {p.status for p in props} == {"applied"}
+    assert "[[Bob]]" in (v / "projects/EKS Autoscaling.md").read_text()
+    assert "[[Opensearch Tuning]]" not in (v / "projects/Hybrid Search.md").read_text()   # the judge turned it down
+
+
+async def test_judged_out_links_do_not_come_back_or_fill_the_per_run_slots(tmp_path, monkeypatch):
+    (tmp_path / "v").mkdir()
+    v = vault(tmp_path / "v")
+    fb = FakeBatches({"targets": []}, waits=0)
+    sizes = bob_judge(monkeypatch, fb)
+    cfg = DriftConfig(link_max_proposals=2)                      # only two slots a run
+    async with gardening() as run:
+        for _ in range(8):
+            await run(link_run(tmp_path, v, config=cfg))
+        last = await run(link_run(tmp_path, v, config=cfg))
+    st = DecisionStore(str(tmp_path / "state.db"))
+    out = st.judged_out()
+    st.close()
+    assert out and not any(k.endswith("->Bob") for k in out)
+    assert last == []                                            # every pair was seen once: nothing left, nothing repeated
+    assert sum(sizes) == len(out) + sum("[[Bob]]" in f.read_text() for f in v.rglob("*.md")), sizes
+    assert "[[Bob]]" in (v / "projects/EKS Autoscaling.md").read_text()
+
+
+async def test_links_are_not_applied_without_a_judge(tmp_path):
+    (tmp_path / "v").mkdir()
+    v = vault(tmp_path / "v")
+    async with gardening() as run:
+        props = await run(link_run(tmp_path, v, llm_model=""))
+    assert props and {p.status for p in props} == {"skipped"}
+    assert not any("## Related" in f.read_text() for f in v.rglob("*.md"))
 
 
 def cycle(notes, props, verdict_fn, cache, model="m"):
@@ -219,74 +231,24 @@ async def test_second_batch_run_with_cache_submits_nothing(tmp_path, monkeypatch
     (tmp_path / "v").mkdir()
     v = vault(tmp_path / "v")
     fb = FakeBatches({"targets": []}, waits=0)
-    import re
-    orig_create = fb.create
-    created_batches = []
-    def create(requests):
-        fb.titles = {r["custom_id"]: re.findall(r"<candidate>\ntitle: (.*)\n", r["params"]["messages"][0]["content"]) for r in requests}
-        created_batches.append(len(requests))
-        return orig_create(requests)
-    fb.create = create
-    def results(bid):
-        for r in fb.created:
-            text = json.dumps({"verdicts": [{"target": t, "keep": t == "Bob", "reason": "Bob owns it.", "value": 5 if t == "Bob" else 2}
-                                            for t in fb.titles[r["custom_id"]]]})
-            yield NS(custom_id=r["custom_id"], result=NS(type="succeeded", message=NS(
-                stop_reason="end_turn", stop_details=None, content=[NS(type="text", text=text)])))
-    fb.results = results
-    monkeypatch.setattr(a, "_anthropic", lambda: NS(messages=NS(batches=fb)))
-    try:
-        env = await WorkflowEnvironment.start_time_skipping()
-    except Exception as e:
-        pytest.skip(str(e))
+    sizes = bob_judge(monkeypatch, fb)
     cache = str(tmp_path / "verdicts.db")
-    async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.plan_links_activity]), \
-                   Worker(env.client, task_queue=LLM_QUEUE, activities=[a.submit_judge_batch_activity, a.judge_batch_status_activity,
-                                                                         a.collect_judge_batch_activity]):
-            async def run_once():
-                h = await start_plan(env, ReorgInput(str(v), mode="links", search_backend="local", min_score=0.1, llm_model="claude-haiku-5-5",
-                                                      llm_cache_path=cache, approval_timeout_days=1))
-                for _ in range(100):
-                    pend = await h.query(ApprovalWorkflow.pending)
-                    if pend:
-                        break
-                    await asyncio.sleep(0.1)
-                await h.terminate()
-                return {p.id: p.reason for p in pend}
-            first = await run_once()
-            second = await run_once()
-    assert len(created_batches) == 1  # the second run found every verdict in the cache
+    async with gardening() as run:   # --preview, without a state db: nothing is written, so the second run plans the same pairs
+        inp = link_run(tmp_path, v, llm_cache_path=cache, git_dir="", state_path="")
+        first = {p.id: p.reason for p in await run(inp)}
+        second = {p.id: p.reason for p in await run(inp)}
+    assert len(sizes) == 1  # the second run found every verdict in the cache
     assert first == second and first and all(r == "Bob owns it." for r in first.values())
 
 
 async def test_batch_past_its_deadline_is_cancelled_and_the_run_still_finishes(tmp_path, monkeypatch):
-    from datetime import timedelta
     (tmp_path / "v").mkdir()
     v = vault(tmp_path / "v")
     fb = FakeBatches({"targets": []}, waits=10 ** 6)  # never ends
     cancelled = []
     fb.cancel = lambda bid: cancelled.append(bid)
     monkeypatch.setattr(a, "_anthropic", lambda: NS(messages=NS(batches=fb)))
-    try:
-        env = await WorkflowEnvironment.start_time_skipping()
-    except Exception as e:
-        pytest.skip(str(e))
-    async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.plan_links_activity]), \
-                   Worker(env.client, task_queue=LLM_QUEUE, activities=[a.submit_judge_batch_activity, a.judge_batch_status_activity,
-                                                                         a.cancel_judge_batch_activity, a.collect_judge_batch_activity]):
-            inp = ReorgInput(str(v), mode="links", search_backend="local", min_score=0.1, llm_model="claude-haiku-5-5",
-                             approval_timeout_days=1, batch_max_wait_hours=1)
-            h = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
-            for _ in range(200):
-                if cancelled:
-                    break
-                await asyncio.sleep(0.1)
-                if fb.polls:
-                    await env.sleep(timedelta(minutes=30))
-            assert cancelled == ["msgbatch_1"]
-            planned = await h.result()  # planning still finishes: the proposals go to approval as unjudged heuristics
-            assert planned and all(p.reason.endswith("(unjudged)") for p in planned)
+    async with gardening() as run:
+        planned = await run(link_run(tmp_path, v, batch_max_wait_hours=1))
+    assert cancelled == ["msgbatch_1"]
+    assert planned and all(p.reason.endswith("(unjudged)") and p.status == "skipped" for p in planned)

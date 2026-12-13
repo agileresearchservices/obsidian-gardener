@@ -1,10 +1,10 @@
 """The one place `<home>/config.json` is read and turned into DriftConfig / ReorgInput values.
 
-  {"no_llm_folders": [...], "frontmatter_defaults": {...}, "frontmatter_no_default_folders": [...], "auto_approve": [...],
-   "slack_channel": "C...", "sync_check": false, "inbox_folders": [...], "reorg_min_confidence": 0.6, ...}
+  {"no_llm_folders": [...], "frontmatter_defaults": {...}, "frontmatter_no_default_folders": [...], "actions": [...],
+   "min_confidence": {...}, "automation": "on", "sync_check": false, "inbox_folders": [...], "reorg_min_confidence": 0.6, ...}
 
-Every consumer (a run started by hand, a scheduled run, the Slack bot, the watcher) calls load_settings() when it needs the
-values, not once at startup, so an edit to config.json (above all a new never-send folder) applies from the next run or click."""
+Every consumer (a run started by hand, a scheduled run, the watcher) calls load_settings() when it needs the
+values, not once at startup, so an edit to config.json (above all a new never-send folder) applies from the next run."""
 from __future__ import annotations
 import json
 from dataclasses import replace
@@ -14,13 +14,14 @@ from .privacy import relative_entry
 
 REORG_KEYS = ("inbox_folders", "reorg_min_confidence", "reorg_min_evidence", "reorg_max_moves", "reorg_hub_backlinks",
               "reorg_quiet_minutes", "reorg_neighbors")
-DIGEST_KEYS = ("digest_high_confidence",)
 LINK_KEYS = ("link_max_proposals",)
 TAG_KEYS = ("tag_min_tags", "tag_min_uses", "tag_min_confidence", "tag_max_per_note", "tag_max_notes", "tag_neighbors",
-            "tag_new_min_notes", "tag_max_new_tags", "tag_max_renames", "tag_taxonomy_note")
+            "tag_max_renames", "tag_taxonomy_note")
 
 
-REMOVED_KEYS = ("auto_calibrate", "reject_expired")   # ignored if config.json still has them; `doctor` says so
+REMOVED_KEYS = ("auto_calibrate", "reject_expired", "auto_approve", "auto_approve_min_confidence", "auto_reject_below",   # ignored if
+                "auto_reject_learn_after", "auto_spot_check_percent", "approval_timeout_days", "slack_channel", "review_rejections",   # config.json
+                "review_max_chars", "digest_high_confidence", "tag_new_min_notes", "tag_max_new_tags")   # still has them; `doctor` says so
 
 
 def load_settings(home: str | Path) -> dict:
@@ -45,7 +46,7 @@ def drift_config(conf: dict, base: DriftConfig | None = None) -> DriftConfig:
         frontmatter_no_default_folders=_union(conf.get("frontmatter_no_default_folders", []), base.frontmatter_no_default_folders),
         tag_blocklist=_union(conf.get("tag_blocklist", []), base.tag_blocklist),
         system_notes=_union(conf.get("system_notes", []), base.system_notes),
-        **{k: conf[k] for k in (*REORG_KEYS, *TAG_KEYS, *DIGEST_KEYS, *LINK_KEYS) if k in conf})
+        **{k: conf[k] for k in (*REORG_KEYS, *TAG_KEYS, *LINK_KEYS) if k in conf})
 
 
 def _vault_relative(cfg: DriftConfig, vault: str) -> DriftConfig:
@@ -57,14 +58,9 @@ def apply_settings(inp, conf: dict):
     return replace(
         inp,
         config=_vault_relative(drift_config(conf, inp.config), inp.vault_path),
-        auto_approve=_union(conf.get("auto_approve", []), inp.auto_approve),
-        auto_approve_min_confidence={**conf.get("auto_approve_min_confidence", {}), **inp.auto_approve_min_confidence},
+        actions=list(conf.get("actions", inp.actions)),
+        min_confidence={**inp.min_confidence, **conf.get("min_confidence", {})},
         search_attributes=bool(conf.get("search_attributes", inp.search_attributes)),
         automation=conf.get("automation", inp.automation),  # config.json wins: one switch that cannot be overridden by a schedule's flags
         auto_max_per_run=int(conf.get("auto_max_per_run", inp.auto_max_per_run)),
-        auto_spot_check_percent=int(conf.get("auto_spot_check_percent", inp.auto_spot_check_percent)),
-        auto_reject_below={**conf.get("auto_reject_below", {}), **inp.auto_reject_below},
-        auto_reject_learn_after=inp.auto_reject_learn_after or int(conf.get("auto_reject_learn_after", 0)),
-        approval_timeout_days=int(conf.get("approval_timeout_days", inp.approval_timeout_days)),
-        slack_channel=inp.slack_channel or conf.get("slack_channel", ""),
         sync_check=conf.get("sync_check", inp.sync_check))

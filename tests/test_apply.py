@@ -1,16 +1,13 @@
 import subprocess, uuid
 from pathlib import Path
-import pytest
-from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from gardener import activities as a
 from gardener.applier import apply_move, rewrite_links
 from gardener.models import Proposal
 from gardener.settle import check_settled, find_conflicts
 from gardener.snapshot import snapshot
-from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ApplyInput,
-                                ReorgPlanWorkflow)
-from gardener.workflows import ApprovalWorkflow
+from gardener.workflows import WRITE_QUEUE, ApplyBatchesWorkflow, ApplyInput
+from tests.helpers import env_or_skip
 
 
 def mv(src, dst):
@@ -68,26 +65,16 @@ def test_snapshot(tmp_path):
     assert not (v / ".git").exists()
 
 
-async def env_or_skip():
-    try:
-        return await WorkflowEnvironment.start_time_skipping()
-    except Exception as e:
-        pytest.skip(str(e))
-
-
 def workers(env):
-    return (Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ApplyBatchesWorkflow, ReorgPlanWorkflow, ApprovalWorkflow],
-                   activities=[a.plan_reorg_activity]),
-            Worker(env.client, task_queue=WRITE_QUEUE, workflows=[ApplyBatchesWorkflow],
-                   activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]))
+    return Worker(env.client, task_queue=WRITE_QUEUE, workflows=[ApplyBatchesWorkflow],
+                  activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity])
 
 
 async def test_apply_workflow_batches(tmp_path):
     v = mkvault(tmp_path / "v") if (tmp_path / "v").mkdir() is None else None
     env = await env_or_skip()
     async with env:
-        w1, w2 = workers(env)
-        async with w1, w2:
+        async with workers(env):
             res = await env.client.execute_workflow(
                 ApplyBatchesWorkflow.run,
                 ApplyInput(str(v), str(tmp_path / "s.git"),
@@ -104,7 +91,7 @@ async def test_apply_halts_on_conflict(tmp_path):
     (tmp_path / "v").mkdir(); v = mkvault(tmp_path / "v")
 
     @activity.defn(name="apply_snapshotted_batch_activity")
-    async def apply_with_conflict(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal]) -> dict[str, str]:
+    async def apply_with_conflict(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str = "", private: list[str] | None = None) -> dict[str, str]:
         out = {p.id: apply_move(vault_path, p) for p in batch}
         (Path(vault_path) / "projects/a 2.md").write_text("icloud conflict copy")  # iCloud misbehaves mid-batch
         return out
@@ -129,7 +116,7 @@ async def test_apply_halts_on_conflict_without_the_icloud_wait(tmp_path):
     (tmp_path / "v").mkdir(); v = mkvault(tmp_path / "v")
 
     @activity.defn(name="apply_snapshotted_batch_activity")
-    async def apply_with_conflict(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal]) -> dict[str, str]:
+    async def apply_with_conflict(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str = "", private: list[str] | None = None) -> dict[str, str]:
         out = {p.id: apply_move(vault_path, p) for p in batch}
         (Path(vault_path) / "projects/a 2.md").write_text("conflict copy")
         return out

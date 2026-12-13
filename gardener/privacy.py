@@ -56,3 +56,20 @@ def sendable_links(notes: list[Note], proposals: list[Proposal], cfg: DriftConfi
         return proposals
     private_titles = {n.title.lower() for n in notes if is_private(n.path, cfg)}
     return [p for p in proposals if not is_private(p.target, cfg) and str(p.payload.get("link", "")).lower() not in private_titles]
+
+
+def involved_paths(p: Proposal) -> list[str]:
+    """Vault paths a proposal touches."""
+    paths = [p.target]
+    if p.action == "add_addendum" and "<-" in p.id:
+        paths.append(p.id.split("<-", 1)[1].rsplit(":", 1)[0])
+    if p.action == "add_link" and p.payload.get("link_path"):
+        paths.append(p.payload["link_path"])
+    if p.action == "move" and p.payload.get("to"):
+        paths.append(p.payload["to"])
+    return paths
+
+
+def is_hidden(p: Proposal, cfg: DriftConfig) -> bool:
+    """Touches a never-send folder: such a proposal is never applied."""
+    return any(is_private(x, cfg) for x in involved_paths(p))

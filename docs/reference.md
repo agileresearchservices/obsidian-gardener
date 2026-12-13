@@ -2,10 +2,10 @@
 
 The full reference. New here? Start with the [README](../README.md) and `gardener demo`. `gardener --help` lists the commands.
 
-Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Five jobs plan changes; nothing is written to the vault until you
-approve it (in Slack or the CLI), unless you opt in to `auto_approve` for specific mechanical actions (see below); every apply is snapshotted first.
+Plain Temporal (Python) workflows that keep an Obsidian vault tidy. Five jobs plan changes and apply what passes a fixed rule (see
+[What gets applied](#what-gets-applied)); nobody is asked. Every apply is snapshotted first.
 
-| Job | What it proposes | Schedule | Model |
+| Job | What it changes | Schedule | Model |
 |---|---|---|---|
 | `propagate` | dated addenda to older notes when a note's decisions change them | every 30 min | Haiku |
 | `frontmatter` | missing required keys (opt-in defaults) and tag clean-up | daily | none |
@@ -14,8 +14,9 @@ approve it (in Slack or the CLI), unless you opt in to `auto_approve` for specif
 | `tags` | tags for notes that have few, so they are easier to search and retrieve | daily | none |
 
     pipx install .                       # from a clone of this repo (or: uv tool install . / pip install .)
-    gardener init --vault ~/Vault        # then: gardener up   (terminal 1),   gardener run tags   (terminal 2)
-    gardener schedule install --vault ~/Vault      # optional: all schedules, created paused
+    gardener init --vault ~/Vault        # then: gardener up   (terminal 1),   gardener run tags --preview   (terminal 2)
+    gardener schedule install --vault ~/Vault      # all schedules, created paused
+    gardener schedule enable gardener-frontmatter gardener-tags gardener-reorg      # from here on it runs itself
 
 **Reorg (triage, no LLM).** Needs a `Folder Rules.md` note at the vault root. Without it reorg proposes nothing. It lists the allowed
 destinations and may describe them; a `## Never move` section lists folders that are never a source or a destination
@@ -31,24 +32,22 @@ Reorg looks at loose notes only: notes in an inbox folder (`inbox`, `unsorted`, 
 at the vault root, except hubs (linked from `reorg_hub_backlinks`=3 or more notes). Evidence for a destination is its wikilinks, its tags
 and the folders of its most similar notes in the local index. A move is proposed only when one folder holds at least
 `reorg_min_confidence` (0.6) of at least `reorg_min_evidence` (1.0), at most `reorg_max_moves` (10) per run, most confident first.
+A proposed move is applied only if it also meets the stricter [rule](#what-gets-applied).
 `reorg_quiet_minutes` skips notes edited recently. All of these can be set in `config.json`. Nothing leaves the machine.
 
-**Tags (no LLM).** `gardener run tags --vault ~/Vault`. Notes with fewer than `tag_min_tags` (2) tags get proposals; the
-vocabulary is whatever the vault already uses (a tag on `tag_min_uses`=3 or more notes), nothing is ported or invented from outside.
+**Tags (no LLM).** `gardener run tags --vault ~/Vault`. Notes with fewer than `tag_min_tags` (2) tags get proposals; only tags
+the vault already uses are suggested: the vocabulary is whatever it uses (a tag on `tag_min_uses`=3 or more notes), nothing is ported or invented from outside.
 A tag is proposed only when two signals agree and together reach `tag_min_confidence` (0.6): the share of tagged notes in the same
 folder that carry it, its name in the title or (twice or more) the text, co-occurrence with the note's own tags, and the tags of its
-nearest notes in the local index. A word that recurs in `tag_new_min_notes` (3) or more titles (but not most) may become a new tag, at
-most `tag_max_new_tags` (5) a run. Useless tags are filtered out: stop words, generic words (`meeting`, `draft`, `update`, `overview`,
-months, weekdays...), bare numbers, and any word that appears in the text of more than 40% of notes. A small set of throwaway tags
-(`notes`, `misc`, `general`, `todo`, `draft`, `untitled`, `temp`...) is never proposed even if the vault uses it. Listing a tag in
-`Tag Taxonomy.md` overrides all of this for that tag. One proposal per note and tag, grouped as "add #tag", so one decision covers every note that gets it;
-a rejected one is never proposed again. At most `tag_max_notes` (25) notes and `tag_max_per_note` (3) tags per run, most confident
-first, so a backlog drains over several approved runs. Tags are added to frontmatter `tags` only (byte-exact, existing tags kept; a note whose tags YAML would coerce, like `yes` or `null`, is skipped).
-Brand-new tags are never auto-approved; existing ones can be, if you opt in to `add_tag` (see below). Slack rows and the CLI both name the tag ("add #tag"). Notes under `no_llm_folders` are neither sources nor targets. `tag_blocklist` (config.json) lists tags never proposed.
+nearest notes in the local index. No new tag is ever invented. Useless tags (`notes`, `misc`, `general`, `todo`, `draft`, `untitled`,
+`temp`...) are never proposed even if the vault uses them; listing one in `Tag Taxonomy.md` overrides that. One proposal per note and tag. At most
+`tag_max_notes` (25) notes and `tag_max_per_note` (3) tags per run, most confident first. Tags are added to frontmatter `tags` only (byte-exact,
+existing tags kept; a note whose tags YAML would coerce, like `yes` or `null`, is skipped). Notes under `no_llm_folders` are neither sources nor
+targets. `tag_blocklist` (config.json) lists tags never proposed.
 
 **Tag clean-up and the taxonomy note.** The same job merges duplicate tags: ones that differ only by plural or hyphenation
 (`meeting`/`meetings`, `machine-learning`/`machinelearning`) become `rename_tag` proposals toward the most used one, one per note,
-grouped as "rename #old -> #new" (at most `tag_max_renames`=100 a run). Only frontmatter `tags` are rewritten; an inline `#tag` in the
+at most `tag_max_renames`=100 a run. Only frontmatter `tags` are rewritten; an inline `#tag` in the
 body is left alone. An optional `Tag Taxonomy.md` at the vault root (`tag_taxonomy_note` in config.json) overrides what is learned:
 
     ## Tags
@@ -58,10 +57,10 @@ body is left alone. An optional `Tag Taxonomy.md` at the vault root (`tag_taxono
     - misc
 
 Listed tags count as vocabulary however rarely used, listed aliases are renamed to their tag, and tags under Never use are never
-proposed (existing uses are not removed). If the note does not exist and the vault has at least 5 tags in use, one proposal offers to
-create it from what the vault uses (rejecting it is remembered; an existing note is never overwritten). It is read on every run.
+proposed (existing uses are not removed). You write this note; Gardener only reads it, on every run. A plural merge (`rails` to `rail`) is a
+guess and is skipped unless the note lists it.
 
-Run any job by hand with `gardener run <job>`; approve a whole kind with `gardener approve yes 'link:*'`.
+Run any job by hand with `gardener run <job>`.
 
 ## Search: SQLite (FTS5 + sqlite-vec), the only backend
 `sqlite-vec` is a core dependency. Gardener builds and refreshes its own index (default `~/.gardener/index.db`, outside the
@@ -86,7 +85,8 @@ so notes without tags score exactly as before. Tagging more notes (the `tags` jo
 Proposals need a judged value >= `llm_min_value` (default 4 of 5) to survive. Run a worker that holds credentials:
 `gardener worker` (the default role also serves the LLM queue). Credentials: `ANTHROPIC_API_KEY`
 or `ant auth login`. Per note, only titles, tags and the first 700 chars of each note are sent; a failed, refused or
-expired request keeps that note's heuristic proposals tagged "(unjudged)". Empty `llm_model` keeps everything local.
+expired request keeps that note's heuristic proposals tagged "(unjudged)", which are never applied and are judged again next run. Empty
+`llm_model` keeps everything local, so no links are applied. A link Claude does not keep is not planned again for 90 days.
 The verdict cache (`~/.gardener/verdicts.db`) remembers every judged (source, candidate) pair, kept or
 rejected. Only new or changed pairs are sent next run; editing either note's excerpt, changing the model or the
 prompt re-judges automatically, entries expire after 90 days, and failed or expired requests are never cached.
@@ -96,20 +96,20 @@ prompt re-judges automatically, entries expire after 90 days, and failed or expi
 `frontmatter_no_default_folders`) and normalizes `tags`. All vault writes are byte-exact (`gardener/rawio.py`).
 
 `gardener run propagate`: the first run only records a baseline; later runs find new or
-edited notes, have Claude extract each one's decisions, search for older notes they affect, and propose a dated
+edited notes, have Claude extract each one's decisions, search for older notes they affect, and write a dated
 `> [!update]` addendum (placed before a trailing `## Related`) plus `updated` / `lifecycle` (`stale` | `superseded`) /
 `superseded_by` frontmatter. `status` is deliberately not used: vaults often use it for something else (e.g. `unread`).
 Per changed note, Gardener sends the Anthropic API its first 4000 chars plus, for each of up to 8 candidates, a 300-char
 intro and up to 1800 chars of the passages most related to it (at most about 20,800 chars per changed note). Gardener's own
-addenda never count as changes. A failed note is retried next run; approved addenda are idempotent (marker comment).
+addenda never count as changes. A failed note is retried next run, as is one whose addendum was held back by the per-run cap, a halted apply or an
+edit to the target; applied addenda are idempotent (marker comment). An addendum below its floor is not retried until the source note changes.
 
 ## Running it
 ```
 gardener up                                              # Temporal dev server if needed, and the worker
 gardener doctor --llm                                    # what is missing, and how to fix it
-gardener run propagate --vault ~/Vault                   # checks first, then plans
-gardener approve list                                    # everything waiting
-gardener approve yes 'addendum:*'
+gardener run propagate --vault ~/Vault --preview         # checks first, then shows what it would do (calls the API)
+gardener history log                                     # what changed
 ```
 `TEMPORAL_ADDRESS` overrides `localhost:7233`.
 `--home` (default `~/.gardener`) holds the SQLite index, verdict cache, propagation state and git snapshots; none of it
@@ -117,107 +117,73 @@ lives in the vault. Propagation addenda go at the end of the section Claude name
 Propagation's candidate floor is 0.35x the link-planning `min_score`: Claude is the precise filter there, so recall matters.
 
 ## Privacy and limits
-- `no_llm_folders` (config.json, or `--no-llm-folder Folder`, repeatable): notes under these folders are never sent to the
-  Anthropic API, neither as a propagation source/candidate nor in link judging (link proposals touching them are dropped when
-  LLM judging is on). Search and indexing stay local and cover everything.
+- `no_llm_folders` (config.json, or `--no-llm-folder Folder`, repeatable): notes under these folders are never changed and never sent to the
+  Anthropic API, neither as a propagation source/candidate nor in link judging. Search and indexing stay local and cover everything.
 - Propagation skips notes edited within the last 10 minutes and handles at most 20 changed notes per run (`--quiet-minutes`, `--max-notes`).
 - Frontmatter defaults are opt-in (`--fm-default status=current`); without one, no key is added.
-- An addendum is skipped at apply time (`skipped:changed_since_plan`) if its target note was edited after planning.
+- A change is skipped at apply time (`skipped:changed_since_plan`) if its note was edited after planning.
+
+## What gets applied
+Each run decides every proposal. It is applied when its action is in `actions`, it touches no private folder, it passes its safety condition and it
+reaches its floor. Otherwise it is skipped and logged, and looked at again on a later run (an addendum below its floor is the exception: its
+source change counts as handled).
+
+Each change is made once. What was applied, or what you undid, is not made again, so putting a note back by hand sticks too; `history release`
+allows it again. This is remembered by the note's path. Once a run finds the note gone (deleted or renamed), what was applied to it is forgotten,
+so a new `Untitled.md` starts fresh; what you undid at a path is kept, and so is the fact that a note was moved out of it. Addenda are different: a later change to a source can add another, unless you undid one for that pair.
+
+Some notes are left alone because nobody would check the result: a tag list that cannot be cleaned without losing characters (`C++`, `R&D`,
+emoji), a `tags` block with YAML comments, anything inside another git repository in the vault (it is not snapshotted either), and a move that
+would mean editing a private note's link.
+
+With `automation: "off"`, propagation marks nothing as seen, so turning it on loses nothing; the cost is that every run sends the changed notes
+to Claude again. Pause `gardener-propagate` if you leave it off for long.
+
+| Action | Floor | Also needs |
+|---|---|---|
+| `set_frontmatter` | none | |
+| `rename_tag` | 0.9 | hyphenation variants and taxonomy aliases score 0.9; a plural guess scores 0.7 |
+| `add_tag` | 0.85 | a tag already in use |
+| `add_link` | 0.8 | Claude judged and kept it (no API key, no links). Confidence is the lower of the search score and Claude's value |
+| `move` | 0.9 | 3 or more units of evidence from 2 or more kinds (links, tags, similar notes): one wikilink is not enough |
+| `add_addendum` | 0.5 | the floor is the search score of the older note, not the model's certainty |
+
+Keys in `config.json`:
+- `actions`: what Gardener may do (default: all six). `["set_frontmatter", "rename_tag"]` limits it to those two.
+- `min_confidence`: per-action floors, e.g. `{"add_link": 0.9, "add_tag": 0.7}`. `gardener history skipped` shows what a floor is holding back.
+- `auto_max_per_run` (20): most changes of one action per run; the rest wait for a later run.
+- `automation`: `"on"` (default) or `"off"`: plan and log what would be applied, write nothing. It wins over any schedule flag.
+- `sync_check` (default true): wait for a quiet period between batches, only needed for a vault synced by iCloud/Dropbox. With `false` the wait is
+  skipped, but a new conflict copy still halts the apply.
+
+## Seeing and reversing
+- `gardener history log [--since 7d] [--all]` lists what was applied (`--all` adds what was skipped); `history why <note>` shows the evidence.
+- `gardener history skipped`, `history stats`, `history summary`.
+- `gardener undo --list`, then `gardener undo <sha>` shows what undoing that batch would do, `--apply` does it (only files still exactly as the batch
+  left them; it snapshots first). What it reverses is remembered and not proposed again.
+- `gardener history release <key-or-exact-scope> [--dry-run]` (for example `add_tag|tag:ai` or `add_link:Notes/x`; substrings and bare actions are
+  refused) forgets an undo or skip.
+- `gardener status` also lists problems of the last 7 days: a halted or failed apply, notes indexed without embeddings.
 
 ## Durable state and config (`~/.gardener/`)
-`index.db` (search index, disposable), `verdicts.db` (judge cache), `state.db` (propagation baseline, rejected proposals,
-decision log, proposals waiting for approval), `snapshots.git`, and `config.json`. Keys: `no_llm_folders`, `frontmatter_defaults`,
-`frontmatter_no_default_folders`, `auto_approve`, `slack_channel`, `sync_check`, `inbox_folders` and the reorg tuning keys
-`link_max_proposals` (30 per run), `reorg_min_confidence`, `reorg_min_evidence`, `reorg_max_moves`, `reorg_hub_backlinks`, `reorg_quiet_minutes`, `reorg_neighbors`, and the tag keys
-`tag_min_tags`, `tag_min_uses`, `tag_min_confidence`, `tag_max_per_note`, `tag_max_notes`, `tag_neighbors`, `tag_new_min_notes`, `tag_max_new_tags`, `tag_max_renames`, `tag_taxonomy_note`, `tag_blocklist`. It is read
-when each run starts (and by the Slack bot and watcher on each use), so edits apply without reinstalling anything; flags add to it.
-The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. Run the Temporal dev server with its database here too,
-so pending approvals survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
-Deploying workflow code changes (approval workflows can stay open for up to 14 days, so "wait until nothing runs" is not a plan):
-- `ReorgPlanWorkflow` (planning): pause the schedules, wait for running planners to finish (seconds to minutes), restart the worker, unpause.
-  Open `-approve` workflows don't matter for this.
-- `ApprovalWorkflow` or `ApplyBatchesWorkflow`: while any `-approve` run is open, guard every new or reordered step with
-  `workflow.patched("<id>")` (the retired guards are in git history), or terminate the open approvals (their proposals stay hidden until the
-  approval timeout, then come back). Query and signal handlers can change freely.
-**Planning and approval are separate workflows.** A planning run (`<id>`) plans, drops anything already rejected or still waiting in an earlier
-approval, then starts `<id>-approve` and finishes. That approval workflow posts to Slack, waits for decisions (14 days by default), records them,
-applies the approved ones (`<id>-approve-apply`) and posts the result. So an undecided proposal never blocks the next scheduled run, and is never
-proposed twice while it waits (pending keys live in `state.db`). If an approval workflow is terminated by hand, its proposals stay hidden until
-the approval timeout passes, then come back.
-`gardener approve list` groups identical changes (one decision for "26 notes get X"; `--group` approves a group);
-rejected proposals are never proposed again; `approve stats` shows approved/rejected/auto counts per action;
-**Auto-approve.** Nothing is auto-approved unless listed, for example `"auto_approve": ["rename_tag", "add_tag", "add_link"]` in
-config.json (or `--auto-approve ACTION`). The actions that can be listed are `set_frontmatter`, `rename_tag`, `add_tag`, `add_link` and
-`move`, each only at or above a confidence floor (`rename_tag` 0.9, `add_tag` 0.85, `add_link` 0.8, `move` 0.9; `set_frontmatter` has
-none; raise or lower with `auto_approve_min_confidence`, for example `{"add_link": 0.9}`). Whatever the config says, these always ask:
-addenda (model-written prose), brand-new tags, the taxonomy note, anything touching a `no_llm_folders` note, and a link the LLM judge
-did not keep, so a run without the judge never auto-applies links. The apply result in Slack counts what was applied, and the snapshot
-before every batch makes it reversible.
-**Auto-reject** is the mirror image, three opt-in mechanisms in config.json (all off by default):
-- `auto_reject_below`, per-action confidence floors, e.g. `{"add_link": 0.5, "add_addendum": 0.5, "move": 0.65}`: a proposal below its
-  floor is dropped before anyone is asked. It is logged once as *suppressed* but NOT remembered as rejected, so it comes back if its
-  score rises. Pick floors from `gardener approve stats` (its "min conf" column is the lowest confidence you have approved).
-- `auto_reject_learn_after: N` (recommended 3): a pattern you keep rejecting (the folder of the note, the tag, the link title, the rename,
-  the move destination) with N rejections and no approval stops being proposed. Only your own rejections count (the automatic
-  private-folder ones and timeouts do not). A rejection counts once per approval run, so one bulk Reject is one rejection; suppressed
-  proposals are not shown again, so only `release` lifts a pattern in practice.
-Nothing is silent: when something new is dropped, Slack gets one count-only line ("auto-rejected: 3 add_link (below floor)"),
-`gardener approve suppressed` lists them with the reason, and `gardener approve release <key-or-exact-scope> [--dry-run]` (for example
-`add_tag|tag:ai` or `add_link:Notes/x`; substrings and bare actions are refused) forgets a rejection or suppression so it can be proposed again. Auto-reject runs before auto-approve, so a proposal in both ranges is rejected.
-
-**Keeping automation safe** (all in config.json):
-- `automation`: `"on"` (default), `"dry-run"` (log what auto-approve and auto-reject WOULD do, act on nothing; see `approve log`) or `"off"`.
-  It wins over any schedule flag, so editing config.json is always enough to stop it.
-- `auto_max_per_run` (20): most proposals one run may auto-approve per action; the rest wait for you.
-- `auto_spot_check_percent` (10): this share of otherwise auto-approvable proposals still asks you, so precision above the floor keeps being measured.
-- A move is auto-approved only with 3 or more units of evidence from at least 2 kinds (links, tags, similar notes).
-- Audit: `approve log [--since 7d] [--all]` lists every automatic action (path, confidence); `approve summary` counts them; the weekly
-  `gardener-summary` schedule posts one count-only Slack line. `approve why <key-or-note>` shows the evidence, score, scopes and review
-  behind any proposal. Planner evidence is numbers only, never note text.
-- Undo: `gardener undo --list`, then `gardener undo <sha>` shows what undoing that batch would do, `--apply` does it
-  (only files still exactly as the batch left them; it snapshots first, so it can itself be undone).
-- `review_rejections` (off): the `gardener-review` schedule / `approve review` has an LLM annotate YOUR rejections with a likely gap
-  (weak signal, generic tag, wrong scope...) and a suggestion. Advice only, shown by `approve why`, never sent to Slack except as a count.
-  It sends titles, tags and short excerpts of notes involved, never anything under `no_llm_folders`.
-- `search_attributes` (off): runs get `GardenerJob`, `GardenerAction`, `GardenerOutcome` search attributes (the worker registers them),
-  so `temporal workflow list --query 'GardenerOutcome="suppressed-floor"'` works.
-
-Digest buttons decide exactly the proposals the message displayed (a later arrival is left for the next digest and the reply says so).
-Low-confidence rows and brand-new tags show Approve only after you open their Details; brand-new tags have one row each, rows name the
-tag, rename or folder, and moves, addenda and new tags always get a row. A plural rename (`rails` to `rail`) is a guess: it scores 0.7 and
-always asks. Learning counts a rejection once per approval run (one bulk Reject is one rejection), by value (the tag, rename, link title or
-destination), and planners skip already-rejected proposals BEFORE their per-run caps so a backlog drains.
-`sync_check` (default true) waits for a quiet period between apply batches, which is only needed for a vault synced by
-iCloud/Dropbox. Set it to `false` for a local-only vault: the wait is skipped, but a new conflict copy still halts the apply.
-
-## Slack approvals
-Everything waiting, from every job, is one **digest** message in one Slack channel; a newer digest supersedes the previous one (which
-becomes a one-line note), so normally only the latest has buttons (best effort; a button decides what matches when clicked, across all open approvals). Proposals are grouped by kind, not by note: one row for all 18 links, one for
-tag renames, one for tags, one for frontmatter changes, each with **Approve N / Reject / Details**, and split into "high confidence"
-(`digest_high_confidence`, default 0.8) and "needs a look". Two or more high-confidence rows add a top button, **Approve all
-high-confidence**. Moves and addenda get their own bulk rows (all moves together, all addenda together, each split by confidence) and the taxonomy note
-its own row; none of them is part of the top button, so file moves are always a deliberate click. Addenda rows offer only Reject and Details:
-their text is not sent to Slack, so read and approve them in the CLI, where the text is shown. A click decides the
-kind in every open approval workflow and refreshes the digest in place. Only titles, short reasons and the metadata change
-(for example `set status=current`) are shown, never addendum text or note content. Proposals touching `no_llm_folders` are not shown
-at all and are rejected automatically once the post is out.
-1. Create a Slack app from a manifest: bot user, bot scopes `chat:write` and `im:write`, `settings.socket_mode_enabled: true`,
-   `settings.interactivity.is_enabled: true`. Install it to the workspace, and create an app-level token with `connections:write`.
-2. Create a private channel, invite the app (`/invite @<app>`), and put its channel id in `config.json` as `slack_channel`
-   (a member id `U...` sends a DM instead; `--slack-channel` overrides per run).
-3. Put the tokens in `~/.gardener/slack.env` (chmod 600; `SLACK_*` environment variables win over the file):
-   `SLACK_BOT_TOKEN=xoxb-...`, `SLACK_APP_TOKEN=xapp-...`, `SLACK_ALLOWED_USER=U...` (the only user whose clicks count).
-4. Run the listener next to the worker: `gardener slack` (Socket Mode, no public URL). Check everything with
-   `gardener doctor --slack`. The listener and worker must be restarted after code changes.
-Approving or rejecting from Slack sends the same Temporal `decide` signal as `gardener approve`; the CLI keeps working.
+`index.db` (search index, disposable), `verdicts.db` (judge cache), `state.db` (propagation baseline, what was applied, skipped and undone,
+problems), `snapshots.git`, and `config.json`. Keys: `no_llm_folders`, `frontmatter_defaults`, `frontmatter_no_default_folders`, the keys above,
+`inbox_folders`, `link_max_proposals` (30 per run), `reorg_min_confidence`, `reorg_min_evidence`, `reorg_max_moves`, `reorg_hub_backlinks`,
+`reorg_quiet_minutes`, `reorg_neighbors`, the tag keys `tag_min_tags`, `tag_min_uses`, `tag_min_confidence`, `tag_max_per_note`, `tag_max_notes`,
+`tag_neighbors`, `tag_max_renames`, `tag_taxonomy_note`, `tag_blocklist`, and `search_attributes` (off: tags runs with `GardenerJob`,
+`GardenerAction`, `GardenerOutcome` for filtering in the Temporal UI). It is read when each run starts (and by the watcher on each use), so edits
+apply without reinstalling anything; flags add to it.
+The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. Run the
+Temporal dev server with its database here too, so runs survive a reboot: `temporal server start-dev --db-filename ~/.gardener/temporal.db`.
+Deploying workflow code changes: pause the schedules, wait until nothing is running, restart the worker, unpause.
 
 ## Running unattended
 - **Services (macOS launchd):** `gardener service plist` previews, `install` writes `~/Library/LaunchAgents/com.gardener.*.plist`
   for the Temporal dev server (database `~/.gardener/temporal.db`) and the worker; they start at login and restart on
-  crash, logs in `~/.gardener/logs/`. The rest is opt-in: `--only slack-bot`, `ollama`, `keepawake`, `watcher`. Stop copies started by hand first. `status` / `uninstall` manage them.
+  crash, logs in `~/.gardener/logs/`. The rest is opt-in: `--only ollama`, `keepawake`, `watcher`. Stop copies started by hand first. `status` / `uninstall` manage them.
 - **Ollama:** the `ollama` service runs `ollama serve`, so embeddings survive a reboot (stop a hand-started `ollama serve`, or quit the Ollama
-  app, first: both use port 11434). If embedding fails during a run, notes are indexed without vectors, retried next run, and the run posts
-  a count-only warning to Slack.
+  app, first: both use port 11434). If embedding fails during a run, notes are indexed without vectors, retried next run, and `gardener status`
+  reports it.
 - **Watcher:** the `watcher` service polls the vault every 30 s. When a new loose note (vault root or an inbox folder) has been unchanged for
   2 minutes it triggers the `gardener-reorg` schedule once, so triage happens when a note arrives instead of at the next daily run. Reorg
   re-indexes first, so the new note has embeddings (if the index is locked or broken, reorg plans with the index as it is). The watcher needs an
@@ -228,24 +194,19 @@ Approving or rejecting from Slack sends the same Temporal `decide` signal as `ga
   is awake (they catch up after waking). On battery it still sleeps. Remove with `gardener service uninstall --only keepawake`.
 - **Schedules:** `gardener schedule install --vault ~/Vault` creates `gardener-propagate` (30 min), `gardener-frontmatter`
   (daily), `gardener-reorg` (daily, no LLM), `gardener-tags` (daily, no LLM) and `gardener-links` (weekly), all **paused**. `enable <name>` starts one; propagate and links call the
-  Anthropic API on vault content, so enable them deliberately. A scheduled run only plans: proposals go to Slack/CLI and nothing is
-  written without approval. Overlap is SKIP for planning only (a run takes seconds to minutes); the wait for approval happens in a separate
-  `<id>-approve` workflow, so it never holds the schedule up. Each run re-indexes first and reads `config.json` as it is at that moment.
+  Anthropic API on vault content, so enable them deliberately. An enabled schedule changes notes by itself. A job never runs twice at once.
+  Each run re-indexes first and reads `config.json` as it is at that moment.
 - **Snapshots:** if git fails, the snapshot step writes a zip of the vault to `~/.gardener/snapshot-zips/` instead, so an apply never runs unprotected.
 
 
 ## Known behaviours
-- **One batch at a time:** applies and `gardener undo` take a lock next to the snapshot repo, so runs decided together queue up.
+- **One batch at a time:** applies and `gardener undo` take a lock next to the snapshot repo, so runs that finish together queue up.
   If the worker dies in the middle of a batch *and* another run's batch goes in before the retry, the changes made before the crash
   are in the snapshots but `gardener undo` will not reverse them; restore those notes with `git --git-dir ~/.gardener/snapshots.git`.
-- A decision (approve/reject) is written to the decision log when its approval workflow finishes, not when you click, so `summary`, `stats`,
-  learning and the reviewer can lag behind a click for as long as proposals in that approval stay undecided (up to `approval_timeout_days`).
-- Two newer notes can each propose an addendum to the same older note. Approve both and both are added. If they disagree about its
-  status, the frontmatter from the first one applied stays and the second is reported as `applied+skipped:changed_since_plan`.
-- A plural/singular tag merge (`rails` to `rail`) is a guess: it scores 0.7 and always asks, even with `rename_tag` auto-approved.
-- A move's confidence is the share of evidence pointing at the destination, not a probability. One wikilink to one folder is 1.00, so moves
-  also need 3+ evidence units from 2+ kinds before they can ever auto-approve.
-- Notes under `no_llm_folders` are never proposed for change, never shown in Slack and never sent to an API.
-- `gardener approve list|yes|no` work with no id: they act on every open approval (`--all`, `--group <text>` or `prefix*` pick what; a bare `yes` asks you to say what).
+- **Undo is per batch** (up to 5 changes), and a file changed again since the batch is left alone. Undo the newest batch first.
+- Without Ollama, a move needs both links and tags that point to the same folder, so few notes are moved.
+- Two newer notes can each propose an addendum to the same older note; both are added. If they disagree about its status, the frontmatter from
+  the first one stays.
+- A move's confidence is the share of evidence pointing at the destination, not a probability.
+- `gardener run` applies what passes (with a snapshot before and after); `--preview` writes nothing.
 - Gardener's own notes (`Folder Rules.md`, `Tag Taxonomy.md`, and `system_notes` in config.json) are never proposed for frontmatter changes.
-- `gardener run` applies approved proposals by default (with a snapshot before and after); `--preview` plans without applying.

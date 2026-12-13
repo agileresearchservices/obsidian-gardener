@@ -1,0 +1,102 @@
+"""Nobody reviews a change any more, so these cases must be refused or remembered by the code itself."""
+import subprocess
+
+from gardener import snapshot, undo
+from gardener.applier import apply_move
+from gardener.decisions import DecisionStore, drop_rejected, keys
+from gardener.frontmatter import apply_set_frontmatter, plan_frontmatter, spare_commented_tags
+from gardener.models import DriftConfig, Proposal
+from gardener.paths_guard import safe_path
+from gardener.vault import parse_note, scan_vault
+
+
+def fm(path, setv, expect=None):
+    return Proposal(f"fm:{path}", "set_frontmatter", path, "r", {"set": setv, "expect": expect or {k: None for k in setv}})
+
+
+def test_a_tag_list_that_cannot_be_cleaned_without_losing_something_is_left_alone():
+    note = parse_note("a.md", '---\ntags: ["C++", "C#", "c", "R&D", "node.js", "🔥"]\n---\nx\n')
+    assert plan_frontmatter([note], DriftConfig()) == []
+    tidy = plan_frontmatter([parse_note("b.md", '---\ntags: ["Foo Bar", "#foo-bar", baz_qux]\n---\nx\n')], DriftConfig())
+    assert tidy[0].payload["set"]["tags"] == ["foo-bar", "baz-qux"]        # case, spaces, # and duplicates lose nothing
+
+
+def test_a_comment_in_the_tags_block_is_never_thrown_away(tmp_path):
+    text = "---\ntags:\n  - Foo   # keep me\n---\nx\n"
+    (tmp_path / "a.md").write_text(text)
+    p = fm("a.md", {"tags": ["foo"]}, {"tags": ["Foo"]})
+    assert apply_set_frontmatter(str(tmp_path), p) == "skipped:comment_in_tags" and (tmp_path / "a.md").read_text() == text
+
+
+def test_a_git_repository_inside_the_vault_is_not_edited_and_does_not_break_snapshots(tmp_path):
+    v, g = tmp_path / "v", str(tmp_path / "snap.git")
+    (v / "proj").mkdir(parents=True); (v / "proj/n.md").write_text("theirs\n"); (v / "a.md").write_text("mine\n")
+    subprocess.run(["git", "init", "-q", str(v / "proj")], check=True)          # no commit yet: `git add` would fail on it
+    assert safe_path(str(v), "proj/n.md") is None and [n.path for n in scan_vault(str(v), [])] == ["a.md"]
+    assert not snapshot.snapshot_or_zip(g, str(v), "before batch 1").startswith("zip:")
+
+
+def test_listing_batches_of_a_repo_with_no_commit_is_empty(tmp_path):
+    g = tmp_path / "snap.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(g)], check=True)
+    assert undo.batches(str(g)) == []
+
+
+def test_a_move_never_edits_a_private_note_even_in_an_ignored_folder(tmp_path):
+    (tmp_path / "inbox").mkdir(); (tmp_path / "archive/Taxes").mkdir(parents=True)
+    (tmp_path / "inbox/x.md").write_text("x\n")
+    (tmp_path / "archive/Taxes/s.md").write_text("see [[ inbox/x]]\n")
+    move = Proposal("move:inbox/x.md", "move", "inbox/x.md", "r", {"to": "proj/x.md"})
+    assert apply_move(str(tmp_path), move, private=("archive/Taxes",)) == "skipped:linked_from_private"
+    assert (tmp_path / "inbox/x.md").exists() and (tmp_path / "archive/Taxes/s.md").read_text() == "see [[ inbox/x]]\n"
+
+
+def test_what_was_applied_is_not_applied_again_after_a_hand_revert_until_released(tmp_path):
+    st = DecisionStore(str(tmp_path / "s.db"))
+    done = fm("a.md", {"status": "current"}); done.status = "applied"
+    st.record([done])
+    assert drop_rejected([fm("a.md", {"status": "current"})], st.rejected()) == []
+    later = drop_rejected([fm("a.md", {"status": "current", "tags": ["x"]}, {"status": None, "tags": ["X"]})], st.rejected())
+    assert later[0].payload == {"set": {"tags": ["x"]}, "expect": {"tags": ["X"]}}    # only the settled key is held back
+    assert st.release("fm:a.md") and drop_rejected([done], st.rejected()) == [done]
+    st.close()
+
+
+def test_an_undone_tag_can_be_released_by_the_documented_scope(tmp_path):
+    st = DecisionStore(str(tmp_path / "s.db"))
+    p = Proposal("tag:a.md#ai", "add_tag", "a.md", "r", {"tag": "ai"}, status="applied")
+    st.record([p]); st.record_applying("b", [p]); st.record_undone("b", ["a.md"])
+    assert st.release("add_tag|tag:ai") == 2 and st.rejected() == set() and keys(p) == ["tag:a.md#ai"]
+    st.close()
+
+
+def test_a_note_that_is_gone_does_not_pass_its_history_to_a_new_one_of_the_same_name(tmp_path):
+    (tmp_path / "v/inbox").mkdir(parents=True); (tmp_path / "v/P").mkdir()
+    st = DecisionStore(str(tmp_path / "s.db"))
+    done = fm("inbox/Untitled.md", {"status": "current"}); done.status = "applied"
+    st.record([done])
+    st.record_applying("b", [Proposal("move:inbox/Untitled.md", "move", "inbox/Untitled.md", "r", {"to": "P/Untitled.md"})])
+    (tmp_path / "v/P/Untitled.md").write_text("x")
+    st.forget_gone(str(tmp_path / "v"))
+    assert drop_rejected([done], st.rejected()) == []                        # moved, not gone
+    (tmp_path / "v/P/Untitled.md").rename(tmp_path / "v/P/Real name.md")
+    st.forget_gone(str(tmp_path / "v"))
+    assert drop_rejected([done], st.rejected()) == [done]
+    st.close()
+
+
+def test_release_works_under_either_path_of_a_moved_note(tmp_path):
+    st = DecisionStore(str(tmp_path / "s.db"))
+    done = fm("P/x.md", {"status": "current"}); done.status = "applied"
+    st.record([done])
+    st.record_applying("b", [Proposal("move:inbox/x.md", "move", "inbox/x.md", "r", {"to": "P/x.md"})])
+    assert st.release("fm:inbox/x.md", dry_run=True) == 1 and st.release("fm:inbox/x.md") == 1 and st.rejected() == set()
+    st.close()
+
+
+def test_a_comment_in_tags_holds_back_only_the_tags(tmp_path):
+    (tmp_path / "a.md").write_text("---\ntags:\n  - Foo   # keep me\n---\nx\n")
+    p = spare_commented_tags(str(tmp_path), fm("a.md", {"status": "current", "tags": ["foo"]}, {"status": None, "tags": ["Foo"]}))
+    assert p.payload == {"set": {"status": "current"}, "expect": {"status": None}}
+    assert apply_set_frontmatter(str(tmp_path), p) == "applied" and "# keep me" in (tmp_path / "a.md").read_text()
+    assert spare_commented_tags(str(tmp_path), fm("a.md", {"tags": ["foo"]}, {"tags": ["Foo"]})) is None

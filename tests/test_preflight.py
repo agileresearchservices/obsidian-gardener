@@ -4,7 +4,6 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from gardener import preflight as pf
 from gardener.workflows import SLOW_QUEUE, WRITE_QUEUE, ReorgPlanWorkflow
-from gardener.workflows import ApprovalWorkflow
 
 
 def test_vault_and_paths(tmp_path):
@@ -47,7 +46,7 @@ async def test_temporal_reports_queues_with_and_without_workers():
     except Exception as e:
         pytest.skip(str(e))
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow]):
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow]):
             await asyncio.sleep(0.5)
             got = {c.name: c for c in await pf.check_temporal("x", [SLOW_QUEUE, WRITE_QUEUE], client=env.client)}
     assert got["temporal"].level == pf.OK
@@ -60,6 +59,6 @@ async def test_unreachable_server_fails_cleanly():
 
 
 def test_doctor_names_settings_that_no_longer_do_anything():
-    got = pf.check_config({"auto_calibrate": True, "reject_expired": False, "no_llm_folders": []})
-    assert got[0].level == pf.WARN and "auto_calibrate" in got[0].detail and "reject_expired" not in got[0].detail
-    assert pf.check_config({"reject_expired": False}) == []
+    got = pf.check_config({"auto_approve": ["move"], "slack_channel": "C1", "reject_expired": False, "no_llm_folders": []})
+    assert got[0].level == pf.WARN and "auto_approve" in got[0].detail and "slack_channel" in got[0].detail and "reject_expired" not in got[0].detail
+    assert pf.check_config({"actions": [], "min_confidence": {}, "automation": "off"}) == []

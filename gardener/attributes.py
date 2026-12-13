@@ -1,6 +1,6 @@
 """Custom Temporal search attributes, so the Web UI and `temporal workflow list` can filter runs by what Gardener did:
 
-    temporal workflow list --query 'GardenerOutcome="suppressed-floor"'
+    temporal workflow list --query 'GardenerOutcome="skipped"'
     temporal workflow list --query 'GardenerJob="links" AND GardenerAction="add_link"'
 
 They must be registered on the server BEFORE a workflow upserts them (an unregistered attribute fails the workflow task), so the

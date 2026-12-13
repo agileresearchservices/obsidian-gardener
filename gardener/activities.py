@@ -4,15 +4,15 @@ import contextlib, threading
 import asyncio, contextvars, functools, os, time, logging
 from pathlib import Path
 from temporalio import activity
-from .models import AutoRejectResult, DriftConfig, PropagationPlan, Proposal, ReorgInput
-from .settings import apply_settings, drift_config, load_settings
+from .models import DriftConfig, PropagationPlan, Proposal, ReorgInput
+from .settings import apply_settings, load_settings
 from .applier import apply_add_link, apply_move
-from .frontmatter import apply_set_frontmatter, plan_frontmatter
-from .tagging import apply_add_tag, apply_rename_tag, apply_write_taxonomy, parse_taxonomy, plan_tags
-from .decisions import DecisionStore, auto_reject_reason, drop_pending, drop_rejected, reason_kind, summary_text
-from . import digest, slack_notify
+from .frontmatter import apply_set_frontmatter, plan_frontmatter, spare_commented_tags
+from .tagging import apply_add_tag, apply_rename_tag, parse_taxonomy, plan_tags
+from .decisions import DecisionStore, drop_rejected, keys
 from .privacy import is_private, sendable_links
-from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, detect_changes, plan_propagation
+from .paths_guard import safe_path
+from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, change_hash, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
 from .snapshot import head_label, snapshot_or_zip, vault_lock
 from .planner import parse_never_move, parse_rules, plan_links, plan_reorg, validate
@@ -20,7 +20,7 @@ from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
 from .llm import (DEFAULT_MODEL, BatchHandle, apply_verdicts, batch_status, cancel_batch, fetch_batch_verdicts,
                   submit_link_batch, VerdictCache, merge, partition, remember)
-from .vault import scan_vault
+from .vault import parse_note, scan_vault
 
 log = logging.getLogger(__name__)
 
@@ -88,21 +88,20 @@ def resolve_input_activity(inp: ReorgInput) -> ReorgInput:
     return apply_settings(inp, load_settings(inp.home))
 
 
-def _skip_keys(state_path: str, approval_timeout_days: float) -> set[str]:
-    """Reject keys of proposals already rejected or still waiting in an approval: planners pass over them BEFORE their caps."""
+def _skip_keys(state_path: str) -> set[str]:
+    """Reject keys of proposals undone before, and of links recently judged out: planners pass over them BEFORE their caps."""
     if not state_path:
         return set()
     store = DecisionStore(state_path)
     try:
-        return store.rejected() | store.pending_keys(approval_timeout_days)
+        return store.rejected() | store.judged_out()
     finally:
         store.close()
 
 
 @activity.defn
 @offload
-def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig, sqlite_path: str = "", state_path: str = "",
-                        approval_timeout_days: float = 14.0) -> list[Proposal]:
+def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig, sqlite_path: str = "", state_path: str = "") -> list[Proposal]:
     """Read-only: triage loose notes into the folders the rules note allows. Evidence: links, tags and (when the
     local index has vectors) the folders of the most similar notes. Nothing leaves the machine."""
     root = Path(vault_path)
@@ -125,7 +124,7 @@ def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig, sqli
         cutoff = time.time() - cfg.reorg_quiet_minutes * 60
         skip |= {n.path for n in notes if (root / n.path).stat().st_mtime > cutoff}
     allowed = parse_rules(text)
-    props = plan_reorg(notes, cfg, allowed, neighbors=neighbors, never_move=parse_never_move(text), skip_paths=tuple(skip), skip=_skip_keys(state_path, approval_timeout_days))
+    props = plan_reorg(notes, cfg, allowed, neighbors=neighbors, never_move=parse_never_move(text), skip_paths=tuple(skip), skip=_skip_keys(state_path))
     return [p for p in props if validate(p, allowed)]
 
 
@@ -133,12 +132,12 @@ def plan_reorg_activity(vault_path: str, rules_note: str, cfg: DriftConfig, sqli
 @offload
 def plan_frontmatter_activity(vault_path: str, cfg: DriftConfig) -> list[Proposal]:
     """Read-only: proposes missing required keys (where a default exists) and tag normalization."""
-    return plan_frontmatter(scan_vault(vault_path, cfg.ignore_dirs), cfg)
+    return [kept for p in plan_frontmatter(scan_vault(vault_path, cfg.ignore_dirs), cfg) if (kept := spare_commented_tags(vault_path, p))]
 
 
 @activity.defn
 @offload
-def plan_tags_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str = "", state_path: str = "", approval_timeout_days: float = 14.0) -> list[Proposal]:
+def plan_tags_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str = "", state_path: str = "") -> list[Proposal]:
     """Read-only: proposes tags for notes that have few, learned from the vault's own tagged notes. Evidence: folder
     siblings, the tag named in the text, co-occurrence and (when the local index has vectors) the tags of the nearest
     notes. Nothing leaves the machine."""
@@ -153,7 +152,7 @@ def plan_tags_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str = "",
     neighbors = (lambda path: index.semantic(path, cfg.tag_neighbors)) if index is not None and index.vectors_enabled else None
     note = Path(vault_path) / cfg.tag_taxonomy_note
     taxonomy = parse_taxonomy(note.read_text(encoding="utf-8-sig", errors="replace")) if note.is_file() else None
-    return plan_tags(notes, cfg, neighbors=neighbors, taxonomy=taxonomy, skip=_skip_keys(state_path, approval_timeout_days))
+    return plan_tags(notes, cfg, neighbors=neighbors, taxonomy=taxonomy, skip=_skip_keys(state_path))
 
 
 # --- write-side activities: run ONLY on the control laptop's WRITE_QUEUE worker ---
@@ -180,9 +179,11 @@ def apply_batch_activity(vault_path: str, batch: list[Proposal]) -> dict[str, st
 
 @activity.defn
 @offload
-def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal]) -> dict[str, str]:
-    """"before" snapshot, the batch, "after" snapshot, all under the vault lock, so approvals decided together apply one
-    batch at a time and each batch can be undone by itself. A retry keeps the first attempt's "before"."""
+def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal],
+                                     state_path: str = "", private: list[str] | None = None) -> dict[str, str]:
+    """"before" snapshot, the batch, "after" snapshot, all under the vault lock, so runs that finish together apply one
+    batch at a time and each batch can be undone by itself. A retry keeps the first attempt's "before". What the batch is
+    about to change is written to the state DB first, so undoing it can remember exactly that."""
     wf = activity.info().workflow_id
     before, after = f"before batch {batch_number} [{wf}]", f"after batch {batch_number} [{wf}]"
     with heartbeating(), vault_lock(git_dir, stop_if_abandoned):
@@ -190,28 +191,68 @@ def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number
         if head_label(git_dir, vault_path) not in (before, after):
             snapshot_or_zip(git_dir, vault_path, before)
         try:
-            return _apply_batch(vault_path, batch)
+            if not state_path:
+                return _apply_batch(vault_path, batch, private)
+            store = DecisionStore(state_path)
+            try:
+                todo = drop_rejected(batch, store.rejected())   # checked under the lock: an undo may have happened since planning
+                left = {p.id for p in todo}
+                out = {p.id: "skipped:undone" for p in batch if p.id not in left}
+                store.record_applying(before, todo)
+                seen = _seen_hashes(vault_path, todo)
+                out.update(_apply_batch(vault_path, todo, private))
+                store.forget_applying(before, [k for p in todo if out[p.id].startswith("skipped") for k in keys(p)])
+                _keep_seen(state_path, vault_path, seen)
+                return out
+            finally:
+                store.close()
         finally:
             snapshot_or_zip(git_dir, vault_path, after)
 
 
-def _apply_batch(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
+def _hash_of(vault_path: str, rel: str) -> str:
+    path = safe_path(vault_path, rel)
+    if path is None or not path.is_file():
+        return ""
+    return change_hash(parse_note(rel, path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")))
+
+
+def _seen_hashes(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
+    return {p.target: _hash_of(vault_path, p.target) for p in batch if p.action == "add_addendum"}
+
+
+def _keep_seen(state_path: str, vault_path: str, before: dict[str, str]) -> None:
+    """Gardener's own addendum must not make its target look edited (the blank lines around it can change the hash). Only a note
+    whose last seen text was exactly the one just before the write is moved on: a person's pending edit stays pending."""
+    if not before:
+        return
+    store = ChangeStore(state_path)
+    try:
+        known = store.known()
+        store.mark_hashes({path: _hash_of(vault_path, path) for path, old in before.items() if old and known.get(path) == old})
+    finally:
+        store.close()
+
+
+def _apply_batch(vault_path: str, batch: list[Proposal], private: list[str] | None = None) -> dict[str, str]:
     """One result per proposal. A proposal that raises is reported and the rest of the batch still applies, so the batch
-    always gets its "after" snapshot and can be undone. Results reach Slack: only the error's type goes in them."""
+    always gets its "after" snapshot and can be undone. Only the error's type goes in the results."""
     out: dict[str, str] = {}
     for p in batch:
         heartbeat(p.id)
         try:
-            out[p.id] = _apply_one(vault_path, p)
+            out[p.id] = _apply_one(vault_path, p, private)
         except Exception as e:  # noqa: BLE001
             activity.logger.exception("applying %s failed", p.id)
             out[p.id] = f"skipped:error:{type(e).__name__}"
     return out
 
 
-def _apply_one(vault_path: str, p: Proposal) -> str:
-    appliers = {"move": apply_move, "add_link": apply_add_link, "set_frontmatter": apply_set_frontmatter, "add_tag": apply_add_tag,
-                "rename_tag": apply_rename_tag, "write_taxonomy": apply_write_taxonomy, "add_addendum": apply_add_addendum}
+def _apply_one(vault_path: str, p: Proposal, private: list[str] | None = None) -> str:
+    if p.action == "move":
+        return apply_move(vault_path, p, private=tuple(private or ()))
+    appliers = {"add_link": apply_add_link, "set_frontmatter": apply_set_frontmatter, "add_tag": apply_add_tag,
+                "rename_tag": apply_rename_tag, "add_addendum": apply_add_addendum}
     return appliers[p.action](vault_path, p) if p.action in appliers else "skipped:unsupported_action"
 
 
@@ -226,15 +267,14 @@ def settle_activity(vault_path: str, baseline: list[str], quiet_seconds: float) 
 @offload
 def plan_links_activity(vault_path: str, cfg: DriftConfig,
                               min_score: float | None, max_per_note: int, search_backend: str = "sqlite",
-                              sqlite_path: str = "", ollama_url: str = "", embed_model: str = "", state_path: str = "",
-                              approval_timeout_days: float = 14.0) -> list[Proposal]:
+                              sqlite_path: str = "", ollama_url: str = "", embed_model: str = "", state_path: str = "") -> list[Proposal]:
     """Read-only. Backend per `search_backend` (sqlite; "local" is a test double)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
     searcher = make_searcher(search_backend, notes, sqlite_path=sqlite_path,
                              embed=_embedder(ollama_url, embed_model))
     if min_score is None:  # each backend's own tuned default
         min_score = getattr(searcher, "default_min_score", 0.25)
-    return plan_links(notes, searcher, min_score, max_per_note, skip=_skip_keys(state_path, approval_timeout_days), cfg=cfg)
+    return plan_links(notes, searcher, min_score, max_per_note, skip=_skip_keys(state_path), cfg=cfg)
 
 
 def _embedder(ollama_url: str, model: str):
@@ -368,10 +408,12 @@ def mark_seen_activity(state_path: str, judged: dict[str, str]) -> None:
 
 @activity.defn
 @offload
-def filter_rejected_activity(state_path: str, proposals: list[Proposal]) -> list[Proposal]:
-    """Drop proposals the user already rejected (they are never proposed again)."""
+def filter_rejected_activity(state_path: str, proposals: list[Proposal], vault_path: str = "") -> list[Proposal]:
+    """Drop proposals already made or undone (they are not made again), after forgetting notes that are gone."""
     store = DecisionStore(state_path)
     try:
+        if vault_path:
+            store.forget_gone(vault_path)
         return drop_rejected(proposals, store.rejected())
     finally:
         store.close()
@@ -379,82 +421,18 @@ def filter_rejected_activity(state_path: str, proposals: list[Proposal]) -> list
 
 @activity.defn
 @offload
-def auto_reject_activity(state_path: str, cfg: DriftConfig, proposals: list[Proposal], floors: dict[str, float], learn_after: int,
-                         dry_run: bool = False) -> AutoRejectResult:
-    """Drop proposals below a confidence floor or matching a pattern the user keeps rejecting, before anyone is asked. They are
-    logged once as `suppressed` (not remembered as rejected: they come back if their score rises or the pattern is lifted).
-    `new` counts what was newly dropped, by action and kind of reason, for a count-only Slack line."""
+def record_skipped_activity(state_path: str, proposals: list[Proposal], reasons: list[str], nothing_written: bool) -> None:
     store = DecisionStore(state_path)
     try:
-        counts = store.scope_counts(cfg) if learn_after > 0 else {}
-        kept: list[Proposal] = []
-        dropped: list[tuple[Proposal, str]] = []
-        for p in proposals:
-            reason = auto_reject_reason(p, floors, counts, learn_after)
-            (dropped if reason else kept).append((p, reason) if reason else p)
-        new: dict[str, int] = {}
-        for p, reason in store.record_suppressed(dropped, "would_suppress" if dry_run else "suppressed"):
-            k = f"{p.action} ({reason_kind(reason)})"
-            new[k] = new.get(k, 0) + 1
-        if dry_run:                                          # dry-run: log the verdicts, drop nothing
-            return AutoRejectResult(proposals, new)
-        return AutoRejectResult(kept, new)
+        store.record_suppressed(list(zip(proposals, reasons)), "would_suppress" if nothing_written else "suppressed")
     finally:
         store.close()
 
 
 @activity.defn
 @offload
-def review_rejections_activity(home: str, vault_path: str, limit: int = 20) -> dict[str, int]:
-    """Annotate your rejections with a likely gap (opt-in: `review_rejections` in config.json). Runs where the Anthropic key is.
-    Returns counts by gap, never note names. Rejections touching private notes are skipped (never sent)."""
-    from . import review
-    conf = load_settings(home)
-    if not conf.get("review_rejections"):
-        return {}
-    cfg = drift_config(conf)
-    model = conf.get("llm_model") or review.DEFAULT_MODEL
-    max_chars = int(conf.get("review_max_chars", 700))
-    notes = scan_vault(vault_path, cfg.ignore_dirs)
-    by_path = {n.path: n for n in notes}
-    by_title = {n.title.lower(): n for n in notes}
-    store = DecisionStore(str(Path(home).expanduser() / "state.db"))
-    counts: dict[str, int] = {}
-    try:
-        client = _anthropic()
-        for r in store.unreviewed_rejections(limit):
-            link = next((s.split("link:", 1)[1] for s in r["scopes"] if "|link:" in s), "")
-            involved = review.reviewable(r["action"], r["target"], link, by_path, by_title, cfg)
-            if involved is None:
-                continue
-            detail = {"add_link": f"link to [[{link}]]", "add_tag": next((s.split("tag:", 1)[1] for s in r["scopes"] if "|tag:" in s), ""),
-                      "move": next((s.split("to:", 1)[1] for s in r["scopes"] if "|to:" in s), "")}.get(r["action"], "")
-            try:
-                msg = client.messages.create(**review.request_params(model, review.build_prompt(r["action"], r["confidence"], r["evidence"], detail, involved, max_chars)))
-                gap, why, suggestion = review.parse(msg)
-            except Exception as e:  # noqa: BLE001 - one failure leaves that rejection unreviewed for the next run
-                log.warning("review failed for one rejection (%s)", type(e).__name__)
-                continue
-            store.record_review(r["key"], gap, why, suggestion, model)
-            counts[gap] = counts.get(gap, 0) + 1
-        if counts and conf.get("slack_channel"):  # counts only: never a title, never the explanation
-            try:
-                sc = slack_notify.make_client()
-                msg_text, blocks = slack_notify.build_warning_message(
-                    "rejection review", f"reviewed {sum(counts.values())} rejection(s): " + ", ".join(f"{n} {g}" for g, n in sorted(counts.items()))
-                    + " (`gardener approve why <key>` shows the explanation)", "info")
-                sc.chat_postMessage(channel=slack_notify.resolve_channel(sc, conf["slack_channel"]), text=msg_text, blocks=blocks)
-            except Exception as e:  # noqa: BLE001
-                log.warning("review summary not posted (%s)", e)
-        return counts
-    finally:
-        store.close()
-
-
-@activity.defn
-@offload
-def log_would_auto_activity(state_path: str, proposals: list[Proposal]) -> int:
-    """Dry-run: record what auto-approve would have applied, so `approve log` shows it before anything is switched on."""
+def log_would_apply_activity(state_path: str, proposals: list[Proposal]) -> int:
+    """Nothing is being written: record what would have been applied, so `history log` shows it."""
     store = DecisionStore(state_path)
     try:
         return store.record_would_auto(proposals)
@@ -464,116 +442,20 @@ def log_would_auto_activity(state_path: str, proposals: list[Proposal]) -> int:
 
 @activity.defn
 @offload
-def weekly_summary_activity(home: str, days: int = 7) -> str:
-    """One count-only Slack line: what the automation did in the last `days`. Counts by action, never note names."""
-    conf = load_settings(home)
-    channel = conf.get("slack_channel", "")
-    store = DecisionStore(str(Path(home).expanduser() / "state.db"))
-    try:
-        text = summary_text(store.summary(time.time() - days * 86400), days)
-    finally:
-        store.close()
-    if channel and text:
-        try:
-            client = slack_notify.make_client()
-            msg, blocks = slack_notify.build_warning_message("weekly summary", text, "info")
-            client.chat_postMessage(channel=slack_notify.resolve_channel(client, channel), text=msg, blocks=blocks)
-        except Exception as e:  # noqa: BLE001
-            log.warning("weekly summary not posted (%s)", e)
-    return text
-
-
-@activity.defn
-@offload
-def filter_pending_activity(state_path: str, proposals: list[Proposal], max_age_days: float) -> list[Proposal]:
-    """Drop proposals that an earlier run still has waiting for approval (the schedule is no longer blocked by it)."""
+def record_applied_activity(state_path: str, proposals: list[Proposal]) -> None:
     store = DecisionStore(state_path)
     try:
-        return drop_pending(proposals, store.pending_keys(max_age_days))
+        store.record(proposals, activity.info().workflow_run_id)
     finally:
         store.close()
 
 
 @activity.defn
 @offload
-def register_pending_activity(state_path: str, proposals: list[Proposal], wf_id: str) -> None:
+def record_event_activity(state_path: str, text: str) -> None:
+    """Something went wrong that nobody is watching: keep it for `gardener status`."""
     store = DecisionStore(state_path)
     try:
-        store.add_pending(proposals, wf_id)
+        store.add_event(text)
     finally:
         store.close()
-
-
-@activity.defn
-@offload
-def clear_pending_activity(state_path: str, wf_id: str) -> None:
-    store = DecisionStore(state_path)
-    try:
-        store.clear_pending(wf_id)
-    finally:
-        store.close()
-
-
-@activity.defn
-@offload
-def record_decisions_activity(state_path: str, proposals: list[Proposal], auto_ids: list[str]) -> None:
-    store = DecisionStore(state_path)
-    try:
-        store.record(proposals, set(auto_ids), activity.info().workflow_run_id)
-    finally:
-        store.close()
-
-
-def _post_digest(cfg: DriftConfig, channel: str, pending: list[Proposal]) -> None:
-    client = slack_notify.make_client()
-    text, blocks = slack_notify.build_digest_message(pending, cfg)
-    ch = slack_notify.resolve_channel(client, channel)
-    resp = client.chat_postMessage(channel=ch, text=text, blocks=blocks)
-    if resp and resp.get("ts"):
-        slack_notify.remember_digest(client, resp.get("channel") or ch, resp["ts"], shown=slack_notify.digest_shown(pending, cfg))
-
-
-@activity.defn
-async def notify_proposals_activity(cfg: DriftConfig, channel: str, wf_id: str, proposals: list[Proposal]) -> bool:
-    """Post ONE Slack digest of everything waiting for review: this workflow's proposals plus those of every other open
-    approval workflow (titles and short reasons only; private folders summarised as a count), and mark the previous digest
-    superseded. Never fails the workflow: a Slack or Temporal outage must not block approvals, which stay available in the CLI."""
-    try:
-        pending = list(proposals)
-        try:
-            for others in (await asyncio.wait_for(digest.pending_by_wf(activity.client(), skip=wf_id), 30)).values():
-                pending += others
-        except Exception as e:  # noqa: BLE001 - at worst the digest lists only this workflow's proposals
-            log.warning("could not read the other open approvals (%s); digest shows this run only", e)
-        pending = list({p.id: p for p in pending}.values())
-        await asyncio.to_thread(_post_digest, cfg, channel, pending)
-        return True
-    except Exception as e:
-        log.warning("slack notification failed (%s); approve in the CLI instead", e)
-        return False
-
-
-@activity.defn
-@offload
-def notify_warning_activity(channel: str, wf_id: str, text: str, style: str = "warning") -> bool:
-    try:
-        client = slack_notify.make_client()
-        msg, blocks = slack_notify.build_warning_message(wf_id, text, style)
-        client.chat_postMessage(channel=slack_notify.resolve_channel(client, channel), text=msg, blocks=blocks)
-        return True
-    except Exception as e:
-        log.warning("slack notification failed (%s)", e)
-        return False
-
-
-@activity.defn
-@offload
-def notify_result_activity(channel: str, wf_id: str, results: dict[str, str], halted: str) -> bool:
-    try:
-        client = slack_notify.make_client()
-        text, blocks = slack_notify.build_result_message(wf_id, results, halted)
-        client.chat_postMessage(channel=slack_notify.resolve_channel(client, channel), text=text, blocks=blocks)
-        return True
-    except Exception as e:
-        log.warning("slack notification failed (%s)", e)
-        return False

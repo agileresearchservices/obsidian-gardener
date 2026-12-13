@@ -84,3 +84,17 @@ def test_a_note_a_private_note_links_to_by_path_is_not_moved(tmp_path):
 
 def test_tests_cannot_reach_the_real_gardener_home():
     assert paths.home() != Path.home() / ".gardener"
+
+
+def test_links_never_touch_private_notes():
+    from types import SimpleNamespace as NS
+    from gardener.models import Note
+    from gardener.planner import plan_links
+    cfg = DriftConfig(no_llm_folders=["Private"])
+    notes = [Note("A.md", "A", tags=["x"]), Note("B.md", "B", tags=["x"]), Note("Private/S.md", "S", tags=["x"])]
+
+    class S:
+        def related(self, n, limit=10):
+            return [NS(target=t.title, score=0.9, signals={"tags": 1}) for t in notes if t.title != n.title]
+    out = plan_links(notes, S(), cfg=cfg)
+    assert {p.id for p in out} == {"link:A.md->B", "link:B.md->A"}          # no link from or to the private note

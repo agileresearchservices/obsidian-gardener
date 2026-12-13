@@ -7,21 +7,20 @@ from gardener import schedule, service, snapshot
 
 def test_schedules_are_paused_skip_overlap_and_only_llm_ones_use_the_api():
     s = schedule.build_schedules("/v", "/h")
-    assert set(s) == {"gardener-propagate", "gardener-frontmatter", "gardener-links", "gardener-reorg", "gardener-tags", "gardener-summary", "gardener-review"}
+    assert set(s) == {"gardener-propagate", "gardener-frontmatter", "gardener-links", "gardener-reorg", "gardener-tags"}
     for sc in s.values():
         assert sc.state.paused is True and sc.policy.overlap == ScheduleOverlapPolicy.SKIP
         assert sc.action.task_queue == "gardener-slow"
-    s = {n: sc for n, sc in s.items() if n not in ("gardener-summary", "gardener-review")}          # these are not planning runs
     llm = {n for n, sc in s.items() if sc.action.args[0].llm_model}
     assert llm == {"gardener-propagate", "gardener-links"}
     assert s["gardener-propagate"].spec.intervals[0].every == timedelta(minutes=30)
-    assert all(sc.action.args[0].git_dir.endswith("snapshots.git") for sc in s.values())  # approved changes get a snapshot
+    assert all(sc.action.args[0].git_dir.endswith("snapshots.git") for sc in s.values())  # changes get a snapshot
 
 
 def test_launchd_plists_round_trip_and_use_absolute_paths(tmp_path):
     sp = service.specs(tmp_path, Path("/repo"), python="/repo/.venv/bin/python", temporal="/bin/temporal", vault="/v")
     assert "watcher" not in service.specs(tmp_path, Path("/repo"))          # no vault given: no watcher guessed
-    assert set(sp) == {"temporal", "worker", "slack-bot", "watcher", "keepawake", "ollama"}
+    assert set(sp) == {"temporal", "worker", "watcher", "keepawake", "ollama"}
     assert sp["ollama"]["ProgramArguments"][-1] == "serve"
     for name, spec in sp.items():
         back = plistlib.loads(plistlib.dumps(spec))
@@ -71,3 +70,26 @@ def test_every_activity_is_registered_on_a_worker():
     defined = {f for f in vars(activities).values() if callable(f) and hasattr(f, "__temporal_activity_definition")}
     registered = set(worker.READ) | set(worker.LLM) | set(worker.WRITE)
     assert defined and defined <= registered, sorted(f.__name__ for f in defined - registered)
+
+
+async def test_installing_schedules_removes_the_obsolete_ones(monkeypatch, capsys):
+    from temporalio.service import RPCError, RPCStatusCode
+    made, deleted = [], []
+
+    class Handle:
+        def __init__(self, name): self.name = name
+
+        async def delete(self):
+            if self.name == "gardener-review":
+                raise RPCError("gone", RPCStatusCode.NOT_FOUND, b"")
+            deleted.append(self.name)
+
+    class Client:
+        def get_schedule_handle(self, name): return Handle(name)
+        async def create_schedule(self, name, sched): made.append(name)
+
+    async def client(): return Client()
+    monkeypatch.setattr(schedule, "_client", client)
+    await schedule.install("/v", "/h")
+    assert deleted == ["gardener-summary"] and sorted(made) == sorted(schedule.PLANS)
+    assert "removed gardener-summary" in capsys.readouterr().out

@@ -1,8 +1,8 @@
-"""launchd services (macOS) so the Temporal dev server, the Gardener worker and the Slack bot survive a reboot.
+"""launchd services (macOS) so the Temporal dev server and the Gardener worker survive a reboot.
 
   python -m gardener.service plist [--only NAME]     print the plists (writes nothing)
   python -m gardener.service install [--only NAME]   write ~/Library/LaunchAgents/com.gardener.*.plist and load them
-                                                     (Temporal and the worker; add slack-bot, watcher, keepawake, ollama with --only)
+                                                     (Temporal and the worker; add watcher, keepawake, ollama with --only)
   python -m gardener.service uninstall | status
 
 Stop any copies started by hand first (Temporal holds port 7233, Ollama 11434). `ollama` runs `ollama serve` for the embeddings, so
@@ -25,7 +25,6 @@ def specs(home: Path, repo: Path = REPO, python: str | None = None, temporal: st
     cmds = {
         "temporal": ([tb, "server", "start-dev", "--db-filename", str(home / "temporal.db")], {}),
         "worker": ([py, "-m", "gardener.worker"], {"GARDENER_ROLE": "control"}),
-        "slack-bot": ([py, "-m", "gardener.slack_bot"], {}),
         "ollama": ([shutil.which("ollama") or "/usr/local/bin/ollama", "serve"], {}),  # embeddings for the search index
         # -s: stay awake while on AC power (schedules only fire while the Mac is awake)
         "keepawake": (["/usr/bin/caffeinate", "-s"], {}),
@@ -93,7 +92,7 @@ def status(names: list[str]) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["plist", "install", "uninstall", "status"])
-    ap.add_argument("--only", action="append", choices=["temporal", "worker", "slack-bot", "watcher", "keepawake", "ollama"])
+    ap.add_argument("--only", action="append", choices=["temporal", "worker", "watcher", "keepawake", "ollama"])
     ap.add_argument("--home", default=HOME)
     ap.add_argument("--vault", default="", help="vault the watcher service watches (required for the watcher)")
     ap.add_argument("--rules-note", default="Folder Rules.md", help="the reorg rules note (the watcher never counts it as a loose note)")
@@ -102,7 +101,7 @@ def main(argv: list[str]) -> int:
         print("`gardener service` uses macOS launchd. Elsewhere, run `gardener up` under your own service manager.", file=sys.stderr)
         return 2
     home = Path(a.home).expanduser()
-    every = ["temporal", "worker", "slack-bot", "watcher", "keepawake", "ollama"]
+    every = ["temporal", "worker", "watcher", "keepawake", "ollama"]
     # installing adds only what every setup needs; the rest is opt-in with --only. Removing and status cover everything.
     names = a.only or (every if a.cmd in ("uninstall", "status") else ["temporal", "worker"])
     if "watcher" in names and not a.vault and a.cmd in ("plist", "install"):

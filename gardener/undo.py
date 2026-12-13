@@ -6,13 +6,16 @@
 
 <sha> is an "after batch N" snapshot (see --list). The batch's changes are reversed file by file against the "before batch N" snapshot
 that precedes it: a file is restored only if it is still exactly as the batch left it, so anything you edited since is left alone
-and reported. A moved note and its old place count as one: both go back or neither does, and links follow the note. A snapshot is taken first, so the undo itself can be undone."""
+and reported. A moved note and its old place count as one: both go back or neither does, and links follow the note. A snapshot is taken first, so the undo itself can be undone.
+What is reversed is remembered and never proposed again (`gardener history release` forgets that)."""
 from __future__ import annotations
 import argparse, subprocess, sys
 from pathlib import Path, PurePosixPath
-from .applier import relink, rewrite_links
+from .applier import public, relink, rewrite_links
+from .decisions import DecisionStore
 from .paths_guard import safe_path
 from .rawio import SkipFile, decode, encode, write_atomic
+from .settings import load_settings
 from .snapshot import snapshot_or_zip, vault_lock
 from .paths import HOME, vault_arg
 
@@ -31,7 +34,10 @@ def batches(git_dir: str, limit: int = 10) -> list[tuple[str, str, str]]:
     leave a repeat of a label, or a before/after pair with nothing between them: neither is a batch to undo."""
     if not (Path(git_dir) / "HEAD").exists():
         return []   # nothing has been applied yet: there is no snapshot repo
-    out = _git(git_dir, "log", "--format=%H%x09%aI%x09%s%x09%T", "-n", "400")
+    try:
+        out = _git(git_dir, "log", "--format=%H%x09%aI%x09%s%x09%T", "-n", "400")
+    except subprocess.CalledProcessError:
+        return []   # a repo with no commit yet (every snapshot so far fell back to a zip)
     rows = [tuple(line.split("\t")) for line in str(out).splitlines()]
     return [(sha, when, label) for i, (sha, when, label, tree) in enumerate(rows)
             if label.startswith("after batch") and (i + 1 == len(rows) or (rows[i + 1][2] != label and rows[i + 1][3] != tree))][:limit]
@@ -74,7 +80,7 @@ def _keep_links(data: bytes, stayed: list[tuple[str, str]]) -> bytes:
     return data if text == tf.text else encode(tf, text)
 
 
-def undo(vault: str, git_dir: str, sha: str, apply: bool = False) -> list[str]:
+def undo(vault: str, git_dir: str, sha: str, apply: bool = False, state_path: str = "", private: tuple[str, ...] = ()) -> list[str]:
     """Report (and with apply=True perform) the reversal. Returns one line per file or move."""
     if not apply:
         return _undo(vault, git_dir, sha, apply)
@@ -86,10 +92,10 @@ def undo(vault: str, git_dir: str, sha: str, apply: bool = False) -> list[str]:
             print("waiting for an apply in progress to finish...", flush=True)
 
     with vault_lock(git_dir, waiting):   # never while a batch is being applied
-        return _undo(vault, git_dir, sha, apply)
+        return _undo(vault, git_dir, sha, apply, state_path, private)
 
 
-def _undo(vault: str, git_dir: str, sha: str, apply: bool) -> list[str]:
+def _undo(vault: str, git_dir: str, sha: str, apply: bool, state_path: str = "", private: tuple[str, ...] = ()) -> list[str]:
     sha = str(_git(git_dir, "rev-parse", sha))
     before, after = _pair(git_dir, sha)
     root = Path(vault).resolve()
@@ -141,9 +147,17 @@ def _undo(vault: str, git_dir: str, sha: str, apply: bool) -> list[str]:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 write_atomic(dest, data)
         notes = [m for m in root.rglob("*.md") if not {".obsidian", ".git", ".trash"} & set(m.relative_to(root).parts)]
+        notes = [m for m in public(root, notes, private) if safe_path(vault, m.relative_to(root).as_posix()) is not None]
         for old, new in back:   # links in notes edited or written since the batch follow the note back too
             relink(root, new, old, notes)
         snapshot_or_zip(git_dir, vault, f"after undo of {after[:10]}")
+        if state_path:   # still under the lock, so a run waiting to apply sees it and does not redo what was just undone
+            store = DecisionStore(state_path)
+            try:
+                if not store.record_undone(_subject(git_dir, before), [path for path, _ in plan]):
+                    lines.append("note: there is no record of what this batch was (applied by an earlier version), so it may be applied again")
+            finally:
+                store.close()
     return lines
 
 
@@ -168,7 +182,8 @@ def main(argv: list[str]) -> None:
     if not a.vault:
         ap.error("no vault configured: run `gardener init --vault <path to your vault>`, or pass --vault")
     try:
-        lines = undo(str(Path(a.vault).expanduser()), git_dir, a.sha, a.apply)
+        lines = undo(str(Path(a.vault).expanduser()), git_dir, a.sha, a.apply, str(Path(a.home).expanduser() / "state.db"),
+                     tuple(load_settings(a.home).get("no_llm_folders", [])))
     except ValueError as e:
         sys.exit(str(e))
     except subprocess.CalledProcessError:

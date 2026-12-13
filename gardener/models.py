@@ -1,5 +1,5 @@
 """Shared data model. Everything the agent wants to change is a Proposal;
-nothing is written to the vault except approved Proposals."""
+nothing is written to the vault except Proposals that pass the rule in decisions.py."""
 from __future__ import annotations
 from dataclasses import dataclass, field
 from .paths import HOME
@@ -24,8 +24,8 @@ class Proposal:
     reason: str  # one line, required
     payload: dict = field(default_factory=dict)
     confidence: float = 1.0
-    status: str = "pending"  # pending | approved | rejected | applied
-    evidence: dict = field(default_factory=dict)  # the numbers behind the proposal (signals, score, shares): never note text; shown by `approve why`
+    status: str = "pending"  # pending | approved (to be applied) | applied | would_apply | skipped | deferred
+    evidence: dict = field(default_factory=dict)  # the numbers behind the proposal (signals, score, shares): never note text; shown by `history why`
 
 
 @dataclass
@@ -43,7 +43,6 @@ class DriftConfig:
     reorg_hub_backlinks: int = 3  # reorg: a loose root note linked from this many notes is a hub and stays put
     reorg_quiet_minutes: int = 0  # reorg: skip notes edited more recently than this (set ~10 in config.json to dodge autosave)
     reorg_neighbors: int = 8  # reorg: how many nearest notes (embedding index) vote for a folder
-    digest_high_confidence: float = 0.8  # Slack digest: bulk kinds at or above this confidence go in the "approve all high-confidence" button
     tag_min_tags: int = 2  # tags mode: only notes with fewer tags than this get proposals
     tag_min_uses: int = 3  # tags mode: a tag is vocabulary once this many notes use it
     tag_min_confidence: float = 0.6  # tags mode: combined score of the agreeing signals (at least two are always required)
@@ -51,18 +50,10 @@ class DriftConfig:
     link_max_proposals: int = 30  # links mode: at most this many per run, most confident first (the rest come later)
     tag_max_notes: int = 25  # tags mode: at most this many notes per run, most confident first (a backlog drains over runs)
     tag_neighbors: int = 8  # tags mode: how many nearest notes (embedding index) vote for a tag
-    tag_new_min_notes: int = 3  # tags mode: a word in this many note titles may become a new tag
-    tag_max_new_tags: int = 5  # tags mode: at most this many new tags per run
     tag_max_renames: int = 100  # tags mode: at most this many rename_tag proposals per run
     system_notes: list[str] = field(default_factory=lambda: ["Folder Rules.md", "Tag Taxonomy.md"])  # Gardener's own notes: never proposed for frontmatter changes
     tag_taxonomy_note: str = "Tag Taxonomy.md"  # tags mode: optional note at the vault root: canonical tags, aliases, never-use tags
     tag_blocklist: list[str] = field(default_factory=list)  # tags mode: never proposed
-
-
-@dataclass
-class AutoRejectResult:
-    kept: list[Proposal]
-    new: dict[str, int] = field(default_factory=dict)  # newly dropped, counted by "<action> (<below floor|learned>)": counts only, safe for Slack
 
 
 @dataclass
@@ -78,8 +69,7 @@ class ReorgInput:
     vault_path: str
     rules_note: str = "Folder Rules.md"
     config: DriftConfig | None = None
-    approval_timeout_days: int = 14
-    git_dir: str = ""  # set to also apply approved moves in batches
+    git_dir: str = ""  # where snapshots go; "" = plan only, nothing is written (--preview)
     batch_size: int = 5
     mode: str = "reorg"  # reorg | links | frontmatter | propagate | tags
     min_score: float | None = None  # None = the search backend's default (sqlite 0.45)
@@ -93,16 +83,11 @@ class ReorgInput:
     batch_max_wait_hours: int = 25  # batches expire after 24h; give up (keep heuristics) shortly after
     llm_min_value: int = 4
     state_path: str = ""  # durable state DB outside the vault: propagation baseline, rejected proposals, decision log ("" = none)
-    slack_channel: str = ""  # channel id, or a member id (U...) for a DM; "" = no Slack notifications (tokens come from the environment, never from here)
     search_attributes: bool = False  # True: tag runs with GardenerJob/GardenerAction/GardenerOutcome (the worker registers them first)
-    automation: str = "on"  # "on" | "dry-run" (log what auto-approve/auto-reject would do, act on nothing) | "off" (all automation disabled)
-    auto_spot_check_percent: int = 10  # this share of otherwise auto-approvable proposals still goes to a human, to keep measuring precision
-    auto_max_per_run: int = 20  # most proposals one planning run may auto-approve per action; the rest wait for a human
-    auto_reject_below: dict[str, float] = field(default_factory=dict)  # per-action confidence floors: below it a proposal is dropped before anyone is asked (not remembered as rejected)
-    auto_reject_learn_after: int = 0  # >0: a pattern (folder/tag/link/destination) rejected this many times and never approved stops being proposed
-    reject_expired: bool = False  # no longer settable; kept so approvals recorded with it still replay
-    auto_approve_min_confidence: dict[str, float] = field(default_factory=dict)  # per-action floors for auto_approve (decisions.AUTO_FLOOR holds the defaults)
-    auto_approve: list[str] = field(default_factory=list)  # action names approved without asking; only decisions.AUTO_SAFE ones are honoured, each above its confidence floor
+    automation: str = "on"  # "on" | "off" (plan and log what would be applied, write nothing)
+    auto_max_per_run: int = 20  # most proposals one planning run applies per action; the rest wait for a later run
+    actions: list[str] = field(default_factory=lambda: ["set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum"])
+    min_confidence: dict[str, float] = field(default_factory=dict)  # per-action floors (decisions.FLOORS holds the defaults)
     sync_check: bool = True  # False for a vault that is not on iCloud/Dropbox: skip the quiet-period wait between batches (a conflict-copy check still runs)
     propagate_quiet_minutes: int = 10  # propagate mode: skip notes edited more recently than this (autosave)
     propagate_max_notes: int = 20  # propagate mode: at most this many changed notes (API calls) per run

@@ -28,7 +28,9 @@ def test_undo_on_a_fresh_install_says_there_is_nothing(fresh, capsys):
 
 def test_temporal_down_is_a_message(fresh, monkeypatch, capsys):
     monkeypatch.setenv("TEMPORAL_ADDRESS", "127.0.0.1:1")
-    assert cli.main(["approve", "list"]) == 1
+    assert cli.main(["status"]) == 1
+    assert "gardener up" in capsys.readouterr().out
+    assert cli.main(["schedule", "list"]) == 1
     assert "gardener up" in capsys.readouterr().err
 
 
@@ -58,9 +60,11 @@ def test_a_run_says_why_it_found_nothing(tmp_path):
     assert "gardener init --create-rules" in say("reorg")
     assert "fewer than 2 tags" in say("tags")
     assert "--include-existing" in say("propagate")
-    p = Proposal("tag:a.md#x", "add_tag", "a.md", "r", {"tag": "x"}, status="pending")
-    out = outcome(ReorgInput(str(tmp_path), mode="tags"), [p])
-    assert "1 proposal(s) waiting: 1 add_tag" in out and "nothing to propose" not in out
+    mk = lambda i, status: Proposal(f"tag:{i}.md#x", "add_tag", f"{i}.md", "r", {"tag": "x"}, status=status)
+    out = outcome(ReorgInput(str(tmp_path), mode="tags"), [mk(1, "applied"), mk(2, "skipped"), mk(3, "deferred")])
+    assert "applied: 1 add_tag" in out and "skipped" in out and "left for a later run: 1 add_tag" in out and "gardener undo --list" in out
+    out = outcome(ReorgInput(str(tmp_path), mode="tags"), [mk(1, "would_apply")])
+    assert "would apply (nothing was written): 1 add_tag" in out and "gardener undo" not in out and "nothing to do" not in out
 
 
 def test_links_are_capped_per_run():
