@@ -115,5 +115,5 @@ rather not.
 
 ## More
 [docs/reference.md](docs/reference.md) (every setting and command) · [docs/architecture.md](docs/architecture.md) (how it works) ·
-[docs/operations.md](docs/operations.md) (upgrade, rollback, releases) · [docs/roadmap.md](docs/roadmap.md) · [CHANGELOG.md](CHANGELOG.md) · [AGENTS.md](AGENTS.md) (for coding agents) ·
+[docs/operations.md](docs/operations.md) (upgrade, rollback, releases) · [CHANGELOG.md](CHANGELOG.md) · [AGENTS.md](AGENTS.md) (for coding agents) ·
 [SECURITY.md](SECURITY.md) (what leaves your machine) · [CONTRIBUTING.md](CONTRIBUTING.md) · MIT licensed.
