@@ -79,7 +79,7 @@ def test_installs_the_clone_it_was_run_from_with_a_supported_python(box):
 def test_piped_from_curl_it_installs_from_github(box):
     r = box(piped=True)
     assert r.returncode == 0, r.stderr
-    assert "git+https://github.com/agileresearchservices/obsidian-gardener@main" in box.calls()
+    assert "git+https://github.com/agileresearchservices/obsidian-gardener@v0.1.0" in box.calls()
 
 
 def test_running_again_changes_nothing(box, tmp_path):
