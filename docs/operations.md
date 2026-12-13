@@ -38,6 +38,12 @@ fail to replay. New `Proposal` fields need defaults.
 `~/.gardener/` (or `GARDENER_HOME`): `config.json`, `state.db` (what was done, skipped and undone), the search index, `snapshots.git`, and `logs/` for services.
 Your vault is wherever `config.json` points; Gardener's own data is never stored inside it.
 
+## The web page
+`gardener ui` (or the `ui` service, `logs/ui.log`) serves http://127.0.0.1:8765; `--port` picks another. It listens on 127.0.0.1 only,
+refuses requests addressed to any other host name (so a web page cannot reach it through DNS rebinding), accepts only GET, and opens the
+index and `state.db` read-only. It does not log requests, so search terms are not written anywhere. It shows private notes, so do not
+expose the port (an SSH tunnel or a reverse proxy) without adding sign-in.
+
 ## Releasing (maintainers)
 1. In a PR: if the Temporal CLI has a newer release, update its version and both checksums at the top of `install.sh` (from that release's
    `checksums.txt`). Set `version` in `pyproject.toml` and add the `## [X.Y.Z] - date` section to `CHANGELOG.md`. Check them with `python scripts/release_check.py vX.Y.Z`; the tag run checks them again.

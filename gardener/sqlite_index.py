@@ -48,14 +48,22 @@ def _fts_quote(term: str) -> str:
 
 
 class SqliteIndex:
-    def __init__(self, path: str, embed: Embedder | None = None) -> None:
-        self.db = sqlite3.connect(path, timeout=30)  # wait for a competing writer instead of failing after the default 5 s
-        self.db.execute("pragma journal_mode=wal")      # readers (planners) never block the indexer, or the other way round
+    def __init__(self, path: str, embed: Embedder | None = None, readonly: bool = False) -> None:
+        """`readonly`: open an existing index for queries only (the web UI), never creating or changing anything in it."""
+        if readonly:
+            self.db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+        else:
+            self.db = sqlite3.connect(path, timeout=30)  # wait for a competing writer instead of failing after the default 5 s
+            self.db.execute("pragma journal_mode=wal")      # readers (planners) never block the indexer, or the other way round
         self.embed_failed = 0                           # notes whose embedding failed in this run (Ollama down)
         self.embed = embed
         self.has_vec = self._load_vec()
         self.dim: int | None = None
-        self._init_schema()
+        if readonly:
+            row = self.db.execute("select v from meta where k='dim'").fetchone()
+            self.dim = int(row[0]) if row and self.has_vec else None
+        else:
+            self._init_schema()
 
     def _load_vec(self) -> bool:
         try:

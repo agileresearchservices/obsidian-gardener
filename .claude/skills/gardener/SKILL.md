@@ -7,7 +7,7 @@ description: Help someone install and run Obsidian Gardener on their vault (set 
 Gardener changes notes by itself, by rule. Anything that makes it run for real changes the user's vault, so that is their call.
 
 ## Safe to run (read-only, or only on a throwaway vault)
-- `gardener --version`, `gardener doctor`, `gardener status`
+- `gardener --version`, `gardener doctor`, `gardener status`, `gardener ui` (a local read-only page; it shows private notes too, so mention that before screen sharing)
 - `gardener demo --offline` (builds its own sample vault and deletes it; without `--offline` it sends the made-up sample notes to Claude)
 - `gardener history log`, `gardener history why <id or note>`, `gardener history skipped`, `gardener undo --list`
 - `gardener run tags|frontmatter|reorg|links --preview` (writes nothing to the vault; needs `gardener up` running). Without `--llm` it calls no API.

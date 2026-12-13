@@ -37,6 +37,8 @@ Scheduled, encrypted backups of the vault, the snapshot history and Temporal's d
 tested restore. Useful for a local install too.
 
 ## Ideas for later
+- Actions in the web UI (pause a schedule, undo a batch, run a preview); it is read-only for now.
+- When Ollama is down, indexing logs one warning per note, naming it; one line with a count would be quieter and name no notes.
 - A `model` setting in `config.json`, so scheduled runs can use a model other than the default.
 - `schedule install` should test Claude as the services will: today an `ANTHROPIC_API_KEY` set only in your shell turns on jobs the
   services cannot run.
