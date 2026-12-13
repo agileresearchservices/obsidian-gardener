@@ -65,8 +65,8 @@ def build_input(a: argparse.Namespace) -> ReorgInput:
 async def main(argv: list[str]) -> int:
     ap = make_parser()
     a = ap.parse_args(argv)
-    uses_llm = bool(a.llm) or a.mode == "propagate"
-    if a.mode == "propagate" and not a.llm:
+    uses_llm = bool(a.llm) or a.mode in ("links", "propagate")   # neither can change anything without Claude
+    if uses_llm and not a.llm:
         a.llm = DEFAULT_MODEL
     inp = build_input(a)
     if not a.skip_preflight:
