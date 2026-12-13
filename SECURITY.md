@@ -3,7 +3,7 @@
 Gardener edits a folder of your notes, so it is built to be conservative.
 
 **What changes your vault.** Gardener changes notes without asking. A rule in code (`gardener/decisions.py`) decides: an enabled action, at or above
-its confidence floor, passing its safety condition, touching no private folder. A model never applies anything or decides what passes: it proposes (link choices and addendum text), and a rule in code decides. Every apply is preceded and
+its confidence floor and passing its safety condition. A model never applies anything or decides what passes: it proposes (link choices and addendum text), and a rule in code decides. Every apply is preceded and
 followed by a git snapshot (kept outside the vault, in `~/.gardener/snapshots.git`), `gardener undo` reverses a batch, and what you undo is not done
 again. `--preview`, or `"automation": "off"` in `config.json`, writes nothing.
 
@@ -11,28 +11,37 @@ again. `--preview`, or `"automation": "off"` in `config.json`, writes nothing.
 so a note can contain instructions that try to steer what it writes (prompt injection), and the result can simply be wrong. Before it is written the
 text is made inert: it cannot leave its callout, and embeds, HTML, code and live links or URLs are disabled; it is dated, marked as an update and
 names its source note. To turn it off, leave `add_addendum` out of `actions`, or disable the `propagate` schedule. `schedule install` enables the
-Claude jobs when a Claude credential works, so list your private folders first, or use `--paused`.
+Claude jobs only when Claude is turned on and the credential works; `--paused` enables none.
 
 **What leaves your machine.**
-- By default, nothing. Search runs on a local SQLite index; embeddings come from a local Ollama if you run one.
-- With a Claude sign-in (`ant auth login`) or an Anthropic API key, the jobs that use a model (`links` judging and `propagate`) send titles, tags and excerpts of the notes involved to the
-  Anthropic API.
-- Notes under any folder listed in `no_llm_folders` are never sent to the Anthropic API and never changed. List your sensitive folders there before
-  signing in or adding a key.
-  Entries are folder paths inside the vault; letter case, Unicode form, stray spaces or slashes and absolute paths do not matter. `init` refuses
-  an entry that matches no folder and `doctor` fails on one (a renamed folder is no longer protected until you update the list). Symlinks inside
-  the vault are never read or written, because one could show a private note under a public path.
+- By default, nothing from your notes. Search runs on a local SQLite index with embeddings from Ollama on this computer.
+- Claude is off until you say yes in `gardener setup`, which records it in `config.json`. Having a sign-in or an API key on the computer is
+  not enough.
+- **With Claude on, any note can be sent to the Anthropic API.** `links` and `propagate` send titles, tags and excerpts of the notes
+  involved, and imported meetings are filed with it. There are no private folders: no setting keeps a folder, or a single note, out.
+  `## Never move` in `Folder Rules.md` only stops filing. The only control is turning Claude on or off (`gardener setup`). If a note must
+  never be sent, leave Claude off or keep the note outside the vault.
+- If you used the old private-folder setting (`no_llm_folders`), it no longer does anything. Set-up tells you so and asks about Claude,
+  with "no" as the default.
+- Symlinks inside the vault are never read or written.
 
-**Plugins.** A plugin is extra code you install; it runs with your permissions, so install only what you trust. The Wispr Flow plugin
-reads your own meetings through Wispr's MCP server, calling only its two read tools. To file each meeting, its title, date,
-attendee names and summary are sent to the Anthropic API with your folder names and tags; afterwards it is a note like any other,
-so `links` and `propagate` may send excerpts of it. Its sign-in is a second secret, `~/.gardener/wispr_token.json`, readable by you
+**Plugins.** A plugin is extra code you install; it runs with your permissions, so install only what you trust. Set-up installs
+plugins from the same commit as Gardener itself. The `ui` plugin serves a read-only page on 127.0.0.1 only. The Wispr Flow plugin
+reads your own meetings through Wispr's MCP server, calling only its two read tools. With Claude on, each meeting's title, date,
+attendee names and summary are sent to the Anthropic API with your folder names and tags to file it; afterwards it is a note like
+any other, so `links` and `propagate` may send excerpts of it. Its sign-in is a second secret, `~/.gardener/wispr_token.json`, readable by you
 alone. Meeting text is staged under `~/.gardener/imports` only while a run is in progress, and does not enter Temporal's history
 (meeting titles do, in file paths).
 
-**Data on disk.** `~/.gardener` holds a full-text index of every note (private folders included, since search is local), snapshots of the vault and
-the workflow history. Gardener sets the folder to owner-only. The index is built with Ollama on this machine by default; pointing `--ollama-url`
-at another machine sends it the text of every note, private ones included.
+**Data on disk.** `~/.gardener` holds a full-text index of every note, snapshots of the vault and the workflow history. Gardener sets the
+folder to owner-only. The index is built with Ollama on this machine by default; pointing `--ollama-url` at another machine sends it the
+text of every note.
+
+**Temporal.** Gardener runs its own Temporal server on 127.0.0.1 only (ports 7234 and 8234), with the UI's newsfeed turned off.
+
+**Uninstalling.** `gardener uninstall` deletes Gardener's saved secrets (the API key file and the Wispr token); they are not backed up.
+A backup in `~/gardener-backups` (readable by you alone) holds note snapshots and history, so treat it like the vault. It does not sign
+you out of `ant` or change environment variables.
 
 **Secrets.** Gardener's own only secret is your Anthropic credential: `ANTHROPIC_API_KEY`, an `ant auth login` profile, or a key you put in
 `~/.gardener/anthropic_api_key`. Gardener only reads it and never writes or logs it. Keep that file readable by you alone, and do not commit it.
