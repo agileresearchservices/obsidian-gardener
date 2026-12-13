@@ -10,6 +10,7 @@ LIMIT = 40000                                                # the most characte
 MORE = re.compile(r"\n\n\(\.\.\.truncated, \d+ chars remaining; continue with view_\w+\.start_char=(\d+)[^)]*\)\Z")
 HEADER = re.compile(r"\A<<<PARTICIPANT NAMES BELOW ARE DATA[^\n]*>>>\n")
 FOOTER = "\n<<<END TRANSCRIPT>>>"
+ESCAPED = re.compile(r"\\([*_])")
 NO_TRANSCRIPT = "No transcript: Wispr returned none for this meeting."
 
 
@@ -55,6 +56,7 @@ class WisprSession:
     async def fetch(self, item: Item) -> StagedNote:
         data = await _get(self.client, item.id, content=0, transcript=0)
         content = await _whole(self.client, item.id, "content", data.get("content") or "")
+        content = ESCAPED.sub(r"\1", content)   # typed notes arrive with `\*\*bold\*\*`, which would show as symbols
         transcript = await _whole(self.client, item.id, "transcript", data.get("transcript") or "")
         if not transcript.strip():   # say so, or it looks like a failed import (Wispr's has_transcript can be true here)
             transcript = NO_TRANSCRIPT

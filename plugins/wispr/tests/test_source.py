@@ -92,3 +92,8 @@ async def test_an_offset_that_does_not_advance_is_an_error(monkeypatch):
 def test_loading_the_plugin_does_not_load_mcp():
     code = "import sys, gardener_wispr; assert gardener_wispr.plugin.sources['wispr']; assert 'mcp' not in sys.modules"
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+async def test_escaped_bold_from_typed_notes_is_restored(monkeypatch):
+    async with opened(monkeypatch, fake_server("\\*\\*Plan\\*\\* and \\_one\\_", "", [])) as s:
+        assert "**Plan** and _one_" in (await s.fetch(Item("m1", "Planning"))).body
