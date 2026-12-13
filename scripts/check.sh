@@ -16,7 +16,15 @@ report() { gh api "repos/$repo/statuses/$sha" --silent -f state="$1" -f context=
 
 scan="ruff and pytest"
 report pending "running on a local machine"
-if "$python" -m ruff check gardener tests scripts && "$python" -m pytest -q; then
+plugin_tests() {   # only where the plugin is installed: the core checks never need its dependencies
+    if "$python" -c "import gardener_wispr" 2>/dev/null; then
+        "$python" -m pytest -q plugins/wispr/tests
+    else
+        echo "note: the wispr plugin is not installed, so its tests were skipped (pip install --no-deps -e plugins/wispr mcp==2.3.0)" >&2
+    fi
+}
+
+if "$python" -m ruff check gardener tests scripts plugins && "$python" -m pytest -q && plugin_tests; then
     if command -v gitleaks >/dev/null; then
         gitleaks git --redact --log-opts="origin/main..HEAD" . || { report failure "secret scan failed (local)"; exit 1; }
         scan="ruff, pytest and secret scan"

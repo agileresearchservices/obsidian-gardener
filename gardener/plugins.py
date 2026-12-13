@@ -26,6 +26,7 @@ class Plugin:
     commands: dict[str, Callable] = field(default_factory=dict)     # name -> main(argv), run as `gardener <name> ...`
     schedules: dict[str, Callable] = field(default_factory=dict)    # id -> build(vault, home, paused) -> temporalio Schedule
     checks: Callable | None = None                                  # checks(home) -> list[preflight.Check]
+    sources: dict = field(default_factory=dict)                     # name -> importing.Source
 
 
 def installed() -> dict:
