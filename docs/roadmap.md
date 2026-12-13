@@ -7,7 +7,9 @@ Retrieve the passages that bear on a question with the existing keyword and mean
 
 - **Passages, not notes.** Search returns one path and a short snippet per note, and the index keeps chunk vectors but not chunk text.
   Store the text with each chunk (existing indexes need one rebuild) and return the best few chunks, at most two or three per note.
-- **Every note is retrievable**, so any passage may be sent to the model.
+- **Private folders are filtered in retrieval** (unless item 4 lifts the restriction), before anything is assembled for a model, with the same
+  check as `gardener query --redact`. A test must show that no private path, title or text reaches the request. A public note can still *mention*
+  a private one by name; decide whether to blank those links.
 - **Every answer names its sources**, and says so when the notes do not answer the question.
 - **Measure retrieval first:** a short list of real questions with the notes that should be found, run without any model.
 - The index is only as fresh as the last job run; show its age.
@@ -37,7 +39,7 @@ Proposals to confirm before any code.
 | Follow-up questions | "What about the second one?" searches badly. First try searching with the previous question added; add a cheap rewrite call only if that is not enough. |
 | Citations | Send passages as documents with the API's citations turned on, so sources come from the API rather than from the model's prose. |
 | Memory | None at first beyond the session: the vault is the long-term memory. If preferences should persist later, keep them in one file you can read and edit, written only when you ask. |
-| Keeping history | Offer delete for one chat and for all, and expire old chats. |
+| Privacy over time | Before resending history, drop turns whose cited notes are private *now*. Offer delete for one chat and for all, and expire old chats. |
 | Cost | Sonnet costs several cents for a handful of questions. Show tokens per answer and set a daily limit. |
 
 **Order:** retrieval and its test questions; a single-session chat tab; saved sessions; then memory, only if missed.
@@ -68,3 +70,16 @@ A scheduled Temporal job that watches Wispr Flow for new meetings and scratchpad
 - Import only your own meetings by default; shared ones are other people's notes.
 - Activities pass ids, not transcript text, so workflow history holds no copies.
 - Open: keep full transcripts in the vault or only summaries with a link; the inbox folder's name; how far back the first run goes.
+
+## 4. Lift the private-folder restriction
+Today notes under `no_llm_folders` are never sent to the Anthropic API and never changed. This item removes that across the app, for an owner who
+wants Claude and the jobs to work on the whole vault. Until it is built, the restriction applies everywhere, items 1 to 3 included.
+
+- **What changes:** the planners, the rule that decides what is applied, every Claude call, moves, link rewrites and undo, `query --redact`,
+  `init --private`, `doctor`, the demo and its tests, [SECURITY.md](../SECURITY.md), the README, the gardener skill and the rule in `AGENTS.md`.
+- **What it means:** private notes can be changed automatically and their text sent to Anthropic, from the next scheduled run after deploying.
+  What has been sent cannot be taken back.
+- **To decide:** remove the feature, or keep it and default to nothing private (emptying the list in `config.json` already does that for one
+  vault, with no code change). This project may become public, and other users may rely on it.
+- Keep what protects the vault for other reasons: symlinks are not followed, writes cannot leave the vault, and "Never move" folders stay.
+- Deploy only when nothing is running, and have `doctor` say that a leftover `no_llm_folders` no longer does anything.
