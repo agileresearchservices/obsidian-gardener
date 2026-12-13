@@ -146,6 +146,7 @@ to Claude again. Pause `gardener-propagate` if you leave it off for long.
 | `add_link` | 0.8 | Claude judged and kept it (no API key, no links). Confidence is the lower of the search score and Claude's value |
 | `move` | 0.9 | 3 or more units of evidence from 2 or more kinds (links, tags, similar notes): one wikilink is not enough |
 | `add_addendum` | 0.5 | the floor is the search score of the older note, not the model's certainty |
+| `create_note` | none | a new note from a plugin's import: applied only into an existing or the import folder, never private, never over a file, once per source id |
 
 Keys in `config.json`:
 - `actions`: what Gardener may do (default: all six). `["set_frontmatter", "rename_tag"]` limits it to those two.

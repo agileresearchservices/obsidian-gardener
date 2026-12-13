@@ -1,15 +1,17 @@
 """Optional features, installed as separate packages and turned on per vault.
 
-A plugin package names one `Plugin` object under the entry-point group `gardener.plugins`; it does nothing until its name is
-listed in `config.json`: `"plugins": ["wispr"]`. Without that, Gardener behaves exactly as if it were not installed.
+A plugin package names one `Plugin` object under the entry-point group `gardener.plugins`. Installing it adds its commands;
+nothing runs until it is turned on (`"plugins": ["wispr"]` in config.json), which its sign-in command does for you.
 A plugin fetches and schedules. It never writes to the vault itself: every change still goes through the rule in decisions.py."""
 from __future__ import annotations
-import logging
+import json, logging
 from dataclasses import dataclass, field
 from importlib.metadata import entry_points
+from pathlib import Path
 from typing import Callable
 
 from . import paths
+from .rawio import write_atomic
 from .settings import load_settings
 
 GROUP = "gardener.plugins"
@@ -67,4 +69,21 @@ def load(home: str | None = None) -> list[Plugin]:
 
 
 def schedules(home: str | None = None) -> dict[str, Callable]:
-    return {name: build for p in load(home) for name, build in p.schedules.items()}
+    """{schedule id: build(vault, home, paused)} of every plugin turned on: its own, and an import schedule per source."""
+    out: dict[str, Callable] = {}
+    for p in load(home):
+        out |= p.schedules
+        for name, source in p.sources.items():
+            from .import_cli import build_schedule, schedule_id   # late: it imports the workflows
+            out[schedule_id(name)] = (lambda vault, home, paused, name=name, source=source:
+                                      build_schedule(name, vault, home, paused or not source.ready()))
+    return out
+
+
+def set_enabled(name: str, on: bool, home: str | None = None) -> None:
+    """Add or remove `name` in config.json's `plugins`, leaving every other setting as it is."""
+    f = Path(home or paths.HOME).expanduser() / "config.json"
+    conf = json.loads(f.read_text()) if f.exists() else {}
+    names = [n for n in conf.get("plugins", []) if n != name] + ([name] if on else [])
+    f.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(f, (json.dumps({**conf, "plugins": names}, indent=2) + "\n").encode())

@@ -84,3 +84,24 @@ async def test_a_restarted_worker_refreshes_an_expired_token_at_the_sign_in_serv
     assert real.headers["Authorization"] == "Bearer new"
     saved = json.loads(store.path.read_text())
     assert saved["tokens"]["refresh_token"] == "r1" and saved["expires_at"] > time.time()
+
+
+async def test_a_sign_in_that_fails_keeps_the_working_one(tmp_path, monkeypatch):
+    store = wispr.TokenFile(tmp_path / "t.json")
+    store.write(tokens={"access_token": "keep"})
+
+    class Listener:
+        def close(self):
+            pass
+
+    async def listen(result):
+        return Listener()
+
+    def broken(*a, **k):
+        raise wispr.WisprError("cancelled")
+
+    monkeypatch.setattr(wispr, "_serve_callback", listen)
+    monkeypatch.setattr(wispr, "session", broken)
+    with pytest.raises(wispr.WisprError):
+        await wispr.login(store)
+    assert store.read()["tokens"]["access_token"] == "keep" and [p.name for p in tmp_path.iterdir()] == ["t.json"]

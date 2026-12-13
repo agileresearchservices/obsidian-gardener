@@ -11,7 +11,7 @@ from pathlib import Path
 from pathlib import PurePosixPath
 from .models import Proposal
 
-ACTIONS = ("set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum")
+ACTIONS = ("set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum", "create_note")
 # Minimum confidence per action (config `min_confidence` overrides). An addendum's confidence is a search score, not model certainty.
 FLOORS = {"rename_tag": 0.9, "add_tag": 0.85, "add_link": 0.8, "move": 0.9, "add_addendum": 0.5}
 JUDGE_MEMORY_DAYS = 90   # a link the judge did not keep does not take a planning slot again for this long (the verdict cache's life)
@@ -132,6 +132,9 @@ class DecisionStore:
                 self.db.execute(f"alter table decisions add column {col} {typ}")
             except sqlite3.OperationalError:
                 pass
+        # what was imported from where. Never forgotten: a note you delete or move must not come back (unlike `decisions`)
+        self.db.execute("create table if not exists imports(source text, source_id text, path text, ts real, unique(source, source_id))")
+        self.db.execute("create table if not exists import_runs(source text primary key, ts real)")
 
     def rejected(self) -> set[str]:
         """Settled, never proposed again: applied, undone by you (or rejected under an earlier version). What was said about a
@@ -162,6 +165,22 @@ class DecisionStore:
             for key in keys(p) if p.status == "applied" else []:
                 if key not in done:
                     self._insert(p, "auto", now, None, run, key)
+        self.db.commit()
+
+    def imported(self, source: str) -> set[str]:
+        return {i for (i,) in self.db.execute("select source_id from imports where source = ?", (source,))}
+
+    def record_import(self, source: str, source_id: str, path: str) -> None:
+        self.db.execute("insert or ignore into imports values (?,?,?,?)", (source, source_id, path, time.time()))
+        self.db.commit()
+
+    def last_import(self, source: str) -> float | None:
+        """When an import of this source last finished, or None."""
+        row = self.db.execute("select ts from import_runs where source = ?", (source,)).fetchone()
+        return row[0] if row else None
+
+    def mark_import_run(self, source: str, covered: float | None = None) -> None:
+        self.db.execute("insert or replace into import_runs values (?,?)", (source, covered or time.time()))
         self.db.commit()
 
     def record_applying(self, batch: str, proposals: list[Proposal]) -> None:

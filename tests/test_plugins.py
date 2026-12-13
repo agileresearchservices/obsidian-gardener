@@ -34,13 +34,27 @@ FAKE = plugins.Plugin(name="fake", help="a test plugin", commands={"fake": lambd
                       schedules={"gardener-fake": lambda vault, home, paused: None})
 
 
-def test_installed_but_not_turned_on_does_nothing(home, monkeypatch, capsys):
+def test_installed_but_not_turned_on_runs_nothing_but_its_commands(home, monkeypatch, capsys):
     install(monkeypatch, FAKE)
     assert plugins.load() == [] and plugins.schedules() == {}
+    assert cli.main(["fake", "x"]) == 0             # its own commands work: signing in is how it is turned on
+    assert capsys.readouterr().out == "ran x\n"
+
+
+def test_without_a_plugin_there_is_no_import_command_or_plugin_help(home, monkeypatch, capsys):
+    monkeypatch.setattr(plugins, "entry_points", lambda group: [])
     assert cli.main(["--help"]) == 0
     assert "plugins:" not in capsys.readouterr().out
-    assert cli.main(["fake", "x"]) == 2
-    assert "not turned on" in capsys.readouterr().err
+    assert cli.main(["import", "wispr"]) == 2
+
+
+def test_turning_on_and_off_keeps_the_other_settings(home):
+    (home / "config.json").write_text(json.dumps({"vault": "/v", "plugins": ["other"]}))
+    plugins.set_enabled("fake", True)
+    plugins.set_enabled("fake", True)
+    assert json.loads((home / "config.json").read_text()) == {"vault": "/v", "plugins": ["other", "fake"]}
+    plugins.set_enabled("fake", False)
+    assert json.loads((home / "config.json").read_text()) == {"vault": "/v", "plugins": ["other"]}
 
 
 def test_turned_on_adds_its_command_help_and_schedule(home, monkeypatch, capsys):

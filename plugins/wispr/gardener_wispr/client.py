@@ -117,6 +117,9 @@ async def session(storage: TokenFile | None = None, redirect=None, callback=None
     except BaseException as e:
         if redirect is None and _find(e, OAuthFlowError):
             raise SignInNeeded(SIGN_IN) from e
+        ours = _find(e, WisprError)          # task groups wrap errors: callers expect the error itself
+        if ours and ours is not e:
+            raise ours from None
         raise
 
 
@@ -188,9 +191,13 @@ async def login(storage: TokenFile | None = None, timeout: float = 300) -> int:
             raise WisprError(f"sign-in was refused: {q.get('error_description') or q.get('error')}")
         return AuthorizationCodeResult(code=q["code"], state=q.get("state"), iss=q.get("iss"))
 
+    fresh = TokenFile(storage.path.with_name(storage.path.stem + ".new.json"))
     try:
-        storage.clear()                                       # start clean: a fresh client registration and fresh tokens
-        async with session(storage, redirect, callback) as client:
-            return len(await meetings(client))
+        fresh.clear()                                         # start clean: a fresh client registration and fresh tokens
+        async with session(fresh, redirect, callback) as client:
+            count = len(await meetings(client))
+        os.replace(fresh.path, storage.path)                  # only now: a failed sign-in keeps the one that works
+        return count
     finally:
+        fresh.clear()
         server.close()

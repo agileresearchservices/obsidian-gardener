@@ -1,7 +1,9 @@
-"""gardener wispr login | list [--since DATE] | status"""
+"""gardener wispr login | logout | list [--since DATE] | status"""
 from __future__ import annotations
 import argparse, asyncio, sys, time
 
+from gardener import paths, plugins
+from gardener.import_cli import install_schedule, remove_schedule
 from gardener.preflight import FAIL, OK, Check
 
 from . import client as wispr
@@ -37,10 +39,34 @@ async def _list(since: str) -> None:
     print(f"{len(found)} meeting(s)")
 
 
+def turn_on() -> None:
+    """Signing in is how you opt in: switch the plugin on and schedule the import. Safe to repeat."""
+    plugins.set_enabled("wispr", True)
+    vault = paths.vault_default()
+    try:
+        if not vault:
+            raise RuntimeError("no vault configured: run `gardener init` first")
+        print(f"New meetings will be imported: {asyncio.run(install_schedule('wispr', vault, str(paths.home())))}.")
+    except Exception as e:  # signed in either way; the schedule can come later
+        print(f"Not scheduled yet ({e}). Start Gardener, then run `gardener schedule install`.")
+    print("To bring in the last 30 days: gardener import wispr --preview, then without --preview.")
+
+
+def turn_off() -> None:
+    plugins.set_enabled("wispr", False)
+    wispr.TokenFile().clear()
+    try:
+        print(f"Signed out, plugin off, {asyncio.run(remove_schedule('wispr'))}. Imported notes stay in your vault.")
+    except Exception as e:
+        print(f"Signed out and plugin off. The schedule could not be removed ({e}).")
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="gardener wispr", description="Wispr Flow meetings")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("login", help="sign in through your browser")
+    lg = sub.add_parser("login", help="sign in through your browser, and turn the import on")
+    lg.add_argument("--sign-in-only", action="store_true", help="sign in without turning the import on")
+    sub.add_parser("logout", help="sign out and turn the import off")
     ls = sub.add_parser("list", help="your meetings")
     ls.add_argument("--since", default="", help="only meetings from this date, e.g. 2026-11-01")
     sub.add_parser("status", help="whether the sign-in is still good (no network)")
@@ -48,6 +74,11 @@ def main(argv: list[str]) -> int:
     try:
         if a.cmd == "login":
             print(f"Signed in. {asyncio.run(wispr.login())} meeting(s) visible.")
+            if not a.sign_in_only:
+                turn_on()
+        elif a.cmd == "logout":
+            turn_off()
+            return 0
         elif a.cmd == "list":
             asyncio.run(_list(a.since))
         ok, detail = status(wispr.TokenFile())

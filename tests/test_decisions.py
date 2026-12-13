@@ -23,7 +23,7 @@ def _prop(action, target, conf=0.9, **payload): return Proposal(f"{action}:{targ
 # ---------------------------------------------------------------- the rule
 
 def test_the_actions_and_floors_are_the_documented_ones():
-    assert set(ACTIONS) == {"set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum"}
+    assert set(ACTIONS) == {"set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum", "create_note"}   # create_note has a safety condition, not a floor
     assert FLOORS == {"rename_tag": 0.9, "add_tag": 0.85, "add_link": 0.8, "move": 0.9, "add_addendum": 0.5}
     assert ReorgInput("/v").actions == list(ACTIONS) and ReorgInput("/v").automation == "on"       # a new install changes notes
 

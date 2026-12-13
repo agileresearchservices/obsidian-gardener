@@ -221,11 +221,27 @@ COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(s
 
 
 def _plugin_commands() -> dict:
-    return {name: (lambda argv, fn=fn: _call(fn, argv)) for p in plugins.load() for name, fn in p.commands.items()}
+    """Commands of every installed plugin, turned on or not (`gardener wispr login` is how one is turned on), and `import`
+    once a source is turned on."""
+    found: dict = {}
+    for entry in plugins.installed().values():
+        try:
+            found |= {name: (lambda argv, fn=fn: _call(fn, argv)) for name, fn in entry.load().commands.items()}
+        except Exception:  # `doctor` reports a plugin that cannot be loaded
+            continue
+    if any(p.sources for p in plugins.load()):
+        from .import_cli import main as import_main
+        found["import"] = import_main
+    return found
 
 
 def _help() -> str:
-    lines = [f"  gardener {p.name:<39}{p.help}" for p in plugins.load() if p.help]
+    lines = []
+    for entry in plugins.installed().values():
+        try:
+            lines.append(f"  gardener {entry.name:<39}{entry.load().help}")
+        except Exception:  # noqa: BLE001
+            continue
     return "\n".join([__doc__.strip(), *(["plugins:", *lines] if lines else [])])
 
 
@@ -262,10 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     extra = _plugin_commands()          # a core command can never be replaced by a plugin
     if argv[0] in extra:
         return _run(argv[0], argv[1:], extra[argv[0]])
-    if argv[0] in plugins.installed():
-        print(f'The {argv[0]} plugin is installed but not turned on: add "plugins": ["{argv[0]}"] to {paths.HOME}/config.json.', file=sys.stderr)
-    else:
-        print(_help())
+    print(_help())
     return 2
 
 
