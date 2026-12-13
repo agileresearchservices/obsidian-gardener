@@ -16,7 +16,10 @@ report() { gh api "repos/$repo/statuses/$sha" --silent -f state="$1" -f context=
 
 scan="ruff and pytest"
 report pending "running on a local machine"
-plugin_tests() {   # only where the plugin is installed: the core checks never need its dependencies
+plugin_tests() {
+    # ui has no dependencies of its own, so it is always installed and tested
+    "$python" -m pip install -q --no-deps -e plugins/ui && "$python" -m pytest -q plugins/ui/tests || return 1
+    # wispr only where it is installed: the core checks never need its dependencies
     if "$python" -c "import gardener_wispr" 2>/dev/null; then
         "$python" -m pytest -q plugins/wispr/tests
     else
@@ -25,13 +28,18 @@ plugin_tests() {   # only where the plugin is installed: the core checks never n
 }
 
 builds() {   # a fresh install must work, and hold only what is in the source: tests run on an editable install, which shows neither
-    out=$(mktemp -d) && git archive HEAD | tar -x -C "$out" && mkdir -p "$out/build/lib/gardener" && touch "$out/build/lib/gardener/leftover.py" \
-        && "$python" -m pip wheel -q --no-deps -w "$out/dist" "$out" >/dev/null 2>&1 \
-        && ! "$python" -m zipfile -l "$out"/dist/*.whl | grep -q leftover   # a deleted file must not come back from build/
-    ok=$?; rm -rf "$out"; return $ok
+    out=$(mktemp -d) && git archive HEAD | tar -x -C "$out" || return 1
+    ok=0
+    for spec in .:gardener plugins/ui:gardener_ui plugins/wispr:gardener_wispr; do
+        dir=$out/${spec%:*} pkg=${spec#*:}
+        mkdir -p "$dir/build/lib/$pkg" && touch "$dir/build/lib/$pkg/leftover.py" \
+            && "$python" -m pip wheel -q --no-deps -w "$dir/dist" "$dir" >/dev/null 2>&1 \
+            && ! "$python" -m zipfile -l "$dir"/dist/*.whl | grep -q leftover || ok=1   # a deleted file must not come back from build/
+    done
+    rm -rf "$out"; return $ok
 }
 
-if builds && "$python" -m ruff check gardener tests scripts plugins && "$python" -m pytest -q && plugin_tests; then
+if builds && "$python" -m ruff check gardener tests scripts plugins && GARDENER_PACKAGING=1 "$python" -m pytest -q && plugin_tests; then
     if command -v gitleaks >/dev/null; then
         gitleaks git --redact --log-opts="origin/main..HEAD" . || { report failure "secret scan failed (local)"; exit 1; }
         scan="ruff, pytest and secret scan"
