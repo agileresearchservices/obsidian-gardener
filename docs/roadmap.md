@@ -41,9 +41,13 @@ and a `DriftConfig` it drops hits for which `privacy.is_private` is true, after 
 and then discarded. The index covers every note, private folders and `archive/` included. It is refreshed only when a job runs.
 
 **Design.**
-1. **Keep the chunk text.** Add a `text` column to `chunks` in `SqliteIndex._init_schema`. Existing indexes are backfilled without
-   re-embedding (Recommendation): re-chunk each note's body from the `fts` table with `chunk_text()` and assign the pieces in id order;
-   when the count does not match, clear that note's hash so the next run re-indexes it. `index_notes` also writes `meta('indexed_at')`.
+1. **Split long paragraphs, keep the chunk text, rebuild once.** `chunk_text()` packs paragraphs up to about `CHUNK_CHARS` but never splits
+   one, and only a blank line ends a paragraph, so a long list, table or transcript becomes one oversized chunk. Its vector blurs several
+   topics, and past the embedding model's limit (2,048 tokens reported for `nomic-embed-text`) the end may be dropped (**Unverified**).
+   On 2026-12-13 the owner's index had 766 chunks: median 694 characters, 15% over 1,000, 19 over 2,000, the largest 7,259. Split an
+   oversized paragraph at line, then sentence, then word boundaries. Add a `text` column to `chunks` in `SqliteIndex._init_schema`, and
+   rebuild existing indexes by re-embedding every note: the chunks change, so their text cannot be backfilled from the old ones.
+   `index_notes` also writes `meta('indexed_at')`. Changed vectors can move link scores, so compare link proposals before and after.
 2. **`query.passages(index, question, cfg, embed=None, notes=6, per_note=2) -> list[Passage]`**, where a `Passage` is path, title,
    text and score. It calls `search(..., redact=True, cfg=cfg)`; `cfg` has no default, so no caller can forget the filter. For each
    note kept it ranks the note's chunks by distance to the question's vector when the index has vectors (sqlite-vec's
@@ -54,8 +58,8 @@ and then discarded. The index covers every note, private folders and `archive/` 
 4. **See what would be sent:** `gardener query --passages "question"` prints the passages and the index age, always redacted.
 
 **Phases.**
-- **1a. Chunk text in the index.** Tests: a new index stores the text; an old one is backfilled without calling the embedder; a count
-  mismatch forces a re-index of that note; `indexed_at` changes only when something was indexed.
+- **1a. Better chunks, stored.** Tests: no chunk exceeds the size limit, even from one paragraph with no line breaks, and no text is lost
+  in splitting; a new index stores the text; an old one is rebuilt; `indexed_at` changes only when something was indexed.
 - **1b. `passages()` and `query --passages`.** Tests: a private note is never returned even when it is the best match (path, title and
   text all absent); at most `per_note` passages per note; keyword-only works without vectors; nothing found returns an empty list.
 - **1c. Retrieval test.** A short list of questions over the demo's sample vault (`demo.build_sample`), each with the notes that must be
@@ -63,7 +67,7 @@ and then discarded. The index covers every note, private folders and `archive/` 
 
 **Done when** the retrieval test passes, `query --passages` shows the text a model would get, and no test can make a private note appear.
 
-**Risks.** An 800-character chunk can cut a thought in half. Keyword matches are per note, so in a long note the best chunk is chosen by
+**Risks.** Splitting a long paragraph can separate a thought from its context. Keyword matches are per note, so in a long note the best chunk is chosen by
 term counts, which can miss. The index can be a day old when only the daily jobs run (propagate re-indexes only when notes changed).
 
 **To decide.** Whether `archive/` is searched for answers (search includes it today). Whether `[[links]]` to private notes inside public
