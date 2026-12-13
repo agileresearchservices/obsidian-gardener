@@ -3,7 +3,7 @@ control = the single writer laptop (workflows + write activities); slow = read-o
 import asyncio, logging, os
 from temporalio.client import Client
 from temporalio.worker import Worker
-from . import activities as a, attributes
+from . import activities as a, attributes, plugins
 from .paths import secure_home
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ReorgPlanWorkflow
 
@@ -33,12 +33,15 @@ async def main() -> None:
         added = await attributes.ensure(client)
         if added:
             print(f"registered search attributes: {', '.join(added)}")
-    wfs = [ReorgPlanWorkflow, ApplyBatchesWorkflow]
-    workers = [Worker(client, task_queue=SLOW_QUEUE, workflows=wfs if role == "control" else [], activities=READ)]
+    extra = plugins.load()
+    wfs = [ReorgPlanWorkflow, ApplyBatchesWorkflow, *(w for x in extra for w in x.workflows)]
+    read = [*READ, *(f for x in extra for f in x.read_activities)]
+    llm = [*LLM, *(f for x in extra for f in x.llm_activities)]
+    workers = [Worker(client, task_queue=SLOW_QUEUE, workflows=wfs if role == "control" else [], activities=read)]
     if role == "control":
         workers.append(Worker(client, task_queue=WRITE_QUEUE, activities=WRITE))
     if role in ("control", "llm"):  # whichever machine holds the Anthropic credentials
-        workers.append(Worker(client, task_queue=LLM_QUEUE, activities=LLM))
+        workers.append(Worker(client, task_queue=LLM_QUEUE, activities=llm))
     await asyncio.gather(*(w.run() for w in workers))
 
 

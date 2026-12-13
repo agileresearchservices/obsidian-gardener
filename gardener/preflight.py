@@ -16,6 +16,7 @@ from .paths import anthropic_auth, home, vault_arg
 from .paths import HOME
 from .privacy import unmatched
 from .settings import load_settings
+from . import plugins
 
 OK, WARN, FAIL = "ok", "warn", "fail"
 
@@ -76,6 +77,17 @@ def check_config(conf: dict) -> list[Check]:
     from .settings import REMOVED_KEYS
     old = [k for k in REMOVED_KEYS if conf.get(k)]
     return [Check("config", WARN, f"no longer used, remove from config.json: {', '.join(old)}")] if old else []
+
+
+def check_plugins(home: str) -> list[Check]:
+    loaded, problems = plugins.load_report(home)
+    checks = [Check(f"plugin:{n}", FAIL, why) for n, why in problems.items()]
+    for p in loaded:
+        try:
+            checks += p.checks(home) if p.checks else [Check(f"plugin:{p.name}", OK, "loaded")]
+        except Exception as e:
+            checks.append(Check(f"plugin:{p.name}", FAIL, f"its check failed ({type(e).__name__}: {e})"))
+    return checks
 
 
 def check_temporal_cli() -> Check:
@@ -186,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
                              a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal,
                              private=load_settings(HOME).get("no_llm_folders", [])))
     checks += check_config(load_settings(HOME))
+    checks += check_plugins(HOME)
     print(render(checks))
     bad = [c for c in checks if c.level == FAIL]
     print(f"\n{'NOT READY: ' + str(len(bad)) + ' check(s) failed' if bad else 'ready'}")

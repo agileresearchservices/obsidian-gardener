@@ -15,7 +15,7 @@
 from __future__ import annotations
 import argparse, asyncio, inspect, json, os, shutil, socket, subprocess, sys, time
 from pathlib import Path
-from . import paths
+from . import paths, plugins
 from .privacy import find_entry, unmatched
 
 
@@ -220,11 +220,20 @@ COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(s
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}
 
 
-def _run(command: str, argv: list[str]) -> int:
+def _plugin_commands() -> dict:
+    return {name: (lambda argv, fn=fn: _call(fn, argv)) for p in plugins.load() for name, fn in p.commands.items()}
+
+
+def _help() -> str:
+    lines = [f"  gardener {p.name:<39}{p.help}" for p in plugins.load() if p.help]
+    return "\n".join([__doc__.strip(), *(["plugins:", *lines] if lines else [])])
+
+
+def _run(command: str, argv: list[str], run=None) -> int:
     """Run a subcommand; a Temporal server that is not there is an ordinary situation, not a traceback."""
     sys.argv[0] = f"gardener {command}"   # what argparse shows in usage and errors
     try:
-        return COMMANDS[command](argv)
+        return (run or COMMANDS[command])(argv)
     except RuntimeError as e:
         if "Failed client connect" not in str(e):
             raise
@@ -245,10 +254,19 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] in ("--version", "-V"):
         print(f"gardener {version()}")
         return 0
-    if not argv or argv[0] in ("-h", "--help", "help") or argv[0] not in COMMANDS:
-        print(__doc__.strip())
-        return 0 if not argv or argv[0] in ("-h", "--help", "help") else 2
-    return _run(argv[0], argv[1:])
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(_help())
+        return 0
+    if argv[0] in COMMANDS:
+        return _run(argv[0], argv[1:])
+    extra = _plugin_commands()          # a core command can never be replaced by a plugin
+    if argv[0] in extra:
+        return _run(argv[0], argv[1:], extra[argv[0]])
+    if argv[0] in plugins.installed():
+        print(f'The {argv[0]} plugin is installed but not turned on: add "plugins": ["{argv[0]}"] to {paths.HOME}/config.json.', file=sys.stderr)
+    else:
+        print(_help())
+    return 2
 
 
 if __name__ == "__main__":
