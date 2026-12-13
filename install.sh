@@ -1,5 +1,7 @@
 #!/bin/sh
-# Installs Obsidian Gardener for your user. It installs programs only: it does not touch a vault, write settings or start services.
+# Installs Obsidian Gardener for your user, then starts the guided set-up (`gardener setup`), which asks about your vault,
+# sign-ins and background services. This script itself only installs programs, and notes in ~/.config/gardener/installed the
+# ones `gardener uninstall` may later offer to remove (the Temporal CLI and Ollama, when it installed them with Homebrew).
 # Safe to run again: it adds only what is missing and never upgrades an installed Gardener (see docs/operations.md for that).
 #
 #   sh install.sh             install, then start the guided set-up
@@ -20,6 +22,24 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 run() { say "+ $*"; [ -n "$dry" ] || "$@"; }
+
+record() {   # what this script added, in the format of gardener/record.py; uninstall offers to remove only these
+    file=$HOME/.config/gardener/installed
+    if grep -qx "$1" "$file" 2>/dev/null; then return 0; fi
+    mkdir -p "${file%/*}"
+    printf '%s\n' "$1" >> "$file"
+}
+
+brew_install() {   # git, Python and pipx are never recorded: other programs may come to depend on them
+    ours=
+    case $1 in temporal|ollama) brew list --formula "$1" >/dev/null 2>&1 || ours=1 ;; esac
+    run brew install "$1"
+    if [ -n "$ours" ] && [ -z "$dry" ]; then record "brew $1"; fi
+}
+
+ollama_app() {   # the macOS app brings its own `ollama`, not always on PATH; a second copy from Homebrew would only confuse
+    [ "$os" = Darwin ] && { [ -d "${GARDENER_APPS:-/Applications}/Ollama.app" ] || [ -d "$HOME/Applications/Ollama.app" ]; }
+}
 
 find_python() {   # 3.11 or newer; the plain python3 may be older than another one installed beside it
     for p in python3 python3.15 python3.14 python3.13 python3.12 python3.11; do
@@ -84,9 +104,9 @@ main() {
 
     if have brew; then
         if ! have temporal; then missing="$missing temporal"; fi
-        if ! have ollama; then missing="$missing ollama"; fi      # required: it makes the search index
+        if ! have ollama && ! ollama_app; then missing="$missing ollama"; fi      # required: it makes the search index
         for tool in $missing; do
-            run brew install "$tool"
+            brew_install "$tool"
         done
     else
         if ! have temporal && ! have curl; then missing="$missing curl"; fi
@@ -103,7 +123,7 @@ main() {
             [ "$os" = Linux ] || die "install Homebrew (https://brew.sh) or the Temporal CLI (https://docs.temporal.io/cli/setup-cli), then run this again"
             download_temporal
         fi
-        if ! have ollama; then say "Ollama is required and not installed: https://ollama.com/download (then: gardener setup)"; fi
+        if ! have ollama && ! ollama_app; then say "Ollama is required and not installed: https://ollama.com/download (then: gardener setup)"; fi
     fi
 
     if [ -n "$installed" ]; then
@@ -127,7 +147,9 @@ main() {
     # a terminal to ask in: under `curl | sh` stdin is the script itself, so the questions are read from the terminal
     if [ -t 1 ] && (: </dev/tty) 2>/dev/null && have gardener; then
         say "Starting the guided set-up (Ctrl-C to leave it for later: gardener setup)"
-        gardener setup </dev/tty
+        trap : INT       # Ctrl-C ends the set-up, not this script
+        gardener setup </dev/tty || say "Set-up is not finished. Carry on any time with: gardener setup"
+        trap - INT
     else
         say "Next:"
         say "  gardener setup                  guided set-up"
