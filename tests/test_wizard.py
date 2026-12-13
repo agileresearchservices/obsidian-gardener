@@ -141,10 +141,10 @@ def plists(m) -> dict:
 # ---------------------------------------------------------------- first run
 
 def test_saying_no_to_every_option_needs_only_the_vault(machine, monkeypatch):
-    # vault, rules, claude, search page, wispr, watcher, keep awake, change notes
-    answers(monkeypatch, str(machine.vault), "n", "n", "n", "n", "n", "n", "y")
+    # vault, synced, claude, search page, wispr, watcher, keep awake, change notes
+    answers(monkeypatch, str(machine.vault), "", "n", "n", "n", "n", "n", "n", "y")
     assert wizard.setup([]) == 0
-    assert config(machine) == {"vault": str(machine.vault.resolve()), "automation": "on"}
+    assert config(machine) == {"vault": str(machine.vault.resolve()), "sync_check": False, "automation": "on"}
     assert ["/bin/ollama", "pull", "nomic-embed-text"] in machine.run and record.read() == [("model", "nomic-embed-text")]
     assert machine.launchd.loaded == {"ollama", "temporal", "worker"}
     assert not any(c[0] in ("brew", "pipx", "ant", "open") or "login" in c for c in machine.run)
@@ -166,7 +166,7 @@ def test_enter_at_every_question_of_a_first_run_turns_everything_on_and_runs_it(
 
 
 def test_not_letting_it_change_notes_is_recorded(machine, monkeypatch):
-    answers(monkeypatch, str(machine.vault), "n", "n", "n", "n", "n", "n", "n")
+    answers(monkeypatch, str(machine.vault), "", "n", "n", "n", "n", "n", "n", "n")
     assert wizard.setup([]) == 0 and config(machine)["automation"] == "off"
 
 
@@ -184,7 +184,7 @@ def test_numbers_may_be_separated_by_spaces(monkeypatch):
 
 def test_setup_stops_without_ollama_and_installs_nothing(machine, monkeypatch, capsys):
     monkeypatch.setattr(wizard.shutil, "which", lambda name: None)
-    answers(monkeypatch, str(machine.vault))
+    answers(monkeypatch, str(machine.vault), "")
     assert wizard.setup([]) == 1
     assert "install Ollama" in capsys.readouterr().err
     assert not machine.launchd.calls and record.read() == []
@@ -627,3 +627,27 @@ def test_a_temporal_address_from_the_shell_is_ignored(monkeypatch):
     monkeypatch.setenv("TEMPORAL_ADDRESS", "work.example:7233")
     wizard._own_server()
     assert wizard.paths.temporal_address() == "localhost:7234"
+
+
+def test_a_local_vault_gets_no_pause_and_obsidian_sync_is_asked_about(machine, monkeypatch):
+    machine.home.mkdir(exist_ok=True)
+    answers(monkeypatch, "")
+    wizard._sync(wizard.Ask(), machine.vault, first=True)
+    assert config(machine)["sync_check"] is False
+    (machine.home / "config.json").unlink()
+    (machine.vault / ".obsidian").mkdir(exist_ok=True)
+    (machine.vault / ".obsidian" / "core-plugins.json").write_text('{"sync": true}')
+    asked = answers(monkeypatch, "")
+    wizard._sync(wizard.Ask(), machine.vault, first=True)
+    assert "[Y/n]" in asked[0] and config(machine)["sync_check"] is True
+    answers(monkeypatch, "n")
+    wizard._sync(wizard.Ask(), machine.vault)
+    assert config(machine)["sync_check"] is False
+
+
+@pytest.mark.parametrize("path", ["Library/Mobile Documents/iCloud~md~obsidian/V", "Library/CloudStorage/Dropbox/V", "Dropbox/V"])
+def test_a_vault_in_a_synced_folder_keeps_the_pause_without_asking(machine, monkeypatch, path):
+    vault = machine.tmp / path
+    vault.mkdir(parents=True)
+    answers(monkeypatch)
+    wizard._sync(wizard.Ask(), vault, first=True)
