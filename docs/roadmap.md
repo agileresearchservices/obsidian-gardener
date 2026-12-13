@@ -22,6 +22,8 @@ vault once, and leaves tagging and filing to the existing jobs, so notes arrive 
 - One note per meeting, with the summary and the full transcript.
 - Notes land in `Meetings/`, which is added to `inbox_folders` (default `inbox`, `unsorted`, `misc`) so that `reorg` can file them.
 - The first run goes back 30 days.
+- **No sorting by hand.** Every imported note gets every job (frontmatter, tags, links, filing, `propagate`) without the owner doing
+  anything. A meeting that fits no folder stays in `Meetings/`, tagged and linked: that is its home, not a queue to clear.
 - Imported notes are sources for `propagate`, so decisions made in a meeting reach related older notes. That sends meeting text to
   Anthropic.
 
@@ -72,14 +74,21 @@ text, with its own key and billing; it is not needed here (non-goal), and dictat
   decision is not enough: `DecisionStore.forget_gone` forgets what was applied to a note that is gone, so a note you deleted or moved by
   hand would come back. The ledger is never forgotten by itself.
 - **Undo:** `gardener undo` already deletes a file its batch added if it is unchanged, and records the undo; the ledger keeps it away.
-- **Tagging and filing by the existing jobs (checked):** `tags` proposes only for notes with fewer than `tag_min_tags` (2) tags, only
-  tags the vault already uses, applied at 0.85 or more. `reorg` needs `Folder Rules.md`, looks only at the vault root and top-level
-  inbox folders (`inbox_folders`), and applies a move at 0.9 or more with 3 units of evidence from 2 kinds; a tag counts as evidence
-  only when its first part names an allowed folder. A transcript starts with no links and no tags, so expect many imported notes to
-  stay in the inbox. If the watcher service runs, a new loose note triggers `reorg` after 2 minutes, before `tags` has run.
-- **Claude jobs:** an imported note is a new note, so `propagate` sends its first 4,000 characters to Claude and may add addenda to
-  older notes it affects, and `links` may judge it. In a long meeting, only what is in those first 4,000 characters reaches older notes,
-  so the summary comes first.
+- **All jobs, straight after the import.** When notes were created, the import run then does, for those notes: re-index, frontmatter,
+  tags, links, filing, `propagate`. In that order, because tags and links are the evidence that filing uses. It does not wait for the
+  daily or weekly schedules, and each change still passes the rule, is snapshotted and can be undone.
+- **Why the jobs as they are would not do it (checked):** `tags` proposes only when two signals agree on a tag the vault already uses.
+  `reorg` uses no model: it needs `Folder Rules.md` and a move needs 3 units of evidence from 2 kinds (wikilinks, tags, similar notes),
+  and a new transcript has no links or tags. `links` runs weekly. If the watcher runs, it triggers `reorg` 2 minutes after a note
+  appears, before `tags` has run.
+- **Claude files what the rules cannot:** for an imported note still without tags or still in `Meetings/`, one request asks Claude to
+  choose a folder from `Folder Rules.md` (or none) and tags from the vault's existing tags. Code checks that both are on those lists and
+  applies a confidence floor, so Claude still only proposes. Its confidence is its own estimate, not a measurement: a wrong choice is
+  undone with `gardener undo` and not repeated. A meeting already filed is not moved again.
+- **What it needs once:** `Folder Rules.md` listing the folders (with a line on what belongs in each, which is what Claude reads), and
+  `Meetings` in `inbox_folders`. `doctor` reports either one missing.
+- **Claude jobs' input:** `propagate` sends the first 4,000 characters of an imported note, so in a long meeting only what is in them
+  reaches older notes: the summary comes first. The filing request sends the title, summary and attendee names.
 
 **Phases.**
 - **1. Sign-in test, no vault writes.** `gardener wispr login` and `gardener wispr list` (ids, titles, dates of your own meetings). Run
@@ -91,12 +100,14 @@ text, with its own key and billing; it is not needed here (non-goal), and dictat
 - **3. The import job.** Fetch, stage, propose; the `gardener-import` schedule; a step in `gardener demo` with a fake Wispr. Tests:
   shared and unfinished meetings are skipped; the per-run cap holds; the recorded workflow history contains no transcript text; embeds,
   HTML and URLs in a transcript arrive inert; a recorded history added to `tests/test_replay.py`.
-- **4. Measure filing.** On the demo vault, how many imported notes get tags and moves. If too few move: a map that you write, from
-  Wispr folder to vault folder, used as the note's first location (a rule in code, Recommendation only if measured as needed).
+- **4. All jobs after import.** The import run chains the jobs for its new notes, with Claude's folder and tag choice. Tests with a fake
+  client: a folder or tag not on the lists is never applied; a private folder is never chosen; the order is kept; an undone move or tag
+  is not repeated. On the demo vault, every imported note ends up tagged, and filed or deliberately left in `Meetings/`.
 - With phase 3: [SECURITY.md](../SECURITY.md) (the second secret; transcripts enter the vault and the Claude jobs' input like any note), the
   README and the jobs table in [reference.md](reference.md).
 
-**Done when** a new meeting appears in the inbox folder within one schedule interval of its summary being final, appears once, stays
+**Done when** a new meeting arrives in the vault within one schedule interval of its summary being final, is tagged, linked and filed
+by the same run with nothing for you to do, appears once, stays
 deleted or moved when you do that, can be undone, and the job has run unattended for a week without signing in again.
 
 **Risks.** The sign-in stops working and imports stop silently: `gardener status` and `doctor` must report it. Wispr changes its tools.
