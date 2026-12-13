@@ -13,7 +13,6 @@ Reinstalling removes your plugins; step 5 puts them back.
 
 1. `gardener status`, and note which schedules are on. Pause them: `gardener schedule disable <those names>`.
 2. Wait until no workflow is running: `temporal workflow list --address localhost:7234 --query 'ExecutionStatus="Running"'`
-   (an install from before Gardener had its own server uses `localhost:7233`).
 3. Stop what is running: `gardener service uninstall --only worker --only watcher --only ui` (leave out what you do not have), or stop
    `gardener up`.
 4. Update and reinstall: in your clone, `git pull --ff-only` (or check out the release tag), then `pipx install --force .`. If you
@@ -23,13 +22,6 @@ Reinstalling removes your plugins; step 5 puts them back.
 7. Check: `gardener doctor`, `gardener status`, and the newest lines of `~/.gardener/logs/worker.log` (services) or the `gardener up` terminal.
 
 For a development install, `pip install -e .` whenever `pyproject.toml` changed.
-
-**Coming from a version without `gardener setup`:**
-- Private folders no longer exist. With Claude on, any note can be sent to the Anthropic API. If your config still lists private folders,
-  set-up asks about Claude with "no" as the default.
-- Claude jobs do nothing until you have said yes to Claude in set-up.
-- Ollama is now required.
-- Set-up moves you to Gardener's own Temporal server (same database, so history stays) and repairs the old web page service.
 
 **macOS:** if your vault is in Documents, Desktop or iCloud Drive, macOS may block the background services, so jobs find no notes. If that
 happens, allow the Python that Gardener runs on under System Settings → Privacy & Security → Full Disk Access.

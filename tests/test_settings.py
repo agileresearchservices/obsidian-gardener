@@ -31,14 +31,6 @@ def test_load_settings_reads_the_file_each_time(tmp_path):
     assert load_settings(tmp_path)["tag_blocklist"] == []
 
 
-def test_a_config_that_still_lists_private_folders_loads_and_doctor_says_so(tmp_path):
-    (tmp_path / "config.json").write_text(json.dumps({"vault": "/v", "no_llm_folders": ["/v/Taxes"]}))
-    conf = load_settings(tmp_path)
-    assert apply_settings(ReorgInput("/v"), conf).config == DriftConfig()
-    assert "no_llm_folders" in preflight.check_config(conf)[0].detail
-    assert not claude_allowed(tmp_path)   # it does not turn Claude on
-
-
 def test_schedules_carry_no_baked_config(tmp_path):
     (tmp_path / "config.json").write_text(json.dumps({"tag_blocklist": ["a"], "actions": []}))
     for name, sc in schedule.build_schedules("/v", str(tmp_path)).items():

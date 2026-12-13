@@ -19,8 +19,7 @@ REMOVED_KEYS = ("auto_calibrate", "reject_expired", "auto_approve", "auto_approv
                 "review_max_chars", "digest_high_confidence", "tag_new_min_notes", "tag_max_new_tags", "search_attributes",
                 "reorg_min_confidence", "reorg_min_evidence", "reorg_max_moves", "reorg_hub_backlinks", "reorg_quiet_minutes",
                 "reorg_neighbors", "link_max_proposals", "tag_min_tags", "tag_min_uses", "tag_min_confidence", "tag_max_per_note",
-                "tag_max_notes", "tag_neighbors", "tag_max_renames",
-                "no_llm_folders")   # still has them; `doctor` says so
+                "tag_max_notes", "tag_neighbors", "tag_max_renames")   # still has them; `doctor` says so
 
 
 def load_settings(home: str | Path) -> dict:

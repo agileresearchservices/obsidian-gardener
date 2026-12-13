@@ -254,7 +254,7 @@ async def test_batch_past_its_deadline_is_cancelled_and_the_run_still_finishes(t
     assert planned and all(p.reason.endswith("(unjudged)") and p.status == "skipped" for p in planned)
 
 
-@pytest.mark.parametrize("conf", [None, "{}", '{"claude": false}', '{"claude": "yes"}', '{"no_llm_folders": ["A"]}', "not json"])
+@pytest.mark.parametrize("conf", [None, "{}", '{"claude": false}', '{"claude": "yes"}', "not json"])
 def test_no_claude_client_without_an_explicit_yes(tmp_path, monkeypatch, conf):
     monkeypatch.setattr(llm, "HOME", str(tmp_path))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")     # having a credential is not consent

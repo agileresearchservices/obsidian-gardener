@@ -21,8 +21,6 @@ Claude jobs only when Claude is turned on and the credential works; `--paused` e
   involved, and imported meetings are filed with it. There are no private folders: no setting keeps a folder, or a single note, out.
   `## Never move` in `Folder Rules.md` only stops filing. The only control is turning Claude on or off (`gardener setup`). If a note must
   never be sent, leave Claude off or keep the note outside the vault.
-- If you used the old private-folder setting (`no_llm_folders`), it no longer does anything. Set-up tells you so and asks about Claude,
-  with "no" as the default.
 - Symlinks inside the vault are never read or written.
 
 **Plugins.** A plugin is extra code you install; it runs with your permissions, so install only what you trust. Set-up installs
