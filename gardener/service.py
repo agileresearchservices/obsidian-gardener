@@ -117,8 +117,8 @@ def changed(names: list[str], home: Path, vault: str = "", rules_note: str = "Fo
 
 
 def problems() -> dict[str, str]:
-    """{service: what is wrong} for installed services that cannot run: a Python module that is gone (an older `ui` service,
-    or one whose plugin was removed), or a program that is missing. For `gardener doctor`."""
+    """{service: what is wrong} for installed services that cannot run: a Python module that is gone (one whose plugin was
+    removed), or a program that is missing. For `gardener doctor`."""
     out = {}
     for n in managed():
         args = installed_args(n)
