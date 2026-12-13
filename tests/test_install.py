@@ -91,3 +91,12 @@ def test_a_download_that_fails_its_checksum_is_not_installed(box, tmp_path):
 def test_unknown_option_is_refused(box):
     r = box("--force")
     assert r.returncode != 0 and "pipx" not in box.calls()
+
+
+def test_pipx_sets_up_the_path_the_user_really_has(box, tmp_path):
+    """The script adds ~/.local/bin to its own PATH; pipx must not see that, or it thinks there is nothing to do."""
+    box.stub("pipx", f'[ "$1" = ensurepath ] && echo "ensurepath saw PATH=$PATH" >> "{tmp_path / "calls"}"\nexit 0')
+    r = box(have=tuple(n for n in NEEDED if n != "pipx"))
+    assert r.returncode == 0, r.stderr
+    saw = [line for line in box.calls().splitlines() if line.startswith("ensurepath saw")]
+    assert saw and str(tmp_path / "home/.local/bin") not in saw[0]

@@ -22,7 +22,7 @@ QUICKSTART = """next:
   gardener up                              # terminal 1: Temporal and the worker
   gardener run frontmatter --preview       # terminal 2: what would it do? (also: tags, reorg)
   gardener run frontmatter                 # do it: what passes the rules is applied, with a snapshot
-  gardener schedule install && gardener schedule enable gardener-frontmatter gardener-tags gardener-reorg     # keep doing it
+  gardener schedule install                # from here on it runs itself
   gardener history log                     # what changed
   gardener undo --list                     # not what you wanted? reverse a batch; it is not proposed again"""
 
@@ -50,7 +50,7 @@ def init(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="gardener init", description="Write the config for a vault. Your notes are not touched.")
     paths.vault_arg(ap)
     ap.add_argument("--private", action="append", default=[], metavar="FOLDER", help="a top-level folder that must never be sent to an API or changed (repeatable)")
-    ap.add_argument("--schedules", action="store_true", help="also install the (paused) schedules; Temporal must be running")
+    ap.add_argument("--schedules", action="store_true", help="also install the schedules, enabled; Temporal must be running")
     ap.add_argument("--create-rules", action="store_true", help="create Folder Rules.md in the vault from its folders (the only thing init can write there)")
     a = ap.parse_args(argv)
     vault = Path(a.vault).expanduser().resolve()
@@ -86,7 +86,7 @@ def init(argv: list[str]) -> int:
         try:
             from . import schedule
             asyncio.run(schedule.install(str(vault), paths.HOME))
-            print("  schedules installed, all paused. When you are ready: `gardener schedule enable gardener-frontmatter gardener-tags gardener-reorg` (these need no API key)")
+            print("  schedules installed")
         except Exception as e:  # noqa: BLE001 - Temporal not running yet
             print(f"  could not install schedules ({type(e).__name__}): start Temporal with `gardener up`, then run `gardener schedule install`")
     print("\nGardener changes notes by itself: nothing asks you first. Every batch is snapshotted and `gardener undo` reverses it."

@@ -10,7 +10,8 @@ again. `--preview`, or `"automation": "off"` in `config.json`, writes nothing.
 **Model-written text enters your notes unread.** `propagate` writes a sentence or two composed by Claude into older notes. A model reads note text,
 so a note can contain instructions that try to steer what it writes (prompt injection), and the result can simply be wrong. Before it is written the
 text is made inert: it cannot leave its callout, and embeds, HTML, code and live links or URLs are disabled; it is dated, marked as an update and
-names its source note. To turn it off, leave `add_addendum` out of `actions`, or do not enable the `propagate` schedule.
+names its source note. To turn it off, leave `add_addendum` out of `actions`, or disable the `propagate` schedule. `schedule install` enables the
+Claude jobs when a Claude credential works, so list your private folders first, or use `--paused`.
 
 **What leaves your machine.**
 - By default, nothing. Search runs on a local SQLite index; embeddings come from a local Ollama if you run one.

@@ -53,12 +53,14 @@ The demo builds a sample vault in a temp folder, runs three jobs, shows what was
     gardener up                              # terminal 1: Temporal and the worker
     gardener run frontmatter --preview       # terminal 2: what would it do? (also: tags, reorg)
     gardener run frontmatter                 # do it: what passes the rules is applied, with a snapshot
-    gardener schedule install && gardener schedule enable gardener-frontmatter gardener-tags gardener-reorg     # keep doing it
+    gardener schedule install                # from here on it runs itself
     gardener history log                     # what changed
     gardener undo --list                     # not what you wanted? reverse a batch; it is not proposed again
 
 `gardener doctor` checks what is installed, in plain words. Nothing here needs Ollama or an API key. With one you can
 [add Claude](#add-claude-optional).
+
+`schedule install` enables the jobs; `links` and `propagate` only if a Claude credential works, and `--paused` enables none.
 
 **Start with `--preview`.** It writes nothing and `gardener history log --all` shows what would be applied and skipped. To keep every job in that
 mode, scheduled ones included, put `"automation": "off"` in `config.json`.
