@@ -77,9 +77,10 @@ async def test_long_texts_are_joined_without_wrappers_or_markers(monkeypatch):
     assert len(seen) > 3
 
 
-async def test_empty_parts_get_no_heading(monkeypatch):
+async def test_a_missing_transcript_is_said_and_empty_notes_get_no_heading(monkeypatch):
     async with opened(monkeypatch, fake_server("", "", [])) as s:
-        assert (await s.fetch(Item("m1", "Planning"))).body == ""
+        body = (await s.fetch(Item("m1", "Planning"))).body
+    assert body == "## Transcript\n\nNo transcript: Wispr returned none for this meeting."
 
 
 async def test_an_offset_that_does_not_advance_is_an_error(monkeypatch):
