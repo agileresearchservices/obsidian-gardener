@@ -58,6 +58,9 @@ dev = [
   "pytest-cov==7.1.0",
   "ruff==0.17.7",
 ]
+[tool.setuptools.packages.find]
+include = ["gardener*"]   # not plugins/: each plugin is its own package
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]   # plugins have their own tests: scripts/check.sh runs them when installed

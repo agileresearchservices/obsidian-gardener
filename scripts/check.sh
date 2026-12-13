@@ -24,7 +24,12 @@ plugin_tests() {   # only where the plugin is installed: the core checks never n
     fi
 }
 
-if "$python" -m ruff check gardener tests scripts plugins && "$python" -m pytest -q && plugin_tests; then
+builds() {   # a fresh install must work: tests run on an editable install, which does not notice a broken package
+    out=$(mktemp -d) && git archive HEAD | tar -x -C "$out" && "$python" -m pip wheel -q --no-deps -w "$out/dist" "$out" >/dev/null 2>&1
+    ok=$?; rm -rf "$out"; return $ok
+}
+
+if builds && "$python" -m ruff check gardener tests scripts plugins && "$python" -m pytest -q && plugin_tests; then
     if command -v gitleaks >/dev/null; then
         gitleaks git --redact --log-opts="origin/main..HEAD" . || { report failure "secret scan failed (local)"; exit 1; }
         scan="ruff, pytest and secret scan"
@@ -34,6 +39,6 @@ if "$python" -m ruff check gardener tests scripts plugins && "$python" -m pytest
     report success "$scan passed (local)"
     echo "marked $sha as passed: $scan"
 else
-    report failure "ruff or pytest failed (local)"
+    report failure "the package build, ruff or pytest failed (local)"
     exit 1
 fi
