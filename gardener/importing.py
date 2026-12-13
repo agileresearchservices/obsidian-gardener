@@ -15,7 +15,6 @@ from .frontmatter import normalize_tag
 from .models import DriftConfig, Note
 from .paths_guard import safe_path
 from .planner import _bullets, _folder_name, parse_never_move
-from .privacy import is_private
 from .propagate import inert
 
 
@@ -72,7 +71,7 @@ SCHEMA = {"type": "object", "properties": {"folder": {"type": "string"}, "tags":
 
 
 def folders(vault: str, cfg: DriftConfig, rules: str) -> dict[str, str]:
-    """{folder: its line in Folder Rules, or ""} that a new note may go in: existing folders two levels deep, never private,
+    """{folder: its line in Folder Rules, or ""} that a new note may go in: existing folders two levels deep, never
     hidden, ignored or `## Never move`."""
     never = {f.lower() for f in parse_never_move(rules)}
     lines = {_folder_name(b).lower(): b for b in _bullets(rules, "Folders")}
@@ -82,7 +81,7 @@ def folders(vault: str, cfg: DriftConfig, rules: str) -> dict[str, str]:
     for d in sorted([*root.glob("*"), *root.glob("*/*")]):
         rel = d.relative_to(root).as_posix()
         parts = rel.lower().split("/")
-        if not d.is_dir() or safe_path(vault, rel) is None or is_private(rel, cfg) or parts[0] in never \
+        if not d.is_dir() or safe_path(vault, rel) is None or parts[0] in never \
                 or any(p.startswith(".") or p in skip for p in parts):
             continue
         out[rel] = lines.get(rel.lower(), "")
@@ -94,8 +93,6 @@ def folder_problem(vault: str, folder: str, cfg: DriftConfig, rules: str) -> str
     parts = folder.lower().split("/")
     if not folder or safe_path(vault, folder) is None:
         return "is not inside the vault"
-    if is_private(folder, cfg):
-        return "is a private folder"
     if parts[0] in {f.lower() for f in parse_never_move(rules)}:
         return "is listed under `## Never move`"
     if any(p.startswith(".") or p in {d.lower() for d in cfg.ignore_dirs} for p in parts):
@@ -109,8 +106,8 @@ def no_links(text: str) -> str:
 
 
 def tag_vocabulary(notes: list[Note], cfg: DriftConfig) -> list[str]:
-    """Tags the vault already uses (at least `tag_min_uses` notes), most used first. Private notes' tags are left out."""
-    uses = Counter(t for n in notes if not is_private(n.path, cfg) for t in {normalize_tag(t) for t in n.tags} if t)
+    """Tags the vault already uses (at least `tag_min_uses` notes), most used first."""
+    uses = Counter(t for n in notes for t in {normalize_tag(t) for t in n.tags} if t)
     block = {normalize_tag(t) for t in cfg.tag_blocklist}
     return [t for t, c in uses.most_common(200) if c >= cfg.tag_min_uses and t not in block and not t.isdigit()]
 

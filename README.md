@@ -11,47 +11,48 @@ for missing frontmatter, duplicate or missing tags, loose notes that belong in a
 applied; the rest is left alone and logged. Nothing to review and nothing to click. [Claude](https://www.anthropic.com) is an optional extra.
 
 - **Self-sustaining.** Schedules run the jobs; a rule in code, not you and not a model, decides what is applied.
-- **Private stays private.** Folders you list are never sent to the Anthropic API or changed. Without a Claude sign-in or API key nothing leaves your machine.
+- **Local unless you say so.** Claude is off until you turn it on. With Claude on, **any note can be sent to the Anthropic API**.
 - **Reversible.** A git snapshot (outside your vault) before and after every batch; `gardener undo` reverses one, and it is never redone. Each change is made only once, so reverting by hand sticks too.
 - **Boring to run.** Plain Temporal workflows and a SQLite index; a worker you can leave running, or schedule.
 
 ## Install
-macOS or Linux:
+macOS or Linux, with an Obsidian vault on this computer:
 
     curl -fsSL https://raw.githubusercontent.com/agileresearchservices/obsidian-gardener/main/install.sh | sh
 
-(This line works once the repository is public; until then, use the clone below.) The script installs programs only: no vault is touched, no
-settings are written, no services are started, and it never runs `sudo`. Missing tools come from [Homebrew](https://brew.sh) if you have it;
-on Linux it downloads the Temporal CLI into `~/.local/bin` and prints the command for anything else. Running it again is safe: it adds only
-what is missing and leaves an installed Gardener alone ([upgrading](docs/operations.md#upgrading)).
+(This line works once the repository is public; until then, run `sh install.sh` in a clone.) It installs what is missing, then starts
+the guided set-up. It never runs `sudo`. Missing tools come from [Homebrew](https://brew.sh) if you have it; on Linux without it, the
+script downloads the Temporal CLI into `~/.local/bin` and tells you how to get the rest. What you already have is reused.
 
-### Read it first
-Run from a clone, [`install.sh`](install.sh) installs that clone, so the code you read is the code you get.
+To read it first:
 
     git clone https://github.com/agileresearchservices/obsidian-gardener && cd obsidian-gardener
     less install.sh
-    sh install.sh --dry-run        # shows every command; changes nothing
+    sh install.sh --dry-run        # shows what it would run; changes nothing
     sh install.sh
 
-### By hand
-Install these, then run `pipx install .` in the clone and `pipx ensurepath`:
-- [Python](https://www.python.org/downloads/) 3.11 or newer
-- [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (`brew install pipx` or `sudo apt install pipx`)
-- the [Temporal CLI](https://docs.temporal.io/cli/setup-cli) (`brew install temporal`; on Linux, download it from that page and put `temporal` on your `PATH`)
-- git
+Gardener needs [Ollama](https://ollama.com) with the `nomic-embed-text` model (about 300 MB), which runs on your computer and powers
+search. Set-up gets it for you where it can. Everything else is optional.
 
-## Try it in two minutes (touches nothing of yours)
-In a new terminal:
+## Set up
+    gardener setup                           # guided: sign-ins, background services, jobs
 
-    gardener demo --offline
+It asks for your vault (picked from Obsidian's list) and gets the search model, then offers the optional parts: Claude, plugins,
+background services and jobs. Press Enter to take the default; no plugin is ticked unless you tick it.
 
-The demo builds a sample vault in a temp folder, runs jobs on it, shows each change, undoes some and checks they stay undone, and ends with a
-pass/fail list. Once Claude is set up (below), `gardener demo` without `--offline` runs all five jobs end to end; it sends excerpts of the
-made-up sample notes to the Anthropic API and usually takes a few minutes.
+Run it again any time to add or remove plugins, turn Claude on or off, or change jobs. On a later run, Enter changes nothing.
 
-## Use it on your vault
+On Linux there are no background services: run `gardener up` under your own service manager, then run setup again to schedule the jobs.
 
-    gardener init --vault ~/Vault --private "Taxes" --private "Medical"      # writes ~/.gardener/config.json; your notes are not touched
+**macOS:** if your vault is in Documents, Desktop or iCloud Drive, macOS may block the background services, so jobs find no notes.
+If that happens, allow the Python that Gardener runs on under System Settings → Privacy & Security → Full Disk Access.
+
+## Everyday use
+    gardener status                          # is it running, and what happened?
+    gardener doctor                          # what is installed, in plain words
+
+Set-up starts everything for you. `gardener init --vault ~/Vault` only writes the config; after it, use set-up, or by hand:
+
     gardener up                              # terminal 1: Temporal and the worker
     gardener run frontmatter --preview       # terminal 2: what would it do? (also: tags, reorg)
     gardener run frontmatter                 # do it: what passes the rules is applied, with a snapshot
@@ -59,36 +60,14 @@ made-up sample notes to the Anthropic API and usually takes a few minutes.
     gardener history log                     # what changed
     gardener undo --list                     # not what you wanted? reverse a batch; it is not proposed again
 
-`gardener doctor` checks what is installed, in plain words. Nothing here needs Ollama or Claude; you can
-[add Claude](#add-claude-optional) before `schedule install`, or later with `gardener schedule enable gardener-links gardener-propagate`.
+The Temporal UI (jobs and schedules) is at http://localhost:8234. Gardener runs its own Temporal server on ports 7234 and 8234, so it
+never uses one you already have.
 
-`schedule install` enables the jobs; `links` and `propagate` only if a Claude sign-in or key works, and `--paused` enables none. They run
-while `gardener up` does. On macOS, to keep them running across reboots, stop `gardener up` and run:
+## Try it on a sample vault (touches nothing of yours)
+    gardener demo --offline
 
-    gardener service install                                   # Temporal, the worker and the web page
-    gardener service install --only watcher --vault ~/Vault    # optional: file loose notes soon after they arrive
-
-**Start with `--preview`.** It writes nothing and `gardener history log --all` shows what would be applied and skipped. To keep every job in that
-mode, scheduled ones included, put `"automation": "off"` in `config.json`.
-
-## See it in your browser
-
-    gardener ui
-
-opens http://127.0.0.1:8765 (the `ui` service keeps it there all the time). **Search** looks through every note by keyword and, when
-Ollama is running, by meaning too, with tag and folder filters and pages; with nothing typed it lists them all. **Running**, **Schedules**, **Worker log** and **Recent results**
-show what the jobs are doing and have done. The page is read-only and only this computer can open it. It searches private folders too,
-because nothing it shows leaves your computer.
-
-## Add Claude (optional)
-Claude is needed for links (`gardener run links`) and propagation (`gardener run propagate`). Sign in with `ant auth login`, or save an
-[API key](https://platform.claude.com/settings/keys) in a file only you can read:
-
-    (umask 077; cat > ~/.gardener/anthropic_api_key)      # after `gardener init`: paste the key, press Enter, then Ctrl-D
-    gardener doctor --llm                                 # checks that it works
-
-Background services do not see your shell's variables, so use one of these two for them. An `ANTHROPIC_API_KEY` that is set wins over the file.
-The model is `claude-haiku-5-5`. A run by hand can name another (`--llm MODEL`); scheduled runs cannot yet.
+It builds a sample vault in a temp folder, runs jobs on it, shows each change, undoes some and ends with a pass/fail list. With Claude
+turned on, `gardener demo` runs all five jobs and sends excerpts of the made-up notes to the Anthropic API.
 
 ## What it does
 
@@ -108,11 +87,19 @@ sanitised, dated, marked as updates and undoable; they can still be wrong. Leave
 rather not.
 
 ## Optional extras
-- **Meetings from Wispr Flow:** a plugin brings them in, files and tags them: two commands, see [docs/plugins.md](docs/plugins.md).
-- **Claude:** judges link candidates and writes propagation addenda. Titles, tags and short excerpts of non-private notes go to the Anthropic API;
-  see [SECURITY.md](SECURITY.md).
-- **Semantic search:** run [Ollama](https://ollama.com) (`ollama pull nomic-embed-text`) and similar-note evidence turns on. Without it, search is keyword-only.
-- **Unattended:** `gardener service install` uses macOS launchd; on Linux, run `gardener up` under your own service manager.
+Choose these in `gardener setup`, now or later.
+
+- **Claude:** finds links, carries updates between notes and files imported meetings. You sign in through your browser or paste an
+  API key, and it is billed to your Claude Console account. **With it on, any note can be sent to the Anthropic API.** There is no way
+  to mark a folder private; the only control is turning Claude on or off. See [SECURITY.md](SECURITY.md).
+- **Web page** (plugin `ui`): search your notes and watch the jobs at http://127.0.0.1:8765. Read-only.
+- **Meetings from Wispr Flow** (plugin `wispr`): see [docs/plugins.md](docs/plugins.md).
+
+## Uninstall
+    gardener uninstall
+
+It shows what it found and asks before doing anything. It can keep a backup of your settings, history and undo snapshots, and offers
+to remove only what Gardener itself installed. Your vault is never deleted. [Details](docs/operations.md#uninstalling).
 
 ## More
 [docs/reference.md](docs/reference.md) (every setting and command) · [docs/architecture.md](docs/architecture.md) (how it works) ·

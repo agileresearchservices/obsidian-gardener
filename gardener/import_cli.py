@@ -1,6 +1,6 @@
 """gardener import <source> [--since DATE] [--preview], and the schedule that keeps a source up to date."""
 from __future__ import annotations
-import argparse, asyncio, os, sys
+import argparse, asyncio, sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -15,7 +15,7 @@ from .import_activities import since_for, source_named
 from .importing import local_date
 from .import_flow import ImportInput, ImportWorkflow
 from .llm import DEFAULT_MODEL
-from .paths import HOME, vault_arg
+from .paths import HOME, vault_arg, temporal_address
 from .run import flags_to_input, make_parser
 from .settings import load_settings
 from .workflows import SLOW_QUEUE
@@ -53,7 +53,7 @@ def build_schedule(source: str, vault: str, home: str, paused: bool) -> Schedule
 
 
 async def _client() -> Client:
-    return await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
+    return await Client.connect(temporal_address())
 
 
 async def install_schedule(source: str, vault: str, home: str) -> str:

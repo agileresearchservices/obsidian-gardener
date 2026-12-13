@@ -25,6 +25,7 @@ class Plugin:
     commands: dict[str, Callable] = field(default_factory=dict)     # name -> main(argv), run as `gardener <name> ...`
     checks: Callable | None = None                                  # checks(home) -> list[preflight.Check]
     sources: dict = field(default_factory=dict)                     # name -> importing.Source
+    services: dict = field(default_factory=dict)                    # name -> (args for `python -m`, port it holds or 0)
 
 
 def installed() -> dict:
@@ -62,6 +63,19 @@ def load(home: str | None = None) -> list[Plugin]:
     for name, why in problems.items():
         log.warning("plugin %s: %s", name, why)
     return loaded
+
+
+def services(every: bool = False, home: str | None = None) -> dict[str, tuple[list[str], int]]:
+    """Background services of the plugins turned on, or with `every` of all installed ones."""
+    if not every:
+        return {name: spec for p in load(home) for name, spec in p.services.items()}
+    out: dict = {}
+    for entry in installed().values():
+        try:
+            out |= entry.load().services
+        except Exception:  # noqa: BLE001 - `doctor` reports it
+            continue
+    return out
 
 
 def schedules(home: str | None = None) -> dict[str, Callable]:

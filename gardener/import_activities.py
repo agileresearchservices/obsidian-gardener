@@ -1,6 +1,9 @@
 """The activities of ImportWorkflow. Meeting text stays in files under <home>/imports: workflow history carries only ids,
 titles, paths and hashes."""
 from __future__ import annotations
+from . import paths
+from .settings import claude_allowed
+from .llm import new_client
 import asyncio, contextlib, hashlib, json, logging, os, shutil
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
@@ -12,7 +15,6 @@ from temporalio.exceptions import ApplicationError
 from . import importing, plugins
 from .decisions import DecisionStore
 from .models import Proposal, ReorgInput
-from .paths import anthropic_auth
 from .settings import load_settings
 from .vault import scan_vault
 
@@ -85,7 +87,7 @@ async def _beating():
 
 
 def check_import_folder(inp: ReorgInput) -> None:
-    """The folder for meetings that fit nowhere must be writable and sendable, or nothing is fetched at all."""
+    """The folder for meetings that fit nowhere must be usable, or nothing is fetched at all."""
     folder, rules = load_folder(inp.home), Path(inp.vault_path) / inp.rules_note
     text = rules.read_text(encoding="utf-8-sig", errors="replace") if rules.is_file() else ""
     why = importing.folder_problem(inp.vault_path, folder, inp.config, text)
@@ -130,8 +132,7 @@ async def stage_import_activity(home: str, source: str, run: str, items: list[im
 
 
 def _claude():
-    import anthropic
-    return anthropic.Anthropic(**anthropic_auth())
+    return new_client()
 
 
 def place(inp: ReorgInput, source: str, run: str, ids: list[str], bulk: bool, client=None) -> list[Proposal]:
@@ -141,7 +142,8 @@ def place(inp: ReorgInput, source: str, run: str, ids: list[str], bulk: bool, cl
     rules = Path(inp.vault_path) / inp.rules_note
     places = importing.folders(inp.vault_path, cfg, rules.read_text(encoding="utf-8-sig", errors="replace") if rules.is_file() else "")
     tags = importing.tag_vocabulary(scan_vault(inp.vault_path, cfg.ignore_dirs), cfg)
-    if inp.llm_model and client is None:
+    ask_claude = bool(inp.llm_model) and (client is not None or claude_allowed(paths.HOME))   # else filed in the default folder
+    if ask_claude and client is None:
         client = _claude()
     default = load_folder(inp.home)
     staging = _staging(inp.home, source, run)
@@ -150,7 +152,7 @@ def place(inp: ReorgInput, source: str, run: str, ids: list[str], bulk: bool, cl
         raw = staging / f"{_key(item_id)}.json"
         note = importing.StagedNote(**json.loads(raw.read_text()))
         folder, chosen, confidence = "", [], 0.0
-        if inp.llm_model:
+        if ask_claude:
             try:
                 folder, chosen, confidence = importing.choose(client, inp.llm_model, note, places, tags)
             except (ValueError, KeyError, TypeError, AttributeError, StopIteration):   # an unreadable answer; API errors are retried
@@ -163,7 +165,7 @@ def place(inp: ReorgInput, source: str, run: str, ids: list[str], bulk: bool, cl
         target = f"{folder}/{importing.file_name(note)}"
         out.append(Proposal(
             id=f"create:{source}:{item_id}", action="create_note", target=target,
-            reason=f"new {label} meeting, filed in {folder}" + (f" (Claude {confidence:.1f})" if inp.llm_model else ""),
+            reason=f"new {label} meeting, filed in {folder}" + (f" (Claude {confidence:.1f})" if ask_claude else ""),
             payload={"staged": str(md), "hash": hashlib.sha256(data).hexdigest(), "source": source, "source_id": item_id, "bulk": bulk},
             evidence={"claude_confidence": round(confidence, 2), "tags": len(chosen)}))
     return out

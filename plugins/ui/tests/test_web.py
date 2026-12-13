@@ -3,7 +3,7 @@ import shutil, threading, urllib.error, urllib.request, uuid
 from contextlib import contextmanager
 from pathlib import Path
 import pytest
-from gardener import web
+from gardener_ui import web
 from gardener.models import DriftConfig
 from gardener.sqlite_index import SqliteIndex
 from gardener.vault import scan_vault
@@ -17,8 +17,8 @@ def _vault(tmp_path: Path) -> Path:
     (v / "People").mkdir()
     (v / "People/Ann.md").write_text("---\ntags: [person]\n---\nAnn leads the Apollo launch.\n")
     (v / "Loose.md").write_text("Apollo <script>alert(1)</script> idea.\n")
-    (v / "Private").mkdir()
-    (v / "Private/Pay.md").write_text("Apollo bonus 5000.\n")
+    (v / "Finance").mkdir()
+    (v / "Finance/Pay.md").write_text("Apollo bonus 5000.\n")
     return v
 
 
@@ -27,7 +27,7 @@ def home(tmp_path):
     h = tmp_path / "home"
     (h / "logs").mkdir(parents=True)
     v = _vault(tmp_path)
-    (h / "config.json").write_text(f'{{"vault": "{v}", "no_llm_folders": ["Private"]}}')
+    (h / "config.json").write_text(f'{{"vault": "{v}"}}')
     idx = SqliteIndex(str(h / "index.db"))
     idx.index_notes(scan_vault(str(v), DriftConfig().index_ignore_dirs))
     idx.db.close()
@@ -62,7 +62,7 @@ def test_search_pages_facets_and_keyword_fallback(home):
         assert code == 200 and "28 results" in page1 and "page 1 of 2" in page1 and "keyword only" in page1
         assert page1.count("class=hit>") == 20 and "Next ›" in page1
         assert "<mark>" in page1                                            # matches highlighted
-        assert "Private/Pay.md" in get(port, "/?q=bonus")[1]               # private notes are searchable here (local only)
+        assert "Finance/Pay.md" in get(port, "/?q=bonus")[1]
         _, page2 = get(port, "/?q=apollo&page=2")
         assert page2.count("class=hit>") == 8 and "‹ Prev" in page2
         assert "#project/apollo" in page1 and "#project<" in page1          # a nested tag also counts for its parent

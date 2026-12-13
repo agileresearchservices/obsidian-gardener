@@ -1,11 +1,11 @@
-"""Run: GARDENER_ROLE=control|slow|llm python -m gardener.worker   (TEMPORAL_ADDRESS default localhost:7233)
+"""Run: GARDENER_ROLE=control|slow|llm python -m gardener.worker   (TEMPORAL_ADDRESS default localhost:7234)
 control = the single writer laptop (workflows + write activities); slow = read-only helpers."""
 import asyncio, logging, os
 from temporalio.client import Client
 from temporalio.worker import Worker
 from . import activities as a, import_activities as ia
 from .import_flow import ImportWorkflow
-from .paths import secure_home
+from .paths import secure_home, temporal_address
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ReorgPlanWorkflow
 
 READ = [a.resolve_input_activity, a.plan_reorg_activity, a.plan_links_activity, a.index_vault_activity, a.plan_frontmatter_activity,
@@ -28,7 +28,7 @@ def log_to_console() -> None:
 async def main() -> None:
     log_to_console()
     secure_home(create=True)
-    client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
+    client = await Client.connect(temporal_address())
     role = os.getenv("GARDENER_ROLE", "control")
     # ImportWorkflow is always registered and idle until a plugin is turned on, so turning one on needs no restart
     wfs = [ReorgPlanWorkflow, ApplyBatchesWorkflow, ImportWorkflow]

@@ -11,10 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from .llm import DEFAULT_MODEL
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
-from .paths import anthropic_auth, home, vault_arg
+from .paths import anthropic_auth, home, vault_arg, temporal_address
 
 from .paths import HOME
-from .privacy import unmatched
 from .settings import load_settings
 from . import plugins
 
@@ -59,13 +58,6 @@ def check_outside_vault(vault: str, **paths: str) -> list[Check]:
     return out
 
 
-def check_private(vault: str, entries: list[str]) -> Check:
-    bad = unmatched(vault, entries)
-    if bad:
-        return Check("private-folders", FAIL, f"{bad} match nothing in the vault, so they protect nothing; fix no_llm_folders in config.json")
-    return Check("private-folders", OK, f"{len(entries)} found in the vault")
-
-
 def check_git() -> Check:
     if not shutil.which("git"):
         return Check("git", FAIL, "git not found (snapshots need it)")
@@ -90,6 +82,14 @@ def check_plugins(home: str) -> list[Check]:
     return checks
 
 
+def check_services() -> list[Check]:
+    """Installed background services that cannot run (macOS)."""
+    if sys.platform != "darwin":
+        return []
+    from . import service
+    return [Check(f"service:{n}", FAIL, why) for n, why in service.problems().items()]
+
+
 def check_temporal_cli() -> Check:
     if shutil.which("temporal"):
         return Check("temporal-cli", OK, "installed")
@@ -111,13 +111,13 @@ def check_ollama(url: str, model: str, get=None) -> Check:
     get = get or (lambda u: json.load(urllib.request.urlopen(u, timeout=3)))
     host = (urllib.parse.urlsplit(url).hostname or "").lower()
     if host not in ("localhost", "::1") and not host.startswith("127."):
-        return Check("ollama", WARN, f"{host} is not this machine: the text of every note, private folders included, is sent to it for indexing")
+        return Check("ollama", WARN, f"{host} is not this machine: the text of every note is sent to it for indexing")
     try:
         names = [m["name"] for m in get(url.rstrip("/") + "/api/tags")["models"]]
     except Exception:
-        return Check("ollama", WARN, f"not reachable at {url}; fine: search is keyword-only and similar-note evidence is off. For semantic search run `ollama serve`")
+        return Check("ollama", FAIL, f"not reachable at {url}; it is required: run `gardener setup`, or `ollama serve`")
     if not any(n == model or n.split(":")[0] == model for n in names):
-        return Check("ollama", WARN, f"up, but model {model!r} is not pulled (keyword-only search until you run `ollama pull {model}`)")
+        return Check("ollama", FAIL, f"up, but model {model!r} is not pulled: `ollama pull {model}`")
     return Check("ollama", OK, f"up at {url}, {model} available")
 
 
@@ -159,10 +159,8 @@ async def check_temporal(address: str, queues: list[str], namespace: str = "defa
 async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://localhost:11434",
               embed_model: str = "nomic-embed-text", llm: bool = False, llm_model: str = DEFAULT_MODEL,
               write: bool = False, state_path: str = "", cache_path: str = "", git_dir: str = "",
-              address: str = "", temporal: bool = True, private: list[str] | None = None) -> list[Check]:
+              address: str = "", temporal: bool = True) -> list[Check]:
     checks = [check_vault(vault), check_git(), check_temporal_cli()]
-    if private:
-        checks.append(check_private(vault, private))
     paths = {k: v for k, v in {"state": state_path, "llm-cache": cache_path, "snapshots": git_dir}.items() if v}
     paths["index"] = sqlite_path
     checks += [check_sqlite_vec(), check_ollama(ollama_url, embed_model)]
@@ -171,7 +169,7 @@ async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://local
         checks.append(check_anthropic(llm_model))
     if temporal:
         queues = [SLOW_QUEUE] + ([LLM_QUEUE] if llm else []) + ([WRITE_QUEUE] if write else [])
-        checks += await check_temporal(address or os.getenv("TEMPORAL_ADDRESS", "localhost:7233"), queues)
+        checks += await check_temporal(address or temporal_address(), queues)
     return checks
 
 
@@ -195,10 +193,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-temporal", action="store_true")
     a = ap.parse_args(argv)
     checks = asyncio.run(run(a.vault, a.sqlite_path, a.ollama_url, a.embed_model, a.llm, a.llm_model, a.write,
-                             a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal,
-                             private=load_settings(HOME).get("no_llm_folders", [])))
+                             a.state_path, a.cache_path, a.git_dir, temporal=not a.no_temporal))
     checks += check_config(load_settings(HOME))
     checks += check_plugins(HOME)
+    checks += check_services()
     print(render(checks))
     bad = [c for c in checks if c.level == FAIL]
     print(f"\n{'NOT READY: ' + str(len(bad)) + ' check(s) failed' if bad else 'ready'}")

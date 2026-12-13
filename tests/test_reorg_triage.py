@@ -39,12 +39,11 @@ def test_ambiguous_or_thin_evidence_proposes_nothing():
     assert plan_reorg(vault_notes(split, thin), DriftConfig(), ALLOWED, neighbors=neighbors) == []
 
 
-def test_private_and_never_move_folders_are_never_source_or_destination():
-    cfg = DriftConfig(no_llm_folders=["Payroll and Tax"])
+def test_never_move_folders_are_never_source_or_destination():
     notes = vault_notes(note("Loose.md", links=["w2", "w2"]), note("Payroll and Tax/x.md", links=["a"]),
                         note("People/bob2.md"), note("Loose2.md", links=["bob"]))
-    ps = {p.id: p for p in plan_reorg(notes, cfg, ALLOWED)}
-    assert "move:Loose.md" not in ps and "move:Payroll and Tax/x.md" not in ps       # private destination / private source
+    ps = {p.id: p for p in plan_reorg(notes, DriftConfig(), [*ALLOWED, "Payroll and Tax"], never_move=["Payroll and Tax"])}
+    assert "move:Loose.md" not in ps and "move:Payroll and Tax/x.md" not in ps       # never a destination / never a source
     assert ps["move:Loose2.md"].payload["to"] == "People/Loose2.md"
     assert plan_reorg(notes, DriftConfig(), ALLOWED, never_move=["People"]) == [
         p for p in plan_reorg(notes, DriftConfig(), ALLOWED, never_move=["People"]) if not p.payload["to"].startswith("People/")]

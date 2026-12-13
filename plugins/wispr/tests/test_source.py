@@ -24,7 +24,7 @@ def ranged(text: str, view: dict | None, name: str, size: int, stuck: bool) -> s
     return part
 
 
-def fake_server(content: str, transcript: str, seen: list, stuck: bool = False):
+def fake_server(content: str, transcript: str, seen: list, stuck: bool = False, summary: str = "We planned."):
     server = MCPServer("fake-wispr")
 
     @server.tool()
@@ -38,7 +38,7 @@ def fake_server(content: str, transcript: str, seen: list, stuck: bool = False):
     def get_meeting(meeting_id: str, view_content: dict | None = None, view_transcript: dict | None = None) -> dict:
         seen.append((view_content, view_transcript))
         wrapped = HEADER + ranged(transcript, view_transcript, "transcript", 12, stuck) + FOOTER if transcript else ""
-        return {"id": meeting_id, "title": "Planning", "start": "2026-01-03T10:00:00Z", "summary": "We planned.",
+        return {"id": meeting_id, "title": "Planning", "start": "2026-01-03T10:00:00Z", "summary": summary,
                 "content": ranged(content, view_content, "content", 9, stuck), "transcript": wrapped,
                 "attendees": ["Ada Example", {"name": "Bo Sample"}, {"email": "x@example.com"}]}
 
@@ -95,5 +95,7 @@ def test_loading_the_plugin_does_not_load_mcp():
 
 
 async def test_escaped_bold_from_typed_notes_is_restored(monkeypatch):
-    async with opened(monkeypatch, fake_server("\\*\\*Plan\\*\\* and \\_one\\_", "", [])) as s:
-        assert "**Plan** and _one_" in (await s.fetch(Item("m1", "Planning"))).body
+    async with opened(monkeypatch, fake_server("\\*\\*Plan\\*\\* and \\_one\\_", "", [], summary="\\*\\*We\\*\\* planned \\_it\\_.")) as s:
+        note = await s.fetch(Item("m1", "Planning"))
+    assert "**Plan** and _one_" in note.body and note.summary == "**We** planned _it_."
+

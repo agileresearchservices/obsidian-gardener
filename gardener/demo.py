@@ -3,8 +3,7 @@
   gardener demo [--offline] [--keep]
 
 Builds a small vault in a temp folder, starts a private Temporal server and worker inside this process, runs all five jobs,
-and checks what each one did: preview, apply, the per-run log line, file changes, undo, hand reverts, history, and that the
-private folder is never changed or sent anywhere. It ends with a pass/fail list and exits 1 if anything failed.
+and checks what each one did: preview, apply, the per-run log line, file changes, undo, hand reverts and history. It ends with a pass/fail list and exits 1 if anything failed.
 
 `links` and `propagate` use Claude: excerpts of the made-up sample notes are sent to the Anthropic API (a few small calls;
 a batch usually takes a few minutes). `--offline` leaves those two out: no sign-in, no network. The temp folder is deleted
@@ -17,7 +16,6 @@ from .decisions import skip_reason
 from .models import Proposal
 
 JOBS = ("frontmatter", "tags", "reorg", "links", "propagate")
-CANARY = "PRIVATE-CANARY-7731"     # only ever written inside Private/: it must never appear in a request to Claude
 
 
 def _write(v: Path, rel: str, text: str) -> None:
@@ -29,7 +27,7 @@ def build_sample(v: Path) -> None:
     """The base vault (tests/test_golden.py records the planners' proposals on exactly this)."""
     def w(rel: str, text: str) -> None:
         _write(v, rel, text)
-    w("Folder Rules.md", "# Folder Rules\n\n## Folders\n- Projects: active work\n- People\n- Articles\n\n## Never move\n- Private\n")
+    w("Folder Rules.md", "# Folder Rules\n\n## Folders\n- Projects: active work\n- People\n- Articles\n")
     for i in range(6):
         w(f"Projects/Apollo Plan {i}.md", "---\ntags: [project, apollo]\n" + ("status: active\n" if i % 2 else "") + f"---\nApollo launch plan {i}: schedule, budget and risks.\n")
     for n in ("Ann Lee", "Bob Roy", "Cara Diaz"):
@@ -45,7 +43,6 @@ def build_sample(v: Path) -> None:
     for i in range(3):
         w(f"inbox/Apollo Followup {i}.md", f"---\ntags: [project, apollo]\n---\nFollow up on [[Apollo Plan {i}]], [[Apollo Plan {i + 1}]] and [[Ann Lee]].\n")
     w("inbox/Stray Thought.md", "Nothing links anywhere. A random thought.\n")
-    w("Private/Salary.md", "SECRET: salary 250000\n")            # a private folder: never proposed, never sent anywhere
 
 
 def build_features(v: Path) -> None:
@@ -66,8 +63,6 @@ def build_features(v: Path) -> None:
     # propagate: a process that a later note (written during the demo) will change
     note("Processes/Expense Approval.md", "process",
          "# Expense Approval\n\n## Approval\nExpense claims are approved by email to Ann Lee. Attach receipts to the email.\n\n## Payment\nApproved claims are paid monthly.")
-    note("Private/Expense Notes.md", "process",
-         f"{CANARY}: confidential expense claims approval by email to Ann Lee, receipts attached.")
 
 
 # Without Ollama the search score is lexical, so the decision names the note it changes (as a real one usually does).
@@ -116,7 +111,7 @@ def _show(props: list[Proposal], actions) -> None:
 
 @dataclasses.dataclass
 class Sent:
-    """Every request made to Claude, so the demo can show how many there were and check what was in them."""
+    """Every request made to Claude, so the demo can check that it was asked (or was not)."""
     requests: list[str] = dataclasses.field(default_factory=list)
 
     def __enter__(self) -> "Sent":
@@ -294,18 +289,19 @@ async def main(argv: list[str]) -> int:
         print(f"Claude: {claude.detail}. Excerpts of the made-up sample notes will be sent to the Anthropic API.")
     from temporalio.testing import WorkflowEnvironment
     from temporalio.worker import Worker
-    from . import worker as gw
+    from . import llm, worker as gw
     from .workflows import ApplyBatchesWorkflow, LLM_QUEUE, ReorgPlanWorkflow, SLOW_QUEUE, WRITE_QUEUE
     root = Path(tempfile.mkdtemp(prefix="gardener-demo-"))
     vault, home = root / "vault", root / "home"
     vault.mkdir(); home.mkdir()
     build_sample(vault); build_features(vault)
-    (home / "config.json").write_text(json.dumps({"no_llm_folders": ["Private"], "frontmatter_defaults": {"status": "current"}, "sync_check": False}))
-    private = {p: p.read_bytes() for p in (vault / "Private").iterdir()}
+    # "claude": the sample notes are made up, so running the demo without --offline is the yes; your own setting is not read
+    (home / "config.json").write_text(json.dumps({"claude": not opts.offline, "frontmatter_defaults": {"status": "current"}, "sync_check": False}))
     print(f"sample vault: {vault}\n(your own vault and settings are not touched; everything here is deleted at the end)")
     print("starting a private Temporal server and worker...")
     env = await WorkflowEnvironment.start_local(dev_server_existing_path=exe)
     workers, tasks = [], []
+    real_home, llm.HOME = llm.HOME, str(home)   # the jobs in this process ask the demo's config whether Claude is on
     # show the worker's one line per run where it happens
     log, shown = logging.getLogger("gardener.activities"), logging.StreamHandler(sys.stdout)
     shown.setFormatter(logging.Formatter("    worker log: %(message)s"))
@@ -325,22 +321,17 @@ async def main(argv: list[str]) -> int:
                 except Exception as e:  # noqa: BLE001 - report it and go on to the next job
                     demo.check(False, f"{job} stopped: {type(e).__name__}: {e}")
             await demo.finish(jobs)
-            print("\n== private folder ==")
-            demo.check({p: p.read_bytes() for p in (vault / "Private").iterdir()} == private, "private notes are byte-for-byte unchanged")
-            demo.check(not any("Private/" in p.id for p in demo.proposals), "nothing under Private/ was proposed")
-            if not opts.offline:
-                demo.check(sent.requests and not any(CANARY in r or "250000" in r or "Private/" in r for r in sent.requests),
-                           f"none of the {len(sent.requests)} request(s) to Claude contained private text")
         failed = sum(not ok for ok, _ in demo.checks)
         print("\n== result ==")
         for ok, text in demo.checks:
             print(f"  [{'PASS' if ok else 'FAIL'}] {text}")
         print(f"{len(demo.checks) - failed} passed, {failed} failed" + ("; links and propagate were not run (--offline)" if opts.offline else ""))
         from .cli import QUICKSTART
-        print("\nTry it on your own vault:\n  gardener init --vault ~/YourVault --private <a sensitive folder>\n" + QUICKSTART.replace("next:\n", ""))
+        print("\nTry it on your own vault:\n  gardener init --vault ~/YourVault\n" + QUICKSTART.replace("next:\n", ""))
         return 1 if failed else 0
     finally:
         log.removeHandler(shown); log.setLevel(level)
+        llm.HOME = real_home
         for w in workers:
             await w.shutdown()
         await asyncio.gather(*tasks, return_exceptions=True)

@@ -143,10 +143,10 @@ def test_planners_record_their_evidence():
     assert tag.evidence and set(tag.evidence) <= {"folder", "lexical", "cooccur", "similar"}
 
 
-def test_a_link_to_a_private_note_is_not_move_evidence():
+def test_a_link_to_a_never_move_note_is_not_move_evidence():
     from gardener.planner import plan_reorg
-    cfg = DriftConfig(no_llm_folders=["Payroll"], inbox_folders=["inbox"], reorg_min_evidence=1)
+    cfg = DriftConfig(inbox_folders=["inbox"], reorg_min_evidence=1)
     from gardener.models import Note
     notes = [Note("inbox/Q.md", "Q", links=["w-4", "ann"]), Note("Payroll/W-4.md", "W-4"), Note("People/Ann.md", "Ann")]
-    (p,) = plan_reorg(notes, cfg, ["People", "Payroll"])
+    (p,) = plan_reorg(notes, cfg, ["People", "Payroll"], never_move=["Payroll"])
     assert p.evidence["links"] == 1 and p.payload["to"].startswith("People/")

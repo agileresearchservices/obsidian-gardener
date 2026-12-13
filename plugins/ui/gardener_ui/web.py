@@ -8,7 +8,7 @@ of what was applied, skipped and undone, the latest decisions and problems).
 
 It listens on 127.0.0.1 only and answers only requests addressed to 127.0.0.1 or localhost, so other computers and web pages
 cannot reach it. It has no button that changes anything: it opens the index and the decision log read-only and never touches
-the vault. Every note is searchable, private folders included: nothing here leaves your computer. Searches are not logged."""
+the vault. Every note is searchable: nothing here leaves your computer. Searches are not logged."""
 from __future__ import annotations
 import argparse, asyncio, html, os, re, sys, threading, time, webbrowser
 from collections import Counter, defaultdict
@@ -16,10 +16,9 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
-from .paths import HOME
+from gardener.paths import HOME, TEMPORAL_UI, temporal_address
 
 PORT, PAGE_SIZE, POOL = 8765, 20, 200
-TEMPORAL_UI = "http://localhost:8233"
 TABS = (("/", "Search"), ("/jobs", "Running"), ("/schedules", "Schedules"), ("/log", "Worker log"), ("/recent", "Recent results"))
 RUN_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (\w+): (\d+) notes checked, (\d+) applied, (\d+) skipped(.*)$")
 MARK_ON, MARK_OFF = "\x02", "\x03"     # around matches in snippets: never in a note, so escaping cannot break them
@@ -130,7 +129,7 @@ class App:
                 f"<code>gardener service install</code>. Search still works.</div>")
 
     def settings(self) -> dict:
-        from .settings import load_settings
+        from gardener.settings import load_settings
         try:
             return load_settings(self.home)
         except Exception:  # noqa: BLE001 - a broken config.json must not take the page down
@@ -149,9 +148,9 @@ class App:
     # --- Search -------------------------------------------------------------------------------------------------------
 
     def search(self, qs: dict) -> str:
-        from .frontmatter import normalize_tag
-        from .query import browse, search
-        from .sqlite_index import SqliteIndex, ollama_embedder
+        from gardener.frontmatter import normalize_tag
+        from gardener.query import browse, search
+        from gardener.sqlite_index import SqliteIndex, ollama_embedder
         q = qs.get("q", [""])[0].strip()
         tags = [t for t in qs.get("tag", []) if t]
         folder = qs.get("folder", [""])[0]
@@ -170,7 +169,7 @@ class App:
         index = SqliteIndex(str(db), readonly=True)
         try:
             if q:
-                hits, mode, _ = search(index, q, POOL, embed=ollama_embedder(self.ollama_url, self.embed_model, timeout=15),
+                hits, mode = search(index, q, POOL, embed=ollama_embedder(self.ollama_url, self.embed_model, timeout=15),
                                        tags=tags, folder=folder, marks=(MARK_ON, MARK_OFF))
             else:
                 hits, mode = browse(index, tags, folder), ""
@@ -242,8 +241,8 @@ class App:
     # --- Observability --------------------------------------------------------------------------------------------------
 
     def jobs(self, qs: dict) -> str:
-        from . import preflight
-        from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
+        from gardener import preflight
+        from gardener.workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
 
         async def work(c):
             running = [wf async for wf in c.list_workflows('ExecutionStatus="Running"', limit=100)]
@@ -320,7 +319,7 @@ class App:
         return _page("/log", "Worker log", body, live=True)
 
     def recent(self, qs: dict) -> str:
-        from .decisions import DecisionStore
+        from gardener.decisions import DecisionStore
         now = time.time()
         try:
             runs = self.temporal(lambda c: _collect(c.list_workflows('WorkflowType="ReorgPlanWorkflow" AND ExecutionStatus!="Running"', limit=50)))
@@ -453,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--no-open", action="store_true", help="do not open a browser (the service uses this)")
     ap.add_argument("--home", default=HOME)
-    ap.add_argument("--address", default=os.getenv("TEMPORAL_ADDRESS", "localhost:7233"), help="Temporal server")
+    ap.add_argument("--address", default=temporal_address(), help="Temporal server")
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--embed-model", default="nomic-embed-text")
     a = ap.parse_args(argv)

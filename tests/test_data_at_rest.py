@@ -22,4 +22,4 @@ def test_an_ollama_on_another_machine_is_called_out_before_it_is_contacted():
     def get(_):
         raise AssertionError("not contacted")
     c = preflight.check_ollama("http://10.0.0.5:11434", "m", get=get)
-    assert c.level == preflight.WARN and "private folders included" in c.detail
+    assert c.level == preflight.WARN and "every note" in c.detail

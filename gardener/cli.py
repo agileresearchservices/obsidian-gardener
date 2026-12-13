@@ -1,9 +1,10 @@
 """gardener: one command for everything. Each subcommand forwards to the module that does the work.
 
-  gardener init --vault ~/Vault [--private Taxes ...]   write ~/.gardener/config.json (nothing in the vault is touched)
+  gardener setup                                         guided set-up: asks, signs you in, starts everything; safe to repeat
+  gardener uninstall                                     guided removal; your vault is never deleted
+  gardener init --vault ~/Vault                          write ~/.gardener/config.json (nothing in the vault is touched)
   gardener doctor                                        check what is installed and running, in plain words
   gardener status                                        one screen: running? what happened? did anything go wrong?
-  gardener ui                                            search your notes and watch the jobs in your browser (read-only)
   gardener up                                            run Temporal (dev server) and the worker in this terminal
   gardener run tags|frontmatter|reorg|links|propagate    run one job now; what passes the rules is applied (--preview: write nothing)
   gardener history log|why|stats|skipped|release         what was applied or skipped, and why (see `gardener history`)
@@ -13,13 +14,15 @@
   gardener --version
 """
 from __future__ import annotations
-import argparse, asyncio, inspect, json, os, shutil, socket, subprocess, sys, time
+from .paths import temporal_address, TEMPORAL_PORT
+import argparse, asyncio, inspect, json, shutil, socket, subprocess, sys, time
 from pathlib import Path
 from . import paths, plugins
-from .privacy import find_entry, unmatched
 
 
 QUICKSTART = """next:
+  gardener setup                           # guided: sign-ins, background services, jobs
+  or by hand:
   gardener up                              # terminal 1: Temporal and the worker
   gardener run frontmatter --preview       # terminal 2: what would it do? (also: tags, reorg)
   gardener run frontmatter                 # do it: what passes the rules is applied, with a snapshot
@@ -50,7 +53,6 @@ def _rules_suggestion(vault: Path) -> str:
 def init(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="gardener init", description="Write the config for a vault. Your notes are not touched.")
     paths.vault_arg(ap)
-    ap.add_argument("--private", action="append", default=[], metavar="FOLDER", help="a top-level folder that must never be sent to an API or changed (repeatable)")
     ap.add_argument("--schedules", action="store_true", help="also install the schedules, enabled; Temporal must be running")
     ap.add_argument("--create-rules", action="store_true", help="create Folder Rules.md in the vault from its folders (the only thing init can write there)")
     a = ap.parse_args(argv)
@@ -63,18 +65,8 @@ def init(argv: list[str]) -> int:
     f = home / "config.json"
     conf = json.loads(f.read_text()) if f.exists() else {}
     conf["vault"] = str(vault)
-    named = [(entry, find_entry(str(vault), entry)) for entry in a.private]
-    missing = [entry for entry, found in named if found is None]
-    if missing:   # a typo here would silently protect nothing
-        print(f"no such folder in the vault: {', '.join(map(repr, missing))}\ntop-level folders: {', '.join(sorted(p.name for p in vault.iterdir() if p.is_dir() and not p.name.startswith('.'))) or 'none'}\nnothing was written", file=sys.stderr)
-        return 1
-    conf["no_llm_folders"] = sorted({*conf.get("no_llm_folders", []), *(found for _, found in named)})
-    for entry in unmatched(str(vault), conf["no_llm_folders"]):
-        print(f"warning: private folder {entry!r} (already in config.json) matches nothing in the vault, so it protects nothing")
     f.write_text(json.dumps(conf, indent=2) + "\n")
-    print(f"wrote {f}\n  vault: {vault}\n  private folders (never sent to an API or changed): {conf['no_llm_folders'] or 'none yet'}")
-    if not conf["no_llm_folders"]:
-        print("  tip: list sensitive folders now with `gardener init --private Taxes --private Medical`, before enabling an API key")
+    print(f"wrote {f}\n  vault: {vault}")
     rules = vault / "Folder Rules.md"
     if rules.exists():
         print("  Folder Rules.md exists: reorg will use it")
@@ -104,7 +96,7 @@ def doctor(argv: list[str]) -> int:
     return preflight.main(["--sqlite-path", f"{paths.HOME}/index.db", "--write", *extra])
 
 
-def _port_open(port: int = 7233) -> bool:
+def _port_open(port: int = TEMPORAL_PORT) -> bool:
     with socket.socket() as s:
         s.settimeout(0.5)
         return s.connect_ex(("127.0.0.1", port)) == 0
@@ -120,7 +112,7 @@ def up(argv: list[str]) -> int:
             print("the Temporal CLI is not installed: `brew install temporal` (macOS) or https://docs.temporal.io/cli", file=sys.stderr)
             return 1
         paths.home().mkdir(parents=True, exist_ok=True)
-        temporal = subprocess.Popen([exe, "server", "start-dev", "--db-filename", str(paths.home() / "temporal.db")],
+        temporal = subprocess.Popen([exe, *paths.temporal_server_args(paths.home() / "temporal.db")],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(60):
             if _port_open():
@@ -130,9 +122,9 @@ def up(argv: list[str]) -> int:
             temporal.terminate()
             print("Temporal did not start within 30 seconds", file=sys.stderr)
             return 1
-        print("started Temporal (UI: http://localhost:8233)")
+        print(f"started Temporal (UI: {paths.TEMPORAL_UI})")
     else:
-        print("using the Temporal server already running on localhost:7233")
+        print(f"using the Gardener Temporal server already running on localhost:{TEMPORAL_PORT}")
     print("worker running; leave this open. Ctrl-C to stop.")
     try:
         asyncio.run(worker.main())
@@ -169,7 +161,7 @@ async def status(argv: list[str]) -> int:
     from . import preflight, schedule
     from .decisions import DecisionStore, summary_text
     from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
-    addr = os.getenv("TEMPORAL_ADDRESS", "localhost:7233")
+    addr = temporal_address()
     try:
         client = await asyncio.wait_for(Client.connect(addr), 5)
     except Exception:  # noqa: BLE001
@@ -204,19 +196,15 @@ async def status(argv: list[str]) -> int:
     return 0
 
 
-def ui(argv: list[str]) -> int:
-    from . import web
-    return web.main(argv)
-
-
 def demo(argv: list[str]) -> int:
     from . import demo as d
     return asyncio.run(d.main(argv))
 
 
-COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(status(argv)), "up": up, "ui": ui, "demo": demo, "run": _forward("run"), "history": _forward("history"),
+COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(status(argv)), "up": up, "demo": demo, "run": _forward("run"), "history": _forward("history"),
             "undo": _forward("undo"), "schedule": _forward("schedule"), "service": _forward("service"), "watch": _forward("watch"),
             "query": _forward("query"),
+            "setup": _forward("wizard"), "uninstall": lambda argv: _forward("wizard")(["uninstall", *argv]),
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}
 
 
@@ -253,7 +241,7 @@ def _run(command: str, argv: list[str], run=None) -> int:
     except RuntimeError as e:
         if "Failed client connect" not in str(e):
             raise
-        print(f"Temporal is not reachable at {os.getenv('TEMPORAL_ADDRESS', 'localhost:7233')}. Start it with `gardener up`.", file=sys.stderr)
+        print(f"Temporal is not reachable at {temporal_address()}. Start it with `gardener up`.", file=sys.stderr)
         return 1
 
 
@@ -278,7 +266,10 @@ def main(argv: list[str] | None = None) -> int:
     extra = _plugin_commands()          # a core command can never be replaced by a plugin
     if argv[0] in extra:
         return _run(argv[0], argv[1:], extra[argv[0]])
-    print(_help())
+    if argv[0] == "ui":
+        print("The web UI is an optional plugin: `gardener setup` adds it", file=sys.stderr)
+    else:
+        print(_help())
     return 2
 
 

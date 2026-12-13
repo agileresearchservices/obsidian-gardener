@@ -10,7 +10,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from gardener import import_cli
-from gardener import activities, import_activities as ia, importing, plugins
+from gardener import activities, import_activities as ia, importing, paths, plugins
 from gardener.decisions import DecisionStore
 from gardener.import_flow import ImportInput, ImportWorkflow
 from gardener.models import ReorgInput
@@ -70,11 +70,11 @@ def note(i=1, **kw):
 def setup(tmp_path, monkeypatch):
     vault, home = tmp_path / "vault", tmp_path / "home"
     (vault / "Projects").mkdir(parents=True)
-    (vault / "Private").mkdir()
     for n in (1, 2, 3):                                  # a tag is "existing" once three notes use it
         (vault / "Projects" / f"P{n}.md").write_text("---\ntags: [planning]\n---\nx\n")
     home.mkdir()
-    (home / "config.json").write_text(json.dumps({"plugins": ["fake"], "no_llm_folders": ["Private"], "sync_check": False}))
+    (home / "config.json").write_text(json.dumps({"plugins": ["fake"], "claude": True, "sync_check": False}))
+    monkeypatch.setattr(paths, "HOME", str(home))       # where the job asks whether Claude is turned on
     notes = [note()]
     claude = FakeClaude({"folder": "Projects", "tags": ["planning", "made-up"], "confidence": 0.9})
     plugin = plugins.Plugin(name="fake", sources={"fake": FakeSource(notes)})
@@ -148,7 +148,7 @@ async def test_undo_removes_the_note_and_it_does_not_come_back(setup):
 
 
 @pytest.mark.parametrize("answer", [
-    {"folder": "Private", "tags": [], "confidence": 1.0},          # never a private folder
+    {"folder": "Nowhere", "tags": [], "confidence": 1.0},          # never a folder that was not offered
     {"folder": "../outside", "tags": [], "confidence": 1.0},       # never outside the vault
     {"folder": "Projects", "tags": [], "confidence": 0.2},         # not sure enough
 ])
@@ -157,7 +157,6 @@ async def test_a_choice_that_is_not_safe_goes_to_meetings(setup, answer):
     async with await WorkflowEnvironment.start_time_skipping() as env:
         made, _ = await run(env, setup)
     assert made[0].target.startswith("Meetings/") and made[0].status == "applied"
-    assert "Private" not in setup.claude.prompts[0]
 
 
 async def test_with_writing_off_nothing_is_fetched_or_sent_to_claude(setup):
@@ -215,7 +214,7 @@ async def test_a_claude_error_part_way_is_retried_without_losing_meetings(setup)
     assert [p.status for p in made] == ["applied", "applied"]
 
 
-@pytest.mark.parametrize("config,rules", [({"no_llm_folders": ["Meetings"]}, ""), ({"import_folder": "../out"}, ""),
+@pytest.mark.parametrize("config,rules", [({"import_folder": "../out"}, ""),
                                           ({}, "## Never move\n- Meetings\n")])
 async def test_an_unusable_meetings_folder_stops_before_anything_is_read_or_sent(setup, config, rules):
     f = setup.home / "config.json"
@@ -290,3 +289,11 @@ def test_the_command_says_why_config_stops_imports(tmp_path, conf, word):
 
 def test_dollar_amounts_do_not_become_formulas_but_code_is_left_alone():
     assert importing.no_math("from $5 to $10, see `a$b` and \\$2") == "from \\$5 to \\$10, see `a$b` and \\$2"
+
+
+async def test_without_a_yes_a_meeting_is_imported_and_claude_is_not_asked(setup):
+    (setup.home / "config.json").write_text(json.dumps({"plugins": ["fake"], "sync_check": False}))
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        made, _ = await run(env, setup)
+    assert made[0].status == "applied" and made[0].target.startswith("Meetings/")
+    assert setup.claude.prompts == []

@@ -3,6 +3,7 @@ from datetime import timedelta
 from pathlib import Path
 from temporalio.client import ScheduleOverlapPolicy
 from gardener import schedule, service, snapshot
+from gardener import plugins
 
 
 def test_schedules_start_enabled_and_claude_ones_only_when_claude_works():
@@ -27,8 +28,7 @@ def test_schedules_skip_overlap_and_only_llm_ones_use_the_api():
 def test_launchd_plists_round_trip_and_use_absolute_paths(tmp_path):
     sp = service.specs(tmp_path, Path("/repo"), python="/repo/.venv/bin/python", temporal="/bin/temporal", vault="/v")
     assert "watcher" not in service.specs(tmp_path, Path("/repo"))          # no vault given: no watcher guessed
-    assert set(sp) == {"temporal", "worker", "ui", "watcher", "keepawake", "ollama"}
-    assert sp["ui"]["ProgramArguments"][1:] == ["-m", "gardener.web", "--no-open"] and sp["ui"]["StandardOutPath"].endswith("logs/ui.log")
+    assert set(sp) == {"temporal", "worker", "watcher", "keepawake", "ollama", *plugins.services(every=True)}
     assert sp["ollama"]["ProgramArguments"][-1] == "serve"
     for name, spec in sp.items():
         back = plistlib.loads(plistlib.dumps(spec))

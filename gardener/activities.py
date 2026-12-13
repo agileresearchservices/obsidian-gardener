@@ -10,8 +10,6 @@ from .applier import apply_add_link, apply_move, apply_create_note
 from .frontmatter import apply_set_frontmatter, plan_frontmatter, spare_commented_tags
 from .tagging import apply_add_tag, apply_rename_tag, parse_taxonomy, plan_tags
 from .decisions import DecisionStore, drop_rejected, keys
-from .privacy import is_private, sendable_links
-from .paths import anthropic_auth
 from .paths_guard import safe_path
 from .propagate import PROPAGATION_RECALL, ChangeStore, PropagationJudge, apply_add_addendum, change_hash, detect_changes, plan_propagation
 from .settle import check_settled, find_conflicts
@@ -19,7 +17,7 @@ from .snapshot import head_label, snapshot_or_zip, vault_lock
 from .planner import parse_never_move, parse_rules, plan_links, plan_reorg, validate
 from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
-from .llm import (DEFAULT_MODEL, BatchHandle, apply_verdicts, batch_status, cancel_batch, fetch_batch_verdicts,
+from .llm import (new_client, DEFAULT_MODEL, BatchHandle, apply_verdicts, batch_status, cancel_batch, fetch_batch_verdicts,
                   submit_link_batch, VerdictCache, merge, partition, remember)
 from .vault import parse_note, scan_vault
 
@@ -85,7 +83,7 @@ def heartbeating(every: float = 10.0):
 @offload
 def resolve_input_activity(inp: ReorgInput) -> ReorgInput:
     """Merge <home>/config.json (read now, on the worker's machine) into the run's input, so a scheduled run always uses the
-    current settings, above all the current never-send folders."""
+    current settings."""
     return apply_settings(inp, load_settings(inp.home))
 
 
@@ -167,7 +165,7 @@ def conflicts_activity(vault_path: str) -> list[str]:
 @activity.defn
 @offload
 def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal],
-                                     state_path: str = "", private: list[str] | None = None) -> dict[str, str]:
+                                     state_path: str = "") -> dict[str, str]:
     """"before" snapshot, the batch, "after" snapshot, all under the vault lock, so runs that finish together apply one
     batch at a time and each batch can be undone by itself. A retry keeps the first attempt's "before". What the batch is
     about to change is written to the state DB first, so undoing it can remember exactly that."""
@@ -179,7 +177,7 @@ def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number
             snapshot_or_zip(git_dir, vault_path, before)
         try:
             if not state_path:
-                return _apply_batch(vault_path, batch, private)
+                return _apply_batch(vault_path, batch)
             store = DecisionStore(state_path)
             try:
                 todo = drop_rejected(batch, store.rejected())   # checked under the lock: an undo may have happened since planning
@@ -189,7 +187,7 @@ def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number
                 out = {p.id: "skipped:already_imported" if p.id in had else "skipped:undone" for p in batch if p.id not in left}
                 store.record_applying(before, todo)
                 seen = _seen_hashes(vault_path, todo)
-                out.update(_apply_batch(vault_path, todo, private))
+                out.update(_apply_batch(vault_path, todo))
                 store.forget_applying(before, [k for p in todo if out[p.id].startswith("skipped") for k in keys(p)])
                 _keep_seen(state_path, vault_path, seen)
                 _record_imports(store, state_path, vault_path, [p for p in todo if p.action == "create_note" and out[p.id] in ("applied", "already_applied")])
@@ -239,25 +237,25 @@ def _keep_seen(state_path: str, vault_path: str, before: dict[str, str]) -> None
         store.close()
 
 
-def _apply_batch(vault_path: str, batch: list[Proposal], private: list[str] | None = None) -> dict[str, str]:
+def _apply_batch(vault_path: str, batch: list[Proposal]) -> dict[str, str]:
     """One result per proposal. A proposal that raises is reported and the rest of the batch still applies, so the batch
     always gets its "after" snapshot and can be undone. Only the error's type goes in the results."""
     out: dict[str, str] = {}
     for p in batch:
         heartbeat(p.id)
         try:
-            out[p.id] = _apply_one(vault_path, p, private)
+            out[p.id] = _apply_one(vault_path, p)
         except Exception as e:  # noqa: BLE001
             activity.logger.exception("applying %s failed", p.id)
             out[p.id] = f"skipped:error:{type(e).__name__}"
     return out
 
 
-def _apply_one(vault_path: str, p: Proposal, private: list[str] | None = None) -> str:
+def _apply_one(vault_path: str, p: Proposal) -> str:
     if p.action == "move":
-        return apply_move(vault_path, p, private=tuple(private or ()))
+        return apply_move(vault_path, p)
     if p.action == "create_note":
-        return apply_create_note(vault_path, p, private=tuple(private or ()))
+        return apply_create_note(vault_path, p)
     appliers = {"add_link": apply_add_link, "set_frontmatter": apply_set_frontmatter, "add_tag": apply_add_tag,
                 "rename_tag": apply_rename_tag, "add_addendum": apply_add_addendum}
     return appliers[p.action](vault_path, p) if p.action in appliers else "skipped:unsupported_action"
@@ -316,8 +314,7 @@ def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, ol
 
 
 def _anthropic():
-    import anthropic
-    return anthropic.Anthropic(**anthropic_auth())
+    return new_client()
 
 
 @activity.defn
@@ -327,7 +324,6 @@ def submit_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: li
     """Submit one Message Batch (50% price, async) with a request per source note, only for pairs not in the verdict
     cache. None when nothing needs judging (everything cached, or no link proposals)."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    proposals = sendable_links(notes, proposals, cfg)
     model = model or DEFAULT_MODEL
     cache = VerdictCache(cache_path) if cache_path else None
     try:
@@ -359,7 +355,6 @@ def collect_judge_batch_activity(vault_path: str, cfg: DriftConfig, proposals: l
     """Read finished batch results, store them in the verdict cache and merge with earlier cached verdicts.
     Requests that errored or expired leave their pairs '(unjudged)' and uncached, so the next run retries them."""
     notes = scan_vault(vault_path, cfg.ignore_dirs)
-    proposals = sendable_links(notes, proposals, cfg)
     model = model or DEFAULT_MODEL
     fresh = fetch_batch_verdicts(_anthropic(), handle) if handle is not None else {}
     cache = VerdictCache(cache_path) if cache_path else None
@@ -410,8 +405,7 @@ def plan_propagation_activity(vault_path: str, cfg: DriftConfig, changed: list[s
                              sqlite_path=sqlite_path, embed=_embedder(ollama_url, embed_model))
     if min_score is None:  # recall matters here (Claude is the precise filter), so the floor is well below the link-planning default
         min_score = getattr(searcher, "default_min_score", 0.25) * PROPAGATION_RECALL
-    props, processed = plan_propagation(notes, changed, searcher, PropagationJudge(model or DEFAULT_MODEL), today, min_score,
-                                       private=lambda path: is_private(path, cfg))
+    props, processed = plan_propagation(notes, changed, searcher, PropagationJudge(model or DEFAULT_MODEL), today, min_score)
     return PropagationPlan(props, processed)
 
 

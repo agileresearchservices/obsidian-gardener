@@ -7,7 +7,7 @@ the trigger; failures retry with backoff. The first run only records what is the
 from __future__ import annotations
 import argparse, asyncio, json, os, sys, tempfile, time
 from pathlib import Path
-from .paths import HOME, vault_arg
+from .paths import HOME, vault_arg, temporal_address
 
 SCHEDULE_ID = "gardener-reorg"
 
@@ -76,7 +76,7 @@ async def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     home, vault = Path(a.home).expanduser(), str(Path(a.vault).expanduser())
     base = DriftConfig()
-    state, address = home / "watch.json", os.getenv("TEMPORAL_ADDRESS", "localhost:7233")
+    state, address = home / "watch.json", temporal_address()
     seen = set(json.loads(state.read_text())["seen"]) if state.exists() else None
     print(f"watching {vault} (inbox folders {load_settings(home).get('inbox_folders', base.inbox_folders)}, quiet {a.quiet:.0f}s)", flush=True)
     failures = 0

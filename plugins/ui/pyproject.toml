@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gardener-ui"
+version = "0.1.0"
+description = "Optional Obsidian Gardener plugin: a local, read-only web page to search the vault and watch Gardener work"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+# Obsidian Gardener itself is not listed: install this into the environment that already has it, so that nothing of the same
+# name is ever fetched from a package index. The page needs nothing beyond the standard library.
+dependencies = []
+
+[project.entry-points."gardener.plugins"]
+ui = "gardener_ui:plugin"
+
+[tool.setuptools]
+packages = ["gardener_ui"]

@@ -4,7 +4,7 @@
     .venv/bin/pytest -q
 
 Tests use Temporal's local test server (downloaded on first run). Keep changes small and tested; the design rule is simplicity: only what
-passes the rule in `decisions.py` is written, and nothing touching `no_llm_folders` is changed or sent to an API (there are tests for both).
+passes the rule in `decisions.py` is written, and nothing is sent to the Anthropic API unless `config.json` says `"claude": true` (there are tests for both).
 A workflow change needs a `workflow.patched` guard unless it is deployed with nothing running; new `Proposal` fields need defaults.
 
 ## Workflow
@@ -15,7 +15,7 @@ there.
 Dependencies are pinned to exact versions in `pyproject.toml` (the comment there says how to redo the lists). Run `scripts/check.sh` on a
 Dependabot pull request before merging it.
 Fill in the pull request template: what changed, how you verified it, and whether it touches privacy, workflow code or vault writes.
-Never put note contents, API keys or private folder names in an issue, a pull request, a test fixture or a log line. Test fixtures use made-up notes.
+Never put note contents, API keys or folder names from a real vault in an issue, a pull request, a test fixture or a log line. Test fixtures use made-up notes.
 
 ## Golden tests
 `tests/test_golden.py` runs the planners on the demo's sample vault and compares every proposal (action, confidence, reason, evidence numbers) with

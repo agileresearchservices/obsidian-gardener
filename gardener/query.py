@@ -1,18 +1,13 @@
-"""Ask the local index a free-text question:  python -m gardener.query "tax form 2025" [--limit 10] [--tag t]... [--redact] [--json]
+"""Ask the local index a free-text question:  python -m gardener.query "tax form 2025" [--limit 10] [--tag t]... [--json]
 
 Hybrid: BM25 (FTS5) and, when Ollama is reachable and the index holds vectors, nearest chunks (sqlite-vec), merged by
 reciprocal-rank fusion. If the query cannot be embedded it falls back to keyword-only and says so on stderr.
---redact drops every hit under a never-send folder (config.json no_llm_folders), titles included; use it whenever the
-output may reach Claude or any other outside service. Without it everything in the vault is searchable.
---tag TAG (repeatable) keeps only notes that carry every given tag (a parent tag matches its nested ones: `project` finds `project/x`)."""
+"""
 from __future__ import annotations
 import argparse, json, re, sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from .frontmatter import normalize_tag
-from .models import DriftConfig
-from .privacy import is_private
-from .settings import drift_config, load_settings
 from .sqlite_index import SqliteIndex, _fts_quote, ollama_embedder
 from .paths import HOME
 
@@ -93,11 +88,11 @@ def browse(index: SqliteIndex, tags: list[str] = (), folder: str = "") -> list[H
             if (tagged is None or p in tagged) and (in_folder is None or p in in_folder)]
 
 
-def search(index: SqliteIndex, query: str, limit: int = 10, cfg: DriftConfig | None = None, redact: bool = False,
-           embed=None, tags: list[str] = (), folder: str = "", marks: tuple[str, str] = ("[", "]")) -> tuple[list[Hit], str, int]:
-    """(hits, mode, withheld). mode is "hybrid", or "keyword: <why it fell back>". `tags`: only notes carrying all of them;
+def search(index: SqliteIndex, query: str, limit: int = 10, embed=None, tags: list[str] = (), folder: str = "",
+           marks: tuple[str, str] = ("[", "]")) -> tuple[list[Hit], str]:
+    """(hits, mode). mode is "hybrid", or "keyword: <why it fell back>". `tags`: only notes carrying all of them;
     `folder`: only notes in that top-level folder ("." = the vault root)."""
-    pool = limit * 5 if redact else limit * 2     # redaction removes hits, so look further down the list first
+    pool = limit * 2
     allowed = tagged_paths(index, list(tags))
     in_folder = folder_paths(index, folder)
     if in_folder is not None:
@@ -122,22 +117,16 @@ def search(index: SqliteIndex, query: str, limit: int = 10, cfg: DriftConfig | N
     snippets = dict(kw)
     titles = dict(index.db.execute("select path, title from notes"))
     ranked = sorted(score, key=lambda p: -score[p])
-    withheld = 0
-    if redact and cfg is not None:
-        kept = [p for p in ranked if not is_private(p, cfg)]
-        withheld = len(ranked) - len(kept)
-        ranked = kept
     top = max(score.values(), default=1.0)
     hits = [Hit(p, titles.get(p, p), round(score[p] / top, 3), "both" if len(via[p]) == 2 else next(iter(via[p])),
                 snippets.get(p, "")) for p in ranked[:limit]]
-    return hits, mode, withheld
+    return hits, mode
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="gardener.query", description="Search the local vault index (hybrid, keyword fallback).")
     ap.add_argument("query", nargs="+")
     ap.add_argument("--limit", type=int, default=10)
-    ap.add_argument("--redact", action="store_true", help="omit hits under never-send folders (use when output may reach Claude)")
     ap.add_argument("--tag", action="append", default=[], metavar="TAG", help="only notes with this tag (repeatable: all must match)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--home", default=HOME)
@@ -149,18 +138,15 @@ def main(argv: list[str] | None = None) -> int:
     if not db.exists():
         print(f"no index at {db}; run a gardener job first so the vault gets indexed", file=sys.stderr)
         return 2
-    cfg = drift_config(load_settings(home))
     index = SqliteIndex(str(db))
-    hits, mode, withheld = search(index, " ".join(a.query), a.limit, cfg, a.redact, ollama_embedder(a.ollama_url, a.embed_model, timeout=15), a.tag)
+    hits, mode = search(index, " ".join(a.query), a.limit, ollama_embedder(a.ollama_url, a.embed_model, timeout=15), a.tag)
     if mode != "hybrid":
         print(f"[{mode}]", file=sys.stderr)
     if a.json:
-        print(json.dumps({"mode": mode, "withheld": withheld, "hits": [asdict(h) for h in hits]}, ensure_ascii=False, indent=1))
+        print(json.dumps({"mode": mode, "hits": [asdict(h) for h in hits]}, ensure_ascii=False, indent=1))
         return 0
     for h in hits:
         print(f"{h.score:5.2f}  {h.path}  ({h.via})" + (f"\n       {h.snippet}" if h.snippet else ""))
-    if withheld:
-        print(f"({withheld} more hit(s) in never-send folders omitted)")
     if not hits:
         print("no matches")
     return 0

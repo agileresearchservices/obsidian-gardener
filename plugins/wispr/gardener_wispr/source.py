@@ -56,14 +56,15 @@ class WisprSession:
     async def fetch(self, item: Item) -> StagedNote:
         data = await _get(self.client, item.id, content=0, transcript=0)
         content = await _whole(self.client, item.id, "content", data.get("content") or "")
-        content = ESCAPED.sub(r"\1", content)   # typed notes arrive with `\*\*bold\*\*`, which would show as symbols
+        content, summary = (ESCAPED.sub(r"\1", t)   # both arrive with `\*\*bold\*\*`, which would show as symbols
+                            for t in (content, data.get("summary") or ""))
         transcript = await _whole(self.client, item.id, "transcript", data.get("transcript") or "")
         if not transcript.strip():   # say so, or it looks like a failed import (Wispr's has_transcript can be true here)
             transcript = NO_TRANSCRIPT
         body = [f"## {heading}\n\n{text}" for heading, text in (("Notes", content), ("Transcript", transcript)) if text]
         names = [a if isinstance(a, str) else a.get("name") for a in data.get("attendees") or []]
         return StagedNote(id=item.id, title=data.get("title") or item.title, date=data.get("start") or item.date,
-                          summary=data.get("summary") or "", body="\n\n".join(body), fields={"wispr_id": item.id},
+                          summary=summary, body="\n\n".join(body), fields={"wispr_id": item.id},
                           attendees=[n for n in names if n])
 
 

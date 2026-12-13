@@ -8,21 +8,20 @@ nothing about whether workflows already running under an older version can conti
 `gardener --version` prints what is installed.
 
 ## Upgrading
-A Temporal workflow that is part-way through is continued by whatever code the worker is running now, so upgrade when nothing is running:
+A Temporal workflow that is part-way through is continued by whatever code the worker is running now, so upgrade when nothing is running.
 
-1. See what is on: `gardener status`, and note which schedules are enabled.
-2. Pause them: `gardener schedule disable <those names>`.
-3. Wait until no workflow is running: `temporal workflow list --query 'ExecutionStatus="Running"'`
-4. Stop the worker and watcher, so nothing runs while files change (macOS services: `gardener service uninstall --only worker --only watcher`;
-   otherwise stop `gardener up`). Update the code (`git pull --ff-only` or check out the release tag), then reinstall: `pipx install --force .`; if you installed with the
-   `curl` line, `pipx install --force git+https://github.com/agileresearchservices/obsidian-gardener@main` (nothing to pull). For a development
-   install `pip install -e .` whenever `pyproject.toml` changed. Do not upgrade unrelated packages in the same environment.
-   A plugin is upgraded separately: `pipx inject --force obsidian-gardener ./plugins/wispr` (see [plugins.md](plugins.md)).
-5. Start them again. macOS services: `gardener service install --only worker`, and
-   `gardener service install --only watcher --vault <vault>` if you use it. Otherwise `gardener up`.
-6. `gardener schedule install --vault <vault>` if the changelog says schedules changed (existing ones stay as they are; new ones start enabled
-   unless you add `--paused`). Then `gardener schedule enable <the names you paused>`.
-7. Check: `gardener doctor`, `gardener status`, and the newest lines of `~/.gardener/logs/worker.log` (services) or the `gardener up` terminal.
+1. `gardener status`, and note which schedules are on. Pause them: `gardener schedule disable <those names>`.
+2. Wait until no workflow is running: `temporal workflow list --address localhost:7234 --query 'ExecutionStatus="Running"'`
+3. Update and reinstall: in your clone, `git pull --ff-only` (or check out the release tag), then `pipx install --force .`. If you
+   installed with the `curl` line: `pipx install --force git+https://github.com/agileresearchservices/obsidian-gardener@main`.
+4. `gardener setup` and press Enter. It reinstalls missing plugins, brings older ones up to date and restarts the services.
+5. `gardener schedule enable <the names you paused>`, then check `gardener doctor` and `gardener status`.
+
+For a development install, `pip install -e .` whenever `pyproject.toml` changed. To move to another vault: `gardener uninstall`
+(keep the backup), then `gardener setup`.
+
+**macOS:** if your vault is in Documents, Desktop or iCloud Drive, macOS may block the background services, so jobs find no notes. If that
+happens, allow the Python that Gardener runs on under System Settings → Privacy & Security → Full Disk Access.
 
 Every finished run adds one line there, such as `tags: 42 notes checked, 0 applied, 0 skipped`, so a job with nothing to do can be told from
 one that did not run.
@@ -36,14 +35,28 @@ fail to replay. New `Proposal` fields need defaults.
 - **The code:** follow "Upgrading" with the previous release tag. Roll back only while nothing is running (`temporal workflow list`).
 
 ## Where things live
-`~/.gardener/` (or `GARDENER_HOME`): `config.json`, `state.db` (what was done, skipped and undone), the search index, `snapshots.git`, and `logs/` for services.
-Your vault is wherever `config.json` points; Gardener's own data is never stored inside it.
+`~/.gardener/` (or `GARDENER_HOME`): `config.json`, `state.db` (what was done, skipped and undone), the search index, `snapshots.git`,
+`temporal.db`, and `logs/` for services. `~/.config/gardener/installed` lists what Gardener itself installed. Your vault is wherever
+`config.json` points; Gardener's own data is never stored inside it.
+
+## Uninstalling
+`gardener uninstall` lists what it found, asks you to confirm, then asks:
+- **Keep a backup** of your data in `~/gardener-backups` (default yes; otherwise you must type `delete`). Saved secrets are deleted, not
+  backed up.
+- **Move imported meeting notes** out of your vault (default no). Nothing else in your vault is touched.
+- **Remove each thing Gardener installed**, such as the Temporal CLI, Ollama or the search model (default keep). What you had before is
+  left alone, and so are pipx, Python, git, your Claude sign-in and API keys: it prints the command for those.
+- **Remove the program** (default yes).
+
+It ends by printing how to restore from the backup.
+
+To move Gardener to another vault, uninstall (keeping the backup), then run `gardener setup`: history and undo snapshots belong to one vault.
 
 ## The web page
-`gardener ui` (or the `ui` service, `logs/ui.log`) serves http://127.0.0.1:8765; `--port` picks another. It listens on 127.0.0.1 only,
-refuses requests addressed to any other host name (so a web page cannot reach it through DNS rebinding), accepts only GET, and opens the
-index and `state.db` read-only. It does not log requests, so search terms are not written anywhere. It shows private notes, so do not
-expose the port (an SSH tunnel or a reverse proxy) without adding sign-in.
+The optional `ui` plugin (add it in `gardener setup`). Its service (`logs/ui.log`) serves http://127.0.0.1:8765. It can also be started
+by hand with the `ui` command, where `--port` picks another port. It listens on 127.0.0.1 only, refuses requests addressed to any other host name (so a web page cannot reach it
+through DNS rebinding), accepts only GET, and opens the index and `state.db` read-only. It does not log requests, so search terms are not
+written anywhere. It shows every note, so do not expose the port (an SSH tunnel or a reverse proxy) without adding sign-in.
 
 ## Releasing (maintainers)
 1. In a PR: if the Temporal CLI has a newer release, update its version and both checksums at the top of `install.sh` (from that release's
