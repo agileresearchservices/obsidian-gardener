@@ -1,7 +1,9 @@
 name: test
+# While the repo is private, Actions minutes are limited and a macOS minute counts as ten. So: run once per pull request (not again
+# on the merge to main) and keep one macOS job. tests/test_ci_budget.py holds this.
 on:
-  push: {branches: [main]}
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -22,8 +24,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13"]
+        include:
+          - {os: macos-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

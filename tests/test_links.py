@@ -1,17 +1,9 @@
 from pathlib import Path
-from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
-import pytest
-from gardener import activities as a
 from gardener.applier import apply_add_link
 from gardener.models import Proposal
 from gardener.planner import plan_links
 from gardener.search import LocalSearcher
 from gardener.vault import scan_vault
-from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, Decision, ApplyBatchesWorkflow,
-                                ReorgInput, ReorgPlanWorkflow)
-from gardener.workflows import ApprovalWorkflow
-from tests.helpers import start_plan
 
 NOTES = {
     "projects/Opensearch Tuning.md": "Tuning opensearch relevance with BM25 boosts and analyzers for hybrid vector search.",
@@ -59,30 +51,3 @@ def test_apply_add_link(tmp_path):
     assert apply_add_link(str(v), p2) == "applied"
     assert (v / "people/Bob.md").read_text().count("## Related") == 1
     assert apply_add_link(str(v), Proposal("x", "add_link", "nope.md", "r", {"link": "a"})) == "skipped:source_missing"
-
-
-async def test_links_workflow_end_to_end(tmp_path):
-    (tmp_path / "v").mkdir(); v = vault(tmp_path / "v")
-    try:
-        env = await WorkflowEnvironment.start_time_skipping()
-    except Exception as e:
-        pytest.skip(str(e))
-    async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.plan_links_activity]), \
-                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity,
-                                                                         a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]):
-            h = await start_plan(env, ReorgInput(str(v), mode="links", search_backend="local", min_score=0.2, git_dir=str(tmp_path / "s.git"), batch_size=10))
-            import asyncio
-            for _ in range(50):
-                pend = await h.query(ApprovalWorkflow.pending)
-                if pend:
-                    break
-                await asyncio.sleep(0.1)
-            keep = "link:projects/EKS Autoscaling.md->Bob"
-            await h.signal(ApprovalWorkflow.decide, Decision([keep], True))
-            await h.signal(ApprovalWorkflow.decide, Decision([p.id for p in pend if p.id != keep], False))
-            res = await h.result()
-    assert [p.id for p in res] == [keep]
-    assert "[[Bob]]" in (v / "projects/EKS Autoscaling.md").read_text()
-    assert "[[Bob]]" not in (v / "projects/Hybrid Search.md").read_text()

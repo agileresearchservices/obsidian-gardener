@@ -228,6 +228,6 @@ def apply_verdicts(notes: list[Note], proposals: list[Proposal], verdicts_by_pat
             if v is None:
                 out.append(replace(p, reason=p.reason + " (unjudged)"))
             elif v.keep and v.value >= min_value:
-                # the marker auto-approve requires; confidence is capped by the judge's own value (5 -> 1.0, 4 -> 0.8), so search and judge must both agree
+                # the marker applying a link requires; confidence is capped by the judge's own value (5 -> 1.0, 4 -> 0.8), so search and judge must both agree
                 out.append(replace(p, reason=v.reason or p.reason, payload={**p.payload, "judged": True}, confidence=round(min(p.confidence, v.value / 5), 3)))
     return out

@@ -7,7 +7,6 @@ from gardener import activities as a
 from gardener import applier
 from gardener.applier import apply_add_link, apply_move
 from gardener.models import Proposal
-from gardener.slack_notify import build_result_message
 from gardener.propagate import change_hash
 from gardener.vault import scan_vault
 
@@ -73,11 +72,6 @@ def test_one_failing_proposal_does_not_stop_the_batch(tmp_path, monkeypatch):
     assert out == {"link:bad.md->x": "skipped:error:PermissionError", "link:ok.md->x": "applied"}
 
 
-def test_partly_applied_is_not_reported_as_skipped():
-    text, _ = build_result_message("wf", {"move:a.md": "applied+skipped:links_not_rewritten:1"}, "")
-    assert "1 partly applied" in text
-
-
 def test_add_link_knows_the_note_under_any_alias_heading_or_folder(tmp_path):
     for body in ("[[Bob|Robert]]", "[[people/Bob#Role]]", "![[bob.md]]", "| [[Bob\\|R]] |"):
         (tmp_path / "n.md").write_text(body + "\n")
@@ -103,3 +97,29 @@ def test_add_link_refuses_a_note_rewritten_since_the_plan(tmp_path):
     assert apply_add_link(str(tmp_path), link("n.md", "Beta", target_hash=h)) == "applied"
     (tmp_path / "n.md").write_text("# N\nsomething else now\n")
     assert apply_add_link(str(tmp_path), link("n.md", "Alpha", target_hash=h)) == "skipped:changed_since_plan"
+
+
+async def test_a_partly_applied_move_counts_as_applied_and_can_be_undone_for_good(tmp_path, monkeypatch, capsys):
+    """A move that happened but left some links unrewritten changed the vault: it is reported, logged and remembered."""
+    from gardener import activities as a, history, undo
+    from gardener.decisions import DecisionStore
+    from gardener.models import ReorgInput
+    from gardener.run import outcome
+    from tests.helpers import gardening
+    real = a.apply_move
+    monkeypatch.setattr(a, "apply_move", lambda vault, p, **kw: real(vault, p, **kw) + "+skipped:links_not_rewritten:1")
+    from tests.test_reorg import strong_vault
+    (tmp_path / "v").mkdir()
+    v = strong_vault(tmp_path / "v")
+    git, state = str(tmp_path / "s.git"), str(tmp_path / "state.db")
+    inp = ReorgInput(str(v), search_backend="local", git_dir=git, state_path=state, sync_check=False)
+    async with gardening() as run:
+        props = await run(inp)
+    assert {p.id: p.status for p in props}["move:inbox/n1.md"] == "applied" and "applied: 1 move" in outcome(inp, props)
+    history.main(["log", "--state", state])
+    out = capsys.readouterr().out
+    assert "applied" in out and "move" in out and "inbox/n1.md" in out
+    undo.undo(str(v), git, undo.batches(git)[0][0], apply=True, state_path=state)
+    st = DecisionStore(state)
+    assert st.rejected() == {"move:inbox/n1.md"}
+    st.close()

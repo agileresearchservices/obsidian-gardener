@@ -2,7 +2,7 @@
 
 Polls the vault cheaply (no file-watching dependency), waits until a new note has been quiet for a while so a half-typed
 note isn't triaged, then fires the schedule's own action once with overlap policy BUFFER_ONE, so a trigger that lands while
-an earlier reorg run waits for approval is queued rather than dropped. A note counts as handled only once Temporal accepted
+an earlier reorg run is still working is queued rather than dropped. A note counts as handled only once Temporal accepted
 the trigger; failures retry with backoff. The first run only records what is there."""
 from __future__ import annotations
 import argparse, asyncio, json, os, sys, tempfile, time

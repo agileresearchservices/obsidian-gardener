@@ -1,15 +1,10 @@
-import asyncio
-import pytest
 import yaml
-from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
-from gardener import activities as a
 from gardener.frontmatter import apply_set_frontmatter, normalize_tag, plan_frontmatter
 from gardener.models import DriftConfig, Proposal
 from gardener.vault import parse_note
-from gardener.workflows import (SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, Decision, ReorgInput, ReorgPlanWorkflow)
-from gardener.workflows import ApprovalWorkflow
-from tests.helpers import start_plan
+from gardener.decisions import DecisionStore
+from gardener.workflows import ReorgInput
+from tests.helpers import gardening
 
 
 def prop(path, setv, expect):
@@ -84,31 +79,22 @@ def test_value_needing_quotes_roundtrips(tmp_path):
 
 
 async def test_frontmatter_workflow_end_to_end(tmp_path):
-    v = tmp_path / "v"
+    v, state = tmp_path / "v", str(tmp_path / "state.db")
     write(v, "a.md", "no frontmatter\n")
     write(v, "b.md", "---\nstatus: current\ntags: [Big Idea]\n---\nbody\n")
-    try:
-        env = await WorkflowEnvironment.start_time_skipping()
-    except Exception as e:
-        pytest.skip(str(e))
-    async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.plan_frontmatter_activity]), \
-                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity,
-                                                                         a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]):
-            h = await start_plan(env, ReorgInput(str(v), mode="frontmatter", config=DriftConfig(frontmatter_defaults={"status": "current"}), git_dir=str(tmp_path / "s.git"), batch_size=10))
-            for _ in range(50):
-                pend = await h.query(ApprovalWorkflow.pending)
-                if pend:
-                    break
-                await asyncio.sleep(0.1)
-            assert {p.id for p in pend} == {"fm:a.md", "fm:b.md"}
-            await h.signal(ApprovalWorkflow.decide, Decision(["fm:b.md"], True))
-            await h.signal(ApprovalWorkflow.decide, Decision(["fm:a.md"], False))
-            res = await h.result()
-    assert [p.id for p in res] == ["fm:b.md"]
+    st = DecisionStore(state)                                    # a.md's change was turned down earlier
+    st.db.execute("insert into decisions(key, action, decision, ts) values (?, 'set_frontmatter', 'undone', 1)",
+                  (__import__("gardener.decisions").decisions.reject_key(plan_frontmatter(
+                      [parse_note("a.md", "no frontmatter\n")], DriftConfig(frontmatter_defaults={"status": "current"}))[0]),))
+    st.db.commit(); st.close()
+    inp = ReorgInput(str(v), mode="frontmatter", config=DriftConfig(frontmatter_defaults={"status": "current"}), state_path=state,
+                     git_dir=str(tmp_path / "s.git"), sync_check=False)
+    async with gardening() as run:
+        res = await run(inp)
+        again = await run(inp)
+    assert [(p.id, p.status) for p in res] == [("fm:b.md", "applied")] and again == []
     assert (v / "b.md").read_text() == "---\nstatus: current\ntags: [big-idea]\n---\nbody\n"
-    assert (v / "a.md").read_text() == "no frontmatter\n"  # rejected: untouched
+    assert (v / "a.md").read_text() == "no frontmatter\n"  # turned down: untouched
 
 
 def test_applier_preserves_crlf_line_endings(tmp_path):

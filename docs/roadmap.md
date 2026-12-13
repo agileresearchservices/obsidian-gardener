@@ -7,18 +7,17 @@ Where Gardener could go next. None of it is promised or scheduled; the current s
 - Tag `v0.1.0` and date it in the [changelog](../CHANGELOG.md). This is the first run of the release workflow, so check its draft.
 - When the repository becomes public, turn on private vulnerability reporting and secret scanning.
 
-## Easier setup for Claude and Slack (worth doing before inviting others)
+## Easier setup for Claude (worth doing before inviting others)
 - Background services do not receive `ANTHROPIC_API_KEY`: today they only work with an `ant auth login` profile. Read the key from a
-  private file in `~/.gardener`, as the Slack tokens are, and say in the README how to provide it.
-- Ship a Slack app manifest file and a short step-by-step, and let a command set the channel instead of editing `config.json`.
+  private file in `~/.gardener`, and say in the README how to provide it.
 - List the prerequisites (Python, pipx, the Temporal CLI, with Linux links) before the first command.
+
+## Tune the rule
+The floors in [the reference](reference.md#what-gets-applied) are cautious first guesses. Use `gardener history skipped` and what gets undone to
+adjust them. Links need a high search score, and moves without embeddings need two kinds of evidence, so both apply rarely.
 
 ## Directions to think about
 Larger changes, not decided or designed. Each needs its own design before any code.
-
-### Drop Slack
-Fewer moving parts and a much shorter setup (no app, tokens or channel). Until there is a web page, approving would be terminal only, so
-the two are best considered together. If Slack goes, the Slack setup item above goes with it.
 
 ### Choose your AI provider
 Anthropic, OpenAI, Gemini or a local model through Ollama, for both the language model and embeddings.
@@ -28,8 +27,8 @@ Anthropic, OpenAI, Gemini or a local model through Ollama, for both the language
 - Private folders must stay out of every remote provider, and the README must say plainly what each choice sends where.
 
 ### Hosted version with a web page
-Run Gardener on a server (GCP is one example) with a web page for searching the vault and for watching and controlling the gardening:
-review proposals, approve, undo, see runs and schedules. It would replace Slack.
+Run Gardener on a server (GCP is one example) with a web page for searching the vault and for watching the gardening: what changed, undo,
+runs and schedules.
 - The vault would live on the server, so it needs a way to stay in step with the vault you edit (and to handle conflicts).
 - This changes the privacy promise: notes leave your machine. Private folders need a decision (never upload them, or encrypt them).
 - A page that can read notes and change the vault needs real sign-in, HTTPS and an audit trail.
@@ -49,5 +48,5 @@ tested restore. Useful for a local install too.
 
 ## Not planned
 - Windows.
-- Auto-approving model-written addenda.
-- Letting a model decide an approval or apply a change.
+- Letting a model decide what is applied, or apply it.
+- Approval queues or chat buttons: the point is that it runs itself.

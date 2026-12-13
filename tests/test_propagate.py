@@ -1,18 +1,16 @@
-import asyncio, json, uuid
+import json
 from types import SimpleNamespace as NS
 import pytest
 import yaml
-from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
 from gardener import activities as a
 from gardener.frontmatter import plan_frontmatter
 from gardener.models import DriftConfig, Proposal
 from gardener.propagate import (ChangeStore, Impact, PropagationJudge, apply_add_addendum, change_hash, detect_changes, plan_propagation)
 from gardener.search import Candidate
 from gardener.vault import parse_note
-from gardener.workflows import (LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, Decision, ReorgInput, ReorgPlanWorkflow)
-from gardener.workflows import ApprovalWorkflow
-from tests.helpers import start_plan
+from gardener.decisions import DecisionStore
+from gardener.workflows import ReorgInput
+from tests.helpers import gardening
 
 SRC = "---\ntitle: Ops Review\n---\nDecision: approvals now go through Bob's team instead of Alice.\n"
 OLD = "---\ntitle: Ops Process\nstatus: current\n---\nApprovals are handled by Alice.\n\n## Related\n- [[Other]]\n"
@@ -129,47 +127,118 @@ def test_planner_skips_default_in_opted_out_folders_but_still_cleans_tags():
     assert got == {"Articles/a.md": {"tags": ["big-idea"]}, "People/p.md": {"status": "current"}}
 
 
-async def test_propagate_workflow_baseline_then_edit_then_apply(tmp_path, monkeypatch):
+DECIDED = "---\ntitle: Ops Review\n---\nDecision: approvals now go through Bob's team instead of Alice.\n"
+
+
+def ops_vault(tmp_path, monkeypatch, judged=None):
+    """A vault with a meeting note and an older process note, and a stubbed model that says the process note is updated."""
     v = tmp_path / "v"
     for rel, text in {"Meetings/Ops Review.md": "---\ntitle: Ops Review\n---\nWeekly ops review notes.\n",
                       "Processes/Ops Process.md": OLD, "Other.md": "x\n"}.items():
         (v / rel).parent.mkdir(parents=True, exist_ok=True)
         (v / rel).write_text(text)
+
     class J:
         def __init__(self, model): pass
         def judge(self, src, cands):
+            if judged is not None:
+                judged.append(src.path)
             return ["Approvals moved."], [Impact(c.title, "updates" if c.title == "Ops Process" else "none",
                                                  "Approvals now go through Bob's team." if c.title == "Ops Process" else "", "Same approvals topic.") for c in cands]
     monkeypatch.setattr(a, "PropagationJudge", J)
-    try:
-        env = await WorkflowEnvironment.start_time_skipping()
-    except Exception as e:
-        pytest.skip(str(e))
-    state = str(tmp_path / "state.db")
-    inp = lambda: ReorgInput(str(v), mode="propagate", search_backend="local", state_path=state, min_score=0.0, propagate_quiet_minutes=0, git_dir=str(tmp_path / "s.git"), batch_size=5, approval_timeout_days=1)
-    async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.detect_changes_activity, a.mark_seen_activity, a.filter_rejected_activity, a.filter_pending_activity, a.register_pending_activity, a.clear_pending_activity, a.record_decisions_activity]), \
-                   Worker(env.client, task_queue=LLM_QUEUE, activities=[a.plan_propagation_activity]), \
-                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.snapshot_activity, a.conflicts_activity, a.apply_batch_activity, a.apply_snapshotted_batch_activity, a.settle_activity]):
-            first = await env.client.execute_workflow(ReorgPlanWorkflow.run, inp(), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
-            assert first == []  # baseline run proposes nothing
-            (v / "Meetings/Ops Review.md").write_text("---\ntitle: Ops Review\n---\nDecision: approvals now go through Bob's team instead of Alice.\n")
-            h = await start_plan(env, inp())
-            for _ in range(100):
-                pend = await h.query(ApprovalWorkflow.pending)
-                if pend:
-                    break
-                await asyncio.sleep(0.1)
-            assert [p.target for p in pend] == ["Processes/Ops Process.md"]
-            await h.signal(ApprovalWorkflow.decide, Decision([pend[0].id], True))
-            res = await h.result()
-            third = await env.client.execute_workflow(ReorgPlanWorkflow.run, inp(), id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
-    assert [p.id for p in res] == [pend[0].id]
+
+    def inp(**kw):
+        kw = {"mode": "propagate", "search_backend": "local", "state_path": str(tmp_path / "state.db"), "min_score": 0.0,
+              "propagate_quiet_minutes": 0, "git_dir": str(tmp_path / "s.git"), "sync_check": False,
+              "min_confidence": {"add_addendum": 0.0}, **kw}
+        return ReorgInput(str(v), **kw)
+
+    return v, inp, (lambda: (v / "Meetings/Ops Review.md").write_text(DECIDED))
+
+
+async def test_propagate_workflow_baseline_then_edit_then_apply(tmp_path, monkeypatch):
+    v, inp, decide = ops_vault(tmp_path, monkeypatch)
+    async with gardening() as run:
+        assert await run(inp()) == []  # baseline run proposes nothing
+        decide()
+        res = await run(inp())
+        third = await run(inp())
+    assert [(p.target, p.status) for p in res] == [("Processes/Ops Process.md", "applied")]
     out = (v / "Processes/Ops Process.md").read_text()
     assert "Approvals now go through Bob's team. See [[Ops Review]]." in out and out.index("[!update]") < out.index("## Related")
     assert "updated: " in out and "lifecycle" not in out  # 'updates' impact only stamps `updated`
     assert third == []  # the edit was marked seen, and Gardener's own addendum did not count as a new change
+
+
+async def test_a_capped_addendum_leaves_its_source_unseen_until_it_is_applied(tmp_path, monkeypatch):
+    judged: list = []
+    v, inp, decide = ops_vault(tmp_path, monkeypatch, judged)
+    async with gardening() as run:
+        await run(inp())
+        decide()
+        first = await run(inp(auto_max_per_run=0))
+        assert [p.status for p in first] == ["deferred"]
+        second = await run(inp())
+        third = await run(inp())
+    assert [p.status for p in second] == ["applied"] and third == [] and len(judged) == 2
+
+
+@pytest.mark.parametrize("result", ["skipped:changed_since_plan", None], ids=["changed-since-plan", "halted"])
+async def test_an_addendum_that_was_not_written_is_retried(tmp_path, monkeypatch, result):
+    from temporalio import activity
+    judged: list = []
+    v, inp, decide = ops_vault(tmp_path, monkeypatch, judged)
+
+    @activity.defn(name="apply_snapshotted_batch_activity")
+    async def refuses(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str, private: list[str]) -> dict[str, str]:
+        return {p.id: result for p in batch} if result else {}          # {}: applying stopped before this one
+
+    async with gardening(refuses) as run:
+        await run(inp())
+        decide()
+        first, second = await run(inp()), await run(inp())
+    assert [p.status for p in first] == [p.status for p in second] == ["skipped" if result else "deferred"] and len(judged) == 2
+
+
+async def test_preview_and_off_mark_nothing_seen(tmp_path, monkeypatch):
+    judged: list = []
+    v, inp, decide = ops_vault(tmp_path, monkeypatch, judged)
+    async with gardening() as run:
+        await run(inp())
+        decide()
+        preview = await run(inp(git_dir=""))
+        off = await run(inp(automation="off"))
+        on = await run(inp())
+    assert [p.status for p in preview] == [p.status for p in off] == ["would_apply"] and [p.status for p in on] == ["applied"]
+    assert "[!update]" in (v / "Processes/Ops Process.md").read_text()
+
+
+async def test_an_addendum_below_its_floor_is_skipped(tmp_path, monkeypatch):
+    v, inp, decide = ops_vault(tmp_path, monkeypatch)
+    async with gardening() as run:
+        await run(inp())
+        decide()
+        res = await run(inp(min_confidence={"add_addendum": 1.01}))
+    assert [p.status for p in res] == ["skipped"] and "[!update]" not in (v / "Processes/Ops Process.md").read_text()
+
+
+async def test_an_undone_addendum_is_not_written_again(tmp_path, monkeypatch):
+    from gardener import undo
+    v, inp, decide = ops_vault(tmp_path, monkeypatch)
+    old = v / "Processes/Ops Process.md"
+    async with gardening() as run:
+        await run(inp())
+        decide()
+        await run(inp())
+        git = str(tmp_path / "s.git")
+        undo.undo(str(v), git, undo.batches(git)[0][0], apply=True, state_path=str(tmp_path / "state.db"))
+        assert old.read_text() == OLD
+        (v / "Meetings/Ops Review.md").write_text(DECIDED + "Effective Monday.\n")     # the source is edited again
+        again = await run(inp())
+    assert again == [] and old.read_text() == OLD
+    st = DecisionStore(str(tmp_path / "state.db"))
+    assert st.summary(0)["undone"] == {"add_addendum": 1}
+    st.close()
 
 
 def test_relevant_passages_finds_the_buried_line_in_a_long_note():
@@ -240,8 +309,8 @@ def test_proposal_drops_a_section_the_note_does_not_have():
     assert props[0].payload["section"] == "Related"
 
 
-def test_two_approved_addenda_on_one_note_stack_and_the_first_lifecycle_wins(tmp_path):
-    """Each was read and approved on its own, so both are written; the second may not silently overrule the first's frontmatter."""
+def test_two_addenda_on_one_note_stack_and_the_first_lifecycle_wins(tmp_path):
+    """Both pass the rule, so both are written; the second may not silently overrule the first's frontmatter."""
     from gardener.models import Note
     from gardener.propagate import Impact, _proposal, apply_add_addendum
     from gardener.vault import parse_note
@@ -258,3 +327,19 @@ def test_two_approved_addenda_on_one_note_stack_and_the_first_lifecycle_wins(tmp
     text = (tmp_path / "Old.md").read_text()
     assert "A changed it." in text and "B changed it." in text
     assert "lifecycle: stale" in text and "superseded_by" not in text
+
+
+async def test_a_removed_addendum_does_not_block_one_for_a_later_change(tmp_path, monkeypatch):
+    judged: list = []
+    v, inp, decide = ops_vault(tmp_path, monkeypatch, judged)
+    async with gardening() as run:
+        await run(inp())
+        decide()
+        first = await run(inp())
+        target = v / "Processes/Ops Process.md"
+        target.write_text(OLD)                                    # the person takes the first one out
+        src = v / "Meetings/Ops Review.md"
+        src.write_text(src.read_text() + "\nThe team then moved approvals to Carol.\n")
+        second = await run(inp())
+    assert [p.status for p in first] == [p.status for p in second] == ["applied"]
+    assert (v / "Processes/Ops Process.md").read_text().count("[!update]") == 1

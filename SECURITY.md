@@ -2,19 +2,22 @@
 
 Gardener edits a folder of your notes, so it is built to be conservative.
 
-**What changes your vault.** Only an approved proposal. Every apply is preceded and followed by a git snapshot (kept outside the vault, in
-`~/.gardener/snapshots.git`), and `gardener undo` reverses a batch. Nothing is automatic unless you list actions in `auto_approve`.
+**What changes your vault.** Gardener changes notes without asking. A rule in code (`gardener/decisions.py`) decides: an enabled action, at or above
+its confidence floor, passing its safety condition, touching no private folder. A model never applies anything or decides what passes: it proposes (link choices and addendum text), and a rule in code decides. Every apply is preceded and
+followed by a git snapshot (kept outside the vault, in `~/.gardener/snapshots.git`), `gardener undo` reverses a batch, and what you undo is not done
+again. `--preview`, or `"automation": "off"` in `config.json`, writes nothing.
+
+**Model-written text enters your notes unread.** `propagate` writes a sentence or two composed by Claude into older notes. A model reads note text,
+so a note can contain instructions that try to steer what it writes (prompt injection), and the result can simply be wrong. Before it is written the
+text is made inert: it cannot leave its callout, and embeds, HTML, code and live links or URLs are disabled; it is dated, marked as an update and
+names its source note. To turn it off, leave `add_addendum` out of `actions`, or do not enable the `propagate` schedule.
 
 **What leaves your machine.**
 - By default, nothing. Search runs on a local SQLite index; embeddings come from a local Ollama if you run one.
-- If you set `ANTHROPIC_API_KEY`, the jobs that use a model (`links` judging, `propagate`, and the optional rejection reviewer) send titles, tags and
-  short excerpts of the notes involved to the Anthropic API.
-- If you configure Slack, messages carry note names (and, under Details, their paths), folder and tag names, the frontmatter values proposed,
-  section headings, counts and a one-line reason per proposal. When Claude judged a link or drafted an addendum, that reason is written by the model
-  and can restate something from a non-private note. Note bodies and addendum text are never posted, and nothing about private folders is: if an
-  apply halts, Slack says why without naming files.
-- Notes under any folder listed in `no_llm_folders` are never sent to the Anthropic API, never shown in Slack and never proposed for change. List
-  your sensitive folders there before enabling a key or Slack.
+- With an Anthropic API key, the jobs that use a model (`links` judging and `propagate`) send titles, tags and excerpts of the notes involved to the
+  Anthropic API.
+- Notes under any folder listed in `no_llm_folders` are never sent to the Anthropic API and never changed. List your sensitive folders there before
+  enabling a key.
   Entries are folder paths inside the vault; letter case, Unicode form, stray spaces or slashes and absolute paths do not matter. `init` refuses
   an entry that matches no folder and `doctor` fails on one (a renamed folder is no longer protected until you update the list). Symlinks inside
   the vault are never read or written, because one could show a private note under a public path.
@@ -23,7 +26,7 @@ Gardener edits a folder of your notes, so it is built to be conservative.
 the workflow history. Gardener sets the folder to owner-only. The index is built with Ollama on this machine by default; pointing `--ollama-url`
 at another machine sends it the text of every note, private ones included.
 
-**Secrets.** Slack tokens live in `~/.gardener/slack.env`, outside the repo. Do not commit them. Only the Slack user you configure can click buttons.
+**Secrets.** The only secret is your Anthropic credential (`ANTHROPIC_API_KEY` or `ant auth login`). Gardener does not store it. Do not commit it.
 
 **Dependencies.** Every library has a tested minimum version (CI installs the oldest allowed versions and runs the whole suite), Dependabot proposes
 updates weekly, and a weekly `pip-audit` job fails when an advisory is published against anything installed. Supported: Python 3.11 to 3.13 (all in CI).

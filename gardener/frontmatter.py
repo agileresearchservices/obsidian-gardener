@@ -3,6 +3,7 @@ The applier edits only the keys it was asked to change, line by line, so comment
 everything else in the note's frontmatter (and the whole body) are left byte-for-byte alone."""
 from __future__ import annotations
 import re
+from dataclasses import replace
 import yaml
 from .models import DriftConfig, Note, Proposal
 from .privacy import is_private
@@ -26,6 +27,43 @@ def normalize_tag(tag: str) -> str:
     return re.sub(r"[^\w/\-]", "", t).strip("-/")          # unicode letters kept: "café" is not "caf"
 
 
+def lossy_tag(tag: str) -> bool:
+    """Normalizing would throw characters away ("C++" -> "c", an emoji -> nothing), turning one tag into another."""
+    plain = re.sub(r"[\s_]+", "-", str(tag).strip().lstrip("#").lower()).strip("-/")
+    return normalize_tag(tag) != plain
+
+
+def tags_have_comment(fm_text: str) -> bool:
+    """True when the `tags` key (its line and any block-list lines under it) carries a YAML comment, which a rewrite would lose."""
+    lines, inside = fm_text.split("\n"), False
+    for line in lines:
+        if re.match(r"^tags\s*:", line):
+            inside = True
+        elif inside and (not line.strip() or line[:1] in " -\t"):
+            pass
+        else:
+            inside = False
+        if inside and re.search(r"(^|\s)#", line.split(":", 1)[1] if line.startswith("tags") else line):
+            return True
+    return False
+
+
+def spare_commented_tags(vault: str, p: Proposal) -> Proposal | None:
+    """Drop the tag clean-up from a proposal whose note has a comment in its `tags` block; the other keys still go ahead."""
+    path = safe_path(vault, p.target)
+    if "tags" not in p.payload["set"] or path is None or not path.is_file():
+        return p
+    m = _FM.match(path.read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n"))
+    if not (m and tags_have_comment(m.group(1))):
+        return p
+    setv = {k: v for k, v in p.payload["set"].items() if k != "tags"}
+    if not setv:
+        return None
+    reason = "; ".join(part for part in p.reason.split("; ") if part != "normalize tags")
+    return replace(p, reason=reason, evidence={"rule": sorted(setv)},
+                   payload={"set": setv, "expect": {k: v for k, v in p.payload["expect"].items() if k != "tags"}})
+
+
 def _fm_tags(fm: dict) -> list[str] | None:
     raw = fm.get("tags")
     if raw is None:
@@ -40,7 +78,7 @@ def plan_frontmatter(notes: list[Note], cfg: DriftConfig) -> list[Proposal]:
     a clean list (lowercase, hyphenated, deduplicated). Nothing is invented: keys without a default are left to the user."""
     out: list[Proposal] = []
     for n in notes:
-        if n.path.lower() == "todo.md" or n.path in cfg.system_notes or n.path == cfg.tag_taxonomy_note or is_private(n.path, cfg):   # private notes are never proposed for change, with or without Slack
+        if n.path.lower() == "todo.md" or n.path in cfg.system_notes or n.path == cfg.tag_taxonomy_note or is_private(n.path, cfg):   # private notes are never proposed for change
             continue
         fm = n.frontmatter
         setv: dict = {}
@@ -54,7 +92,7 @@ def plan_frontmatter(notes: list[Note], cfg: DriftConfig) -> list[Proposal]:
                 expect[key] = None
                 why.append(f"add {key}: {cfg.frontmatter_defaults[key]}")
         tags = _fm_tags(fm)
-        if tags is not None:
+        if tags is not None and not any(map(lossy_tag, tags)):   # nobody reviews this: leave a list it cannot clean safely
             clean = list(dict.fromkeys(t for t in map(normalize_tag, tags) if t))
             if clean != fm.get("tags"):
                 setv["tags"], expect["tags"] = clean, fm.get("tags")
@@ -116,6 +154,8 @@ def apply_set_frontmatter(vault: str, p: Proposal) -> str:
         if loaded is not None and not isinstance(loaded, dict):
             return "skipped:invalid_frontmatter"
         current = loaded or {}
+    if "tags" in setv and m and tags_have_comment(m.group(1)):
+        return "skipped:comment_in_tags"
     if all(_plain(current.get(k, _MISSING)) == _plain(v) for k, v in setv.items()):
         return "already_applied"
     if any(_plain(current.get(k)) != _plain(expect.get(k)) for k in setv):

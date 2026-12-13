@@ -2,13 +2,13 @@
 
   gardener init --vault ~/Vault [--private Taxes ...]   write ~/.gardener/config.json (nothing in the vault is touched)
   gardener doctor                                        check what is installed and running, in plain words
-  gardener status                                        one screen: running? anything waiting? what happened last?
+  gardener status                                        one screen: running? what happened? did anything go wrong?
   gardener up                                            run Temporal (dev server) and the worker in this terminal
-  gardener run tags|frontmatter|reorg|links|propagate    plan changes; approved ones are applied (add --preview to plan only)
-  gardener approve list|yes|no|...                       review and decide proposals (see `gardener approve`)
+  gardener run tags|frontmatter|reorg|links|propagate    run one job now; what passes the rules is applied (--preview: write nothing)
+  gardener history log|why|stats|skipped|release         what was applied or skipped, and why (see `gardener history`)
   gardener demo                                          try everything on a throwaway sample vault; touches nothing of yours
   gardener undo --list | <sha> [--apply]                 reverse an applied batch
-  gardener schedule | service | slack | watch | worker   unattended running (service: macOS), Slack approvals, the file watcher
+  gardener schedule | service | watch | worker           unattended running (service: macOS), the file watcher
   gardener --version
 """
 from __future__ import annotations
@@ -19,12 +19,12 @@ from .privacy import find_entry, unmatched
 
 
 QUICKSTART = """next:
-  gardener up                 # terminal 1: Temporal and the worker
-  gardener run tags           # terminal 2: plan (also: frontmatter, reorg, links)
-  gardener approve list       # review what it proposes
-  gardener approve yes --group <text>   # approve a group from the list (or ids, 'prefix*'); `no` rejects
-  gardener status             # is it running? what is waiting?
-  gardener undo --list        # changed your mind? reverse a batch"""
+  gardener up                              # terminal 1: Temporal and the worker
+  gardener run frontmatter --preview       # terminal 2: what would it do? (also: tags, reorg)
+  gardener run frontmatter                 # do it: what passes the rules is applied, with a snapshot
+  gardener schedule install && gardener schedule enable gardener-frontmatter gardener-tags gardener-reorg     # keep doing it
+  gardener history log                     # what changed
+  gardener undo --list                     # not what you wanted? reverse a batch; it is not proposed again"""
 
 
 def _call(fn, argv: list[str]) -> int:
@@ -49,7 +49,7 @@ def _rules_suggestion(vault: Path) -> str:
 def init(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="gardener init", description="Write the config for a vault. Your notes are not touched.")
     paths.vault_arg(ap)
-    ap.add_argument("--private", action="append", default=[], metavar="FOLDER", help="a top-level folder that must never be sent to an API, shown in Slack or changed (repeatable)")
+    ap.add_argument("--private", action="append", default=[], metavar="FOLDER", help="a top-level folder that must never be sent to an API or changed (repeatable)")
     ap.add_argument("--schedules", action="store_true", help="also install the (paused) schedules; Temporal must be running")
     ap.add_argument("--create-rules", action="store_true", help="create Folder Rules.md in the vault from its folders (the only thing init can write there)")
     a = ap.parse_args(argv)
@@ -71,9 +71,9 @@ def init(argv: list[str]) -> int:
     for entry in unmatched(str(vault), conf["no_llm_folders"]):
         print(f"warning: private folder {entry!r} (already in config.json) matches nothing in the vault, so it protects nothing")
     f.write_text(json.dumps(conf, indent=2) + "\n")
-    print(f"wrote {f}\n  vault: {vault}\n  private folders (never sent to an API or shown in Slack): {conf['no_llm_folders'] or 'none yet'}")
+    print(f"wrote {f}\n  vault: {vault}\n  private folders (never sent to an API or changed): {conf['no_llm_folders'] or 'none yet'}")
     if not conf["no_llm_folders"]:
-        print("  tip: list sensitive folders now with `gardener init --private Taxes --private Medical`, before enabling Slack or an API key")
+        print("  tip: list sensitive folders now with `gardener init --private Taxes --private Medical`, before enabling an API key")
     rules = vault / "Folder Rules.md"
     if rules.exists():
         print("  Folder Rules.md exists: reorg will use it")
@@ -89,6 +89,8 @@ def init(argv: list[str]) -> int:
             print("  schedules installed, all paused. When you are ready: `gardener schedule enable gardener-frontmatter gardener-tags gardener-reorg` (these need no API key)")
         except Exception as e:  # noqa: BLE001 - Temporal not running yet
             print(f"  could not install schedules ({type(e).__name__}): start Temporal with `gardener up`, then run `gardener schedule install`")
+    print("\nGardener changes notes by itself: nothing asks you first. Every batch is snapshotted and `gardener undo` reverses it."
+          '\nTo have it only plan and log, add "automation": "off" to config.json.')
     print("\n" + QUICKSTART + "\nNot ready to commit to a service? `gardener demo` shows the whole flow on a sample vault first.")
     return 0
 
@@ -146,12 +148,6 @@ def _ago(seconds: float) -> str:
     return f"{s}s ago" if s < 90 else f"{s // 60}m ago" if s < 5400 else f"{s // 3600}h ago" if s < 172800 else f"{s // 86400}d ago"
 
 
-def waiting_line(pending_by_wf: dict) -> str:
-    from collections import Counter
-    kinds = Counter(p.action for ps in pending_by_wf.values() for p in ps)
-    return "nothing waiting for you" if not kinds else f"{sum(kinds.values())} waiting: " + ", ".join(f"{n} {a}" for a, n in sorted(kinds.items()))
-
-
 def schedules_line(states: dict[str, bool]) -> str:
     on = sorted(n.removeprefix("gardener-") for n, paused in states.items() if not paused)
     off = sorted(n.removeprefix("gardener-") for n, paused in states.items() if paused)
@@ -162,16 +158,15 @@ def last_run_line(wf, now: float) -> str:
     if wf is None:
         return "no planning run yet (`gardener run tags`)"
     when = wf.start_time.timestamp() if getattr(wf, "start_time", None) else now
-    return f"{wf.id.rsplit('-approve', 1)[0][:40]} {_ago(now - when)} ({wf.status.name.lower() if wf.status else '?'})"
+    return f"{wf.id[:40]} {_ago(now - when)} ({wf.status.name.lower() if wf.status else '?'})"
 
 
 async def status(argv: list[str]) -> int:
-    """One screen, counts only (no note names): is it running, is anything waiting, what happened last."""
+    """One screen: is it running, what happened last, what was changed, did anything go wrong."""
     import time
     from temporalio.client import Client
     from . import preflight, schedule
     from .decisions import DecisionStore, summary_text
-    from .digest import pending_by_wf
     from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
     addr = os.getenv("TEMPORAL_ADDRESS", "localhost:7233")
     try:
@@ -186,21 +181,25 @@ async def status(argv: list[str]) -> int:
     if any(c.level != preflight.OK for c in workers):
         print("            no worker is polling: run `gardener up` (or start the service)")
     print(f"Schedules:  {schedules_line(await schedule.schedule_states(client))}")
-    pend = await pending_by_wf(client)
-    print(f"Waiting:    {waiting_line(pend)}")
     last = None
     async for wf in client.list_workflows('WorkflowType="ReorgPlanWorkflow"', limit=1):
         last = wf
     print(f"Last run:   {last_run_line(last, now)}")
     try:
         store = DecisionStore(paths.STATE)
-        text = summary_text(store.summary(now - 7 * 86400), 7)
+        text, events = summary_text(store.summary(now - 7 * 86400), 7), store.events(now - 7 * 86400)
         store.close()
     except Exception:  # noqa: BLE001
-        text = ""
-    print(f"Decisions:  {text or 'nothing recorded in the last 7 days'}")
-    if pend:
-        print("\nnext: gardener approve list")
+        text, events = "", []
+    print(f"Changes:    {text or 'nothing recorded in the last 7 days'}")
+    if events:
+        latest, times = {}, {}
+        for ts, what in events:   # newest first: the same problem on every run is one line, not a screenful
+            latest.setdefault(what, ts)
+            times[what] = times.get(what, 0) + 1
+        print(f"Problems:   {len(latest)} in the last 7 days")
+        for what, ts in list(latest.items())[:5]:
+            print(f"            {_ago(now - ts)}{f' ({times[what]} times)' if times[what] > 1 else ''}: {what}")
     return 0
 
 
@@ -209,9 +208,9 @@ def demo(argv: list[str]) -> int:
     return asyncio.run(d.main(argv))
 
 
-COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(status(argv)), "up": up, "demo": demo, "run": _forward("run"), "approve": _forward("approve"),
+COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(status(argv)), "up": up, "demo": demo, "run": _forward("run"), "history": _forward("history"),
             "undo": _forward("undo"), "schedule": _forward("schedule"), "service": _forward("service"), "watch": _forward("watch"),
-            "query": _forward("query"), "slack": lambda argv: asyncio.run(__import__("gardener.slack_bot", fromlist=["main"]).main()),
+            "query": _forward("query"),
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}
 
 

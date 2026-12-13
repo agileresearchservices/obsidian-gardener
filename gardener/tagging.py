@@ -6,10 +6,7 @@ harder to search and to link. Nothing is invented from outside the vault:
 - **Vocabulary** = tags used by at least `tag_min_uses` notes. A tag is proposed for a note only when at least two
   independent signals agree (folder siblings, the tag's name in the title/text, co-occurrence with the note's own tags,
   tags of its nearest notes in the embedding index) and their combined score reaches `tag_min_confidence`.
-- **New tags** are the one exception to "existing vocabulary": a word that recurs in the titles of at least
-  `tag_new_min_notes` notes (but not in most of them) becomes a tag for those notes, a few per run.
-- One proposal per (note, tag), so approving "add #x" is one decision for every note that gets it, and a rejected
-  (note, tag) is never proposed again. Notes under `no_llm_folders` are neither sources nor targets.
+- One proposal per (note, tag), and one you undo is never proposed again. Notes under `no_llm_folders` are neither sources nor targets.
 - **Aliases**: tags that differ only by plural or hyphenation (`meeting`/`meetings`, `machine-learning`/`machinelearning`) are
   merged into the most-used one by `rename_tag` proposals, one per note, grouped as "rename #old -> #new". An optional note at
   the vault root (`Tag Taxonomy.md`, `tag_taxonomy_note` in config.json) overrides what is learned:
@@ -20,24 +17,22 @@ harder to search and to link. Nothing is invented from outside the vault:
       - misc
 
   Listed tags are vocabulary even when rarely used, listed aliases are renamed to their tag, "never use" tags are never
-  proposed. When the note does not exist, one `write_taxonomy` proposal offers to create it from what the vault uses.
+  proposed.
   Renames touch frontmatter `tags` only (an inline `#tag` in the body is left alone).
 Pure functions over `Note`s; writes reuse the byte-exact frontmatter writer."""
 from __future__ import annotations
-import os, re
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Callable
 import yaml
-from .frontmatter import _FM, _fm_tags, apply_set_frontmatter, normalize_tag
+from .frontmatter import _FM, _fm_tags, apply_set_frontmatter, normalize_tag, tags_have_comment
 from .models import DriftConfig, Note, Proposal
 from .planner import _bullets
-from .query import STOPWORDS
 from .privacy import is_private
 from .paths_guard import safe_path
 from .rawio import SkipFile, load
-from .search import _STOP
 
 FOLDER_MIN_NOTES = 3        # a folder prior needs this many tagged notes to mean anything
 FOLDER_MIN_SHARE = 0.25
@@ -46,33 +41,20 @@ COOC_MIN_COUNT = 2
 COOC_MIN_RATIO = 0.3
 NEIGHBOR_MIN_VOTES = 2
 NEIGHBOR_MIN_SHARE = 0.3
-NEW_TAG_MAX_SHARE = 0.2     # a word in the title of more than this share of notes is not a topic
-NEW_TAG_MAX_TEXT_SHARE = 0.4  # nor is a word that appears in the text of more than this share of notes
-
-# Tags that say nothing about a note. USELESS_TAGS are never proposed (not even when the vault already uses them) unless the
-# taxonomy note lists them; GENERIC_WORDS are additionally never turned into a *new* tag, together with ordinary stop words.
+# throwaway tags: never proposed even if the vault uses them, unless the taxonomy note lists them
 USELESS_TAGS = frozenset("""notes note misc general todo todos untitled draft drafts temp tmp stuff other various random new old
 miscellaneous unsorted inbox""".split())
-GENERIC_WORDS = USELESS_TAGS | frozenset("""meeting meetings call calls email emails discussion agenda minutes summary overview update updates
-review reviews report reports plan plans list lists task tasks item items thing things idea ideas thought thoughts topic topics info
-information document documents doc docs file files page pages section sections part parts version versions template templates copy
-final today tomorrow yesterday daily weekly monthly yearly week weeks month months year years date dates time log logs
-monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october
-november december""".split())
 
 
-def is_useless(tag: str, taxonomy: "Taxonomy", new: bool = False) -> bool:
+def is_useless(tag: str, taxonomy: "Taxonomy") -> bool:
     """A tag that would not help find anything: generic, a stop word, a bare number. The taxonomy note can allow any of them."""
     if tag in taxonomy.canonical:
         return False
-    if tag.isdigit() or tag in USELESS_TAGS:
-        return True
-    if new:
-        return tag in GENERIC_WORDS or tag in STOPWORDS or tag in _STOP or all(p in GENERIC_WORDS or p in STOPWORDS for p in tag.split("-"))
-    return False
+    return tag.isdigit() or tag in USELESS_TAGS
+
+
 MAX_NGRAM = 4
 _WORD = re.compile(r"[^\W_]+")                 # unicode letters and digits (accented, CJK...), not just ascii
-_TITLE_WORD = re.compile(r"[^\W\d_][^\W_]{3,}")
 
 
 @dataclass
@@ -160,26 +142,11 @@ def uses_raw(raw_of: dict[str, set[str]], tag: str) -> int:
     return sum(tag in ts for ts in raw_of.values())
 
 
-def taxonomy_proposal(cfg: DriftConfig, uses: Counter, alias: dict[str, str], vocab: set[str]) -> Proposal:
-    """Offer to create the taxonomy note from what the vault uses; the user edits it afterwards."""
-    tags = sorted(vocab, key=lambda t: (-uses[t], t))[:100]
-    lines = ["# Tag Taxonomy", "",
-             "Gardener's tag vocabulary. Edit freely: `- tag (alias, alias): description` under Tags (aliases are renamed to the tag),",
-             "tags under Never use are never proposed. Gardener reads this note on every `tags` run.", "", "## Tags"]
-    for t in tags:
-        al = sorted(a for a, c in alias.items() if c == t)
-        lines.append(f"- {t}" + (f" ({', '.join(al)})" if al else "") + f": {uses[t]} notes")
-    lines += ["", "## Never use", ""]
-    return Proposal(id="taxonomy:create", action="write_taxonomy", target=cfg.tag_taxonomy_note,
-                    reason=f"{len(tags)} tags in use; the note lets you merge aliases and block tags",
-                    payload={"text": "\n".join(lines), "tags": len(tags)}, confidence=1.0)
-
-
 def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], dict[str, float]] | None = None,
               taxonomy: Taxonomy | None = None, skip: frozenset | set = frozenset()) -> list[Proposal]:
     """`neighbors(path) -> {other path: similarity}` is the optional embedding-index evidence (absent without vectors).
-    `taxonomy` is the parsed Tag Taxonomy note, or None when the vault has none (then creating it is proposed).
-    `skip` holds reject keys already rejected or waiting: they are passed over BEFORE the per-note and per-run caps, so they
+    `taxonomy` is the parsed Tag Taxonomy note, or None when the vault has none. Only tags already in use are ever suggested.
+    `skip` holds reject keys already undone: they are passed over BEFORE the per-note and per-run caps, so they
     cannot hold the slots new candidates should take."""
     tax = taxonomy or Taxonomy()
     block = {t for t in map(normalize_tag, cfg.tag_blocklist) if t} | tax.never
@@ -198,21 +165,17 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
             new = alias.get(old)
             if new and new != old and new not in block:
                 # hyphenation or a rename the taxonomy note lists is safe to automate; a plural merge (rails/rail, teams/team) is a
-                # guess, so it scores below the auto-approve floor and always gets a look
+                # guess, so it scores below the floor and is skipped
                 safe = tax.aliases.get(old) == new or old.replace("-", "") == new.replace("-", "")
                 renames.append(Proposal(id=f"rename:{n.path}#{old}->{new}", action="rename_tag", target=n.path,
-                                        reason=f"#{old} ({uses_raw(raw_of, old)} notes) and #{new} ({uses[new]} notes) are the same tag" + ("" if safe else " (plural/singular guess: check)"),
+                                        reason=f"#{old} ({uses_raw(raw_of, old)} notes) and #{new} ({uses[new]} notes) are the same tag" + ("" if safe else " (plural/singular guess)"),
                                         payload={"old": old, "new": new, "was": was}, confidence=0.9 if safe else 0.7,
                                         evidence={"old_uses": uses_raw(raw_of, old), "new_uses": uses[new], "kind": "hyphen/taxonomy" if safe else "plural guess"}))
-    renames.sort(key=lambda p: (p.payload["new"], p.payload["old"], p.target))
+    renames.sort(key=lambda p: (-p.confidence, p.payload["new"], p.payload["old"], p.target))   # guesses never take a safe slot
     renames = renames[:cfg.tag_max_renames]
-    extra: list[Proposal] = []
-    if taxonomy is None and len(vocab) >= 5:
-        extra.append(taxonomy_proposal(cfg, uses, alias, vocab))
-
     targets = [n for n in pool if len(tags_of[n.path]) < cfg.tag_min_tags]
     if not targets:
-        return extra + renames
+        return renames
 
     folder_total: Counter = Counter()                    # folder prefix -> tagged notes under it
     folder_tags: dict[tuple, Counter] = defaultdict(Counter)
@@ -229,7 +192,7 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
             for a in ts:
                 cooc[a].update(b for b in ts if b != a)
 
-    per_note: dict[str, list[tuple[str, float, str, bool]]] = {}   # path -> [(tag, score, why, is_new)]
+    per_note: dict[str, list[tuple[str, float, str]]] = {}   # path -> [(tag, score, why)]
     sig_of: dict[tuple[str, str], dict] = {}                        # (path, tag) -> the signals behind it, kept as the proposal's evidence
     for n in targets:
         have = tags_of[n.path]
@@ -246,7 +209,7 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
             nvotes = Counter(t for p in near for t in tags_of[p])
         else:
             nvotes = Counter()
-        picks: list[tuple[str, float, str, bool]] = []
+        picks: list[tuple[str, float, str]] = []
         for t in vocab - have:
             sig: dict[str, float] = {}
             why: list[str] = []
@@ -278,47 +241,21 @@ def plan_tags(notes: list[Note], cfg: DriftConfig, neighbors: Callable[[str], di
                 sig["similar"] = 0.8 * votes[t] / weight
                 why.append(f"{nvotes[t]} similar notes have it")
             if len(sig) >= 2 and _combine(sig) >= cfg.tag_min_confidence and f"tag:{n.path}#{t}" not in skip:
-                picks.append((t, _combine(sig), "; ".join(why), False))
+                picks.append((t, _combine(sig), "; ".join(why)))
                 sig_of[(n.path, t)] = {k: round(v, 3) for k, v in sig.items()}
         picks.sort(key=lambda x: (-x[1], x[0]))
         if picks:
             per_note[n.path] = picks[:cfg.tag_max_per_note]
 
-    # New tags: a word that recurs in note titles and is not yet a tag.
-    title_words: dict[str, list[str]] = defaultdict(list)
-    known = {_key(t) for t in uses} | {_key(leaf) for t in uses for leaf in t.split("/")}   # existing tags and their leaves, plural/hyphen-folded
-    for n in pool:
-        for w in set(_TITLE_WORD.findall(n.title.lower())):
-            if w not in uses and _key(w) not in known and w not in block and not is_useless(w, tax, new=True):   # "projects" is not new when #project exists
-                title_words[w].append(n.path)
-    limit = max(cfg.tag_new_min_notes, int(NEW_TAG_MAX_SHARE * len(pool)))
-    cands = {w for w, ps in title_words.items() if cfg.tag_new_min_notes <= len(ps) <= limit}
-    if cands:                                            # a word that is all over the text is a common word, not a topic
-        in_text: Counter = Counter()
-        for n in pool:
-            in_text.update(cands & set(_WORD.findall((n.title + " " + n.body).lower())))
-        cands = {w for w in cands if in_text[w] <= NEW_TAG_MAX_TEXT_SHARE * len(pool)}
-    new_terms = [w for w in sorted(cands, key=lambda w: (-len(title_words[w]), w))
-                 if any(f"tag:{p}#{w}" not in skip for p in title_words[w])][:cfg.tag_max_new_tags]
-    target_paths = {n.path for n in targets}
-    got_new: set[str] = set()
-    for w in new_terms:
-        df = len(title_words[w])
-        for p in title_words[w]:
-            if p in target_paths and p not in got_new and len(per_note.get(p, [])) < cfg.tag_max_per_note and f"tag:{p}#{w}" not in skip:
-                per_note.setdefault(p, []).append((w, min(0.8, 0.4 + 0.05 * df), f"new tag: '{w}' is in the titles of {df} notes", True))
-                sig_of[(p, w)] = {"title_notes": df}
-                got_new.add(p)
-
-    order = sorted(per_note, key=lambda p: (-max(s for _, s, _, _ in per_note[p]), p))[:cfg.tag_max_notes]
+    order = sorted(per_note, key=lambda p: (-max(s for _, s, _ in per_note[p]), p))[:cfg.tag_max_notes]
     out: list[Proposal] = []
     was_of = {n.path: [str(t) for t in (_fm_tags(n.frontmatter) or [])] for n in pool}
     for path in order:
-        for t, score, why, is_new in per_note[path]:
+        for t, score, why in per_note[path]:
             out.append(Proposal(id=f"tag:{path}#{t}", action="add_tag", target=path, reason=why,
-                                payload={"tag": t, "new": is_new, "was": was_of.get(path, [])}, confidence=round(score, 2),
+                                payload={"tag": t, "was": was_of.get(path, [])}, confidence=round(score, 2),
                                 evidence=sig_of.get((path, t), {})))
-    return extra + renames + out
+    return renames + out
 
 
 def _current_tags(vault: str, p: Proposal):
@@ -342,7 +279,7 @@ def _current_tags(vault: str, p: Proposal):
         if loaded is not None and not isinstance(loaded, dict):
             return "skipped:invalid_frontmatter"
         current = (loaded or {}).get("tags")
-    if m and _tags_have_comment(m.group(1)):
+    if m and tags_have_comment(m.group(1)):
         return "skipped:tags_have_comments"                 # rewriting the tags line would drop a trailing `# comment`
     if isinstance(current, list) and any(not isinstance(t, str) for t in current):
         return "skipped:non_string_tag"                     # YAML read `yes`/`null`/`007` as True/None/7: writing it back would change the tag
@@ -350,21 +287,6 @@ def _current_tags(vault: str, p: Proposal):
     if existing is None:
         return "skipped:invalid_frontmatter"                # tags is a scalar we don't know how to extend
     return current, existing
-
-
-def _tags_have_comment(fm_text: str) -> bool:
-    """True when the `tags` key (its line and any block-list lines under it) carries a YAML comment."""
-    lines, inside = fm_text.split("\n"), False
-    for line in lines:
-        if re.match(r"^tags\s*:", line):
-            inside = True
-        elif inside and (not line.strip() or line[:1] in " -\t"):
-            pass
-        else:
-            inside = False
-        if inside and re.search(r"(^|\s)#", line.split(":", 1)[1] if line.startswith("tags") else line):
-            return True
-    return False
 
 
 def _changed_since_plan(p: Proposal, existing: list) -> bool:
@@ -411,23 +333,3 @@ def apply_rename_tag(vault: str, p: Proposal) -> str:
         if normalize_tag(t) not in {normalize_tag(x) for x in out}:
             out.append(t)
     return _write_tags(vault, p, current, out)
-
-
-def apply_write_taxonomy(vault: str, p: Proposal) -> str:
-    """Create the taxonomy note. Never overwrites: if a note with that name exists by now, it wins."""
-    root = Path(vault).resolve()
-    path = (root / p.target).resolve()
-    if root not in path.parents:
-        return "skipped:outside_vault"
-    if path.exists():
-        return "already_applied" if path.read_text(encoding="utf-8", errors="replace") == p.payload["text"] else "skipped:destination_exists"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(p.payload["text"], encoding="utf-8", newline="\n")
-    try:
-        os.link(tmp, path)                                  # atomic and never overwrites: a crash can't leave a truncated note
-    except FileExistsError:
-        return "skipped:destination_exists"
-    finally:
-        tmp.unlink(missing_ok=True)
-    return "applied"

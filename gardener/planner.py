@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from pathlib import PurePosixPath
 from .models import DriftConfig, Note, Proposal
+from .decisions import move_evidence_ok
 from .propagate import change_hash
 
 
@@ -81,14 +82,14 @@ def plan_reorg(notes: list[Note], cfg: DriftConfig, allowed: list[str], neighbor
         if parts[0].lower() == dest.lower() and len(parts) == 2:
             continue                                    # already there
         if f"move:{n.path}" in skip:
-            continue                                    # rejected or waiting: must not use up a reorg_max_moves slot
+            continue                                    # undone before: must not use up a reorg_max_moves slot
         out.append(Proposal(
             id=f"move:{n.path}", action="move", target=n.path,
             reason=f"{counts['links']} links, {counts['tags']} tags, similar-note weight {similar:.1f}: {round(100 * weight / total)}% point to {dest}/",
             payload={"to": f"{dest}/{parts[-1]}", "evidence": {"links": counts["links"], "tags": counts["tags"], "similar": round(similar, 1)}},
             confidence=round(weight / total, 2),
             evidence={"links": counts["links"], "tags": counts["tags"], "similar": round(similar, 1), "share": round(weight / total, 2)}))
-    out.sort(key=lambda p: -p.confidence)
+    out.sort(key=lambda p: (not move_evidence_ok(p.payload["evidence"]), -p.confidence))   # a move that cannot be applied must not take a slot
     return out[:cfg.reorg_max_moves]
 
 
@@ -103,7 +104,7 @@ def validate(p: Proposal, allowed: list[str]) -> bool:
 def plan_links(notes: list[Note], searcher, min_score: float = 0.25, max_per_note: int = 5, skip: frozenset | set = frozenset(),
                cfg: DriftConfig | None = None) -> list[Proposal]:
     """Propose 'Related' links. Guardrails: no self/existing links, score threshold, <= max_per_note per note.
-    (Archived notes never appear: scan_vault skips them.) `skip` holds reject keys already rejected or waiting: they are passed over
+    (Archived notes never appear: scan_vault skips them.) `skip` holds reject keys already undone or judged out: they are passed over
     BEFORE the per-note cap, so they cannot hold the slots a new candidate should take."""
     out: list[Proposal] = []
     from .privacy import is_private

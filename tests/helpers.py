@@ -1,40 +1,36 @@
-"""Shared test helpers: planning now ends by starting an `<id>-approve` workflow; tests talk to that handle."""
-import asyncio, uuid
-from temporalio.client import WorkflowHandle
+"""Shared test helpers: a time-skipping Temporal server with Gardener's workers, running one job at a time."""
+import contextlib, uuid
+
+import pytest
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
 
 
-class _SkippingHandle(WorkflowHandle):
-    """A handle from get_workflow_handle doesn't unlock time skipping on result() (only start_workflow's does), so a test
-    waiting on an approval that ends by timeout would hang. Same fix the SDK applies to started handles."""
-    env = None
-
-    async def result(self, **kw):
-        if self.env is not None and hasattr(self.env, "time_skipping_unlocked"):
-            async with self.env.time_skipping_unlocked():
-                return await super().result(**kw)
-        return await super().result(**kw)
+async def env_or_skip():
+    try:
+        return await WorkflowEnvironment.start_time_skipping()
+    except Exception as e:
+        pytest.skip(str(e))
 
 
-async def approval(env, plan_id: str, timeout: float = 30):
-    """Handle of the ApprovalWorkflow a planning run started (polls until it exists)."""
-    from gardener.models import Proposal
-    h = env.client.get_workflow_handle(plan_id + "-approve", result_type=list[Proposal])
-    h.__class__, h.env = _SkippingHandle, env
-    for _ in range(int(timeout / 0.05)):
-        try:
-            await h.describe()
-            return h
-        except Exception:
-            await asyncio.sleep(0.05)
-    raise AssertionError(f"no approval workflow started for {plan_id}")
-
-
-async def start_plan(env, inp, plan_id: str | None = None):
-    """Start a planning run and return the handle of the approval workflow it hands its proposals to, so a test can query,
-    signal and wait on it exactly as it did when planning and approval were one workflow."""
-    from gardener.workflows import SLOW_QUEUE, ReorgPlanWorkflow
-    plan = await env.client.start_workflow(ReorgPlanWorkflow.run, inp, id=plan_id or str(uuid.uuid4()), task_queue=SLOW_QUEUE)
-    return await approval(env, plan.id)
+@contextlib.asynccontextmanager
+async def gardening(*stubs):
+    """Yields `run(inp)`: one planning run, applying included, returning its proposals with their `status`.
+    Every real activity is registered; a stub replaces the one of the same activity name."""
+    from gardener import worker as gw
+    from gardener.workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ReorgPlanWorkflow
+    name = lambda f: f.__temporal_activity_definition.name
+    over = {name(f): f for f in stubs}
+    pick = lambda fns: [over.get(name(f), f) for f in fns]
+    env = await env_or_skip()
+    async with env:
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow], activities=pick(gw.READ)), \
+                   Worker(env.client, task_queue=WRITE_QUEUE, activities=pick(gw.WRITE)), \
+                   Worker(env.client, task_queue=LLM_QUEUE, activities=pick(gw.LLM)):
+            async def run(inp, wid: str | None = None):
+                return await env.client.execute_workflow(ReorgPlanWorkflow.run, inp, id=wid or str(uuid.uuid4()), task_queue=SLOW_QUEUE)
+            run.env = env
+            yield run
 
 
 def _vec_loadable() -> bool:
@@ -49,5 +45,4 @@ def _vec_loadable() -> bool:
         return False
 
 
-import pytest
 requires_vec = pytest.mark.skipif(not _vec_loadable(), reason="this Python's sqlite3 cannot load extensions; sqlite-vec is unavailable")

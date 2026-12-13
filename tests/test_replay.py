@@ -1,22 +1,18 @@
-"""Workflow code must still replay histories recorded by earlier versions: approvals stay open for days across upgrades.
-The fixtures were recorded with the code before apply_snapshotted_batch_activity; a failure here means a change needs
-`workflow.patched`."""
+"""Workflow code must still replay histories recorded by earlier versions: a run can be in flight across an upgrade.
+A failure here means a change needs `workflow.patched`. apply.json predates apply_snapshotted_batch_activity; plan.json is one
+planning run with its apply."""
 from pathlib import Path
 
 import pytest
 from temporalio.client import WorkflowHistory
 from temporalio.worker import Replayer
 
-from gardener.workflows import ApplyBatchesWorkflow, ApprovalWorkflow
+from gardener.workflows import ApplyBatchesWorkflow, ReorgPlanWorkflow
 
-HISTORIES = sorted((Path(__file__).parent / "histories").glob("*.json"))
-
-
-@pytest.mark.parametrize("path", HISTORIES, ids=lambda p: p.stem)
-async def test_history_replays(path):
-    wf_id = "rec-approve-apply" if path.stem.startswith("apply") else "rec-approve"
-    await Replayer(workflows=[ApprovalWorkflow, ApplyBatchesWorkflow]).replay_workflow(WorkflowHistory.from_json(wf_id, path.read_text()))
+HISTORIES = Path(__file__).parent / "histories"
 
 
-def test_there_are_histories():
-    assert len(HISTORIES) >= 4
+@pytest.mark.parametrize("name,wid", [("apply", "rec-approve-apply"), ("plan", "rec-plan-apply")])
+async def test_history_replays(name, wid):
+    history = WorkflowHistory.from_json(wid, (HISTORIES / f"{name}.json").read_text())
+    await Replayer(workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow]).replay_workflow(history)

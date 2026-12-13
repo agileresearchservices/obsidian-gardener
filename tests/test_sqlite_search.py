@@ -1,15 +1,12 @@
 import asyncio, hashlib
 from pathlib import Path
 import pytest
-from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
-from gardener import activities as a
 from gardener.search import SqliteSearcher, make_searcher
 from gardener.sqlite_index import SqliteIndex, chunk_text
 from gardener.vault import parse_note, scan_vault
-from gardener.workflows import SLOW_QUEUE, ApplyBatchesWorkflow, ReorgInput, ReorgPlanWorkflow
-from gardener.workflows import ApprovalWorkflow
-from tests.helpers import requires_vec, start_plan
+from gardener import activities as a
+from gardener.workflows import ReorgInput
+from tests.helpers import gardening, requires_vec
 from tests.test_links import vault
 
 sqlite_vec = pytest.importorskip("sqlite_vec")
@@ -94,22 +91,9 @@ def test_factory(tmp_path):
 async def test_workflow_with_sqlite_backend(tmp_path):
     (tmp_path / "v").mkdir()
     v = vault(tmp_path / "v")
-    try:
-        env = await WorkflowEnvironment.start_time_skipping()
-    except Exception as e:
-        pytest.skip(str(e))
-    async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApprovalWorkflow, ApplyBatchesWorkflow],
-                          activities=[a.plan_links_activity, a.index_vault_activity]):
-            h = await start_plan(env, ReorgInput(str(v), mode="links", min_score=0.1, search_backend="sqlite", sqlite_path=str(tmp_path / "i.db"),
-                           approval_timeout_days=1))
-            for _ in range(100):
-                pend = await h.query(ApprovalWorkflow.pending)
-                if pend:
-                    break
-                await asyncio.sleep(0.1)
-            assert any(p.id == "link:projects/EKS Autoscaling.md->Bob" for p in pend)
-            await h.terminate()
+    async with gardening() as run:
+        props = await run(ReorgInput(str(v), mode="links", min_score=0.1, search_backend="sqlite", sqlite_path=str(tmp_path / "i.db")))
+    assert any(p.id == "link:projects/EKS Autoscaling.md->Bob" for p in props)
 
 
 def test_semantic_rescale_stretches_narrow_band(tmp_path):

@@ -1,5 +1,5 @@
 """Change propagation: when a note is new or edited, find older notes its decisions affect and propose a dated
-addendum (never a rewrite) plus lifecycle markers in their frontmatter. Everything goes through the approval gate.
+addendum (never a rewrite) plus lifecycle markers in their frontmatter. Everything goes through the rule in decisions.py.
 
 Pieces: ChangeStore/detect_changes (which notes changed since last run), PropagationJudge (one LLM call per changed
 note: extract its decisions and say how each candidate note is affected), plan_propagation (proposals) and
@@ -42,7 +42,7 @@ def change_hash(n: Note) -> str:
 
 class ChangeStore:
     def __init__(self, path: str) -> None:
-        self.db = sqlite3.connect(path, timeout=30)  # planners and approval workflows share this file: wait, don't fail
+        self.db = sqlite3.connect(path, timeout=30)  # planning and applying share this file: wait, don't fail
         self.db.execute("pragma journal_mode=wal")
         self.db.execute("create table if not exists seen(path text primary key, hash text)")
 

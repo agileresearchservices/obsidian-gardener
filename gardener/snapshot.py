@@ -1,6 +1,6 @@
 """Local-only git snapshots. Repo lives outside the vault (separate git-dir), no remote."""
 from __future__ import annotations
-import contextlib, fcntl, subprocess, time, zipfile
+import contextlib, fcntl, os, re, subprocess, time, zipfile
 from pathlib import Path
 
 
@@ -44,16 +44,31 @@ def snapshot(git_dir: str, vault: str, label: str) -> str:
         gd.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q", "--bare", str(gd)], check=True)
         (gd / "info").mkdir(exist_ok=True)
-        (gd / "info" / "exclude").write_text(".obsidian/workspace*.json\n.trash/\n*.icloud\n")
+
     # info/attributes outranks any .gitattributes inside the vault: never convert line endings or filter content
     (gd / "info").mkdir(exist_ok=True)
     (gd / "info" / "attributes").write_text("* -text -eol -filter -diff\n")
+    nested = _nested_repos(vault)
+    (gd / "info" / "exclude").write_text(".obsidian/workspace*.json\n.trash/\n*.icloud\n"
+                                         + "".join("/" + re.sub(r"([*?\[\]\\])", r"\\\1", d) + "/\n" for d in nested))
     _git(git_dir, vault, "add", "-A")
-    _add_ignored_notes(git_dir, vault)
+    _add_ignored_notes(git_dir, vault, nested)
     if _head(git_dir, vault) == (label, _git(git_dir, vault, "write-tree")):
         return _git(git_dir, vault, "rev-parse", "HEAD")
     _git(git_dir, vault, "commit", "-q", "--allow-empty", "-m", label)
     return _git(git_dir, vault, "rev-parse", "HEAD")
+
+
+def _nested_repos(vault: str) -> list[str]:
+    """Folders in the vault that are git repositories of their own. Nothing in them is ever edited (paths_guard), so they are
+    left out of snapshots; one without a commit would otherwise make `git add` fail."""
+    root, found = Path(vault), []
+    for folder, subs, files in os.walk(root):
+        if (".git" in subs or ".git" in files) and Path(folder) != root:
+            found.append(Path(folder).relative_to(root).as_posix())
+            subs.clear()
+        subs[:] = [d for d in subs if d not in (".git", ".obsidian", ".trash")]
+    return found
 
 
 def _head(git_dir: str, vault: str) -> tuple[str, str]:
@@ -65,11 +80,12 @@ def _head(git_dir: str, vault: str) -> tuple[str, str]:
     return subject, tree
 
 
-def _add_ignored_notes(git_dir: str, vault: str) -> None:
+def _add_ignored_notes(git_dir: str, vault: str, nested: list[str]) -> None:
     """A .gitignore in the vault must not leave notes out of the snapshot: what gets edited has to be restorable."""
     found = _git(git_dir, vault, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--full-name",
                  "--", ":(top,glob)**/*.md").split("\0")
-    notes = [f":(top,literal){p}" for p in found if p and ".trash" not in p.split("/") and not p.startswith(".obsidian/")]
+    notes = [f":(top,literal){p}" for p in found if p and ".trash" not in p.split("/") and not p.startswith(".obsidian/")
+             and not p.startswith(tuple(d + "/" for d in nested))]
     for i in range(0, len(notes), 200):
         _git(git_dir, vault, "add", "-f", "--", *notes[i:i + 200])
 

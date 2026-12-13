@@ -36,10 +36,10 @@ def test_init_writes_config_and_leaves_the_vault_untouched(tmp_path, home, capsy
 
 def test_init_keeps_existing_settings_and_merges_private_folders(tmp_path, home):
     v = _vault(tmp_path)
-    home.mkdir(); (home / "config.json").write_text(json.dumps({"slack_channel": "C1", "no_llm_folders": ["Medical"]}))
+    home.mkdir(); (home / "config.json").write_text(json.dumps({"sync_check": False, "no_llm_folders": ["Medical"]}))
     cli.main(["init", "--vault", str(v), "--private", "Taxes"])
     conf = json.loads((home / "config.json").read_text())
-    assert conf["slack_channel"] == "C1" and conf["no_llm_folders"] == ["Medical", "Taxes"]
+    assert conf["sync_check"] is False and conf["no_llm_folders"] == ["Medical", "Taxes"]
 
 
 def test_create_rules_is_the_only_vault_write_and_lists_folders(tmp_path, home):
@@ -67,20 +67,45 @@ def test_the_vault_is_remembered_after_init(tmp_path, home):
     assert paths.vault_default() == str(v.resolve())
 
 
-def test_status_lines_are_counts_only_and_readable():
+def test_status_lines_are_readable():
     from types import SimpleNamespace as NS
     from datetime import datetime, timezone
-    from gardener.models import Proposal
-    p = lambda a: Proposal(f"{a}:x", a, "Secret Note.md", "r", {}, 0.9)
-    assert cli.waiting_line({}) == "nothing waiting for you"
-    line = cli.waiting_line({"w1": [p("add_tag"), p("add_tag")], "w2": [p("move")]})
-    assert line == "3 waiting: 2 add_tag, 1 move" and "Secret" not in line
     assert cli.schedules_line({}) == "none installed (`gardener schedule install`)"
     assert cli.schedules_line({"gardener-links": False, "gardener-tags": True}) == "on: links; paused: tags"
     assert cli.last_run_line(None, 0).startswith("no planning run yet")
-    wf = NS(id="gardener-tags-ab12-approve", start_time=datetime.fromtimestamp(1000, timezone.utc), status=NS(name="COMPLETED"))
+    wf = NS(id="gardener-tags-ab12", start_time=datetime.fromtimestamp(1000, timezone.utc), status=NS(name="COMPLETED"))
     assert cli.last_run_line(wf, 1000 + 7200) == "gardener-tags-ab12 2h ago (completed)"
     assert cli._ago(30) == "30s ago" and cli._ago(600) == "10m ago" and cli._ago(86400 * 3) == "3d ago"
+
+
+async def test_status_shows_what_changed_and_what_went_wrong(tmp_path, monkeypatch, capsys):
+    from temporalio.client import Client
+    from gardener import preflight, schedule
+    from gardener.decisions import DecisionStore
+    from gardener.models import Proposal
+
+    class Fake:
+        def list_workflows(self, *a, **k):
+            async def none():
+                for x in ():
+                    yield x
+            return none()
+
+    async def connect(*a, **k): return Fake()
+    async def workers(*a, **k): return [preflight.Check("worker:gardener-slow", preflight.OK, "")]
+    async def states(client): return {"gardener-tags": False}
+    monkeypatch.setattr(Client, "connect", connect)
+    monkeypatch.setattr(preflight, "check_temporal", workers)
+    monkeypatch.setattr(schedule, "schedule_states", states)
+    monkeypatch.setattr(paths, "STATE", str(tmp_path / "state.db"))
+    assert await cli.status([]) == 0
+    assert "Problems" not in capsys.readouterr().out
+    st = DecisionStore(str(tmp_path / "state.db"))
+    p = Proposal("tag:a.md#x", "add_tag", "a.md", "r", {"tag": "x"}, 0.9, status="applied")
+    st.record([p]); st.add_event("applying stopped: conflict copies after batch 1"); st.close()
+    assert await cli.status([]) == 0
+    out = capsys.readouterr().out
+    assert "applied 1 (1 add_tag)" in out and "Problems:   1" in out and "applying stopped" in out and "Waiting" not in out
 
 
 def test_the_quickstart_in_the_readme_matches_the_one_the_commands_print():
@@ -98,4 +123,4 @@ def test_init_can_install_the_paused_schedules(tmp_path, home, monkeypatch, caps
     monkeypatch.setattr(schedule, "install", fake_install)
     cli.main(["init", "--vault", str(v), "--schedules"])
     out = capsys.readouterr().out
-    assert calls == [str(v.resolve())] and "all paused" in out and "gardener approve list" in out
+    assert calls == [str(v.resolve())] and "all paused" in out and "gardener history log" in out

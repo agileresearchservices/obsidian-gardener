@@ -1,7 +1,5 @@
-"""Approvals decided together apply one batch at a time, and a failure is retried, recorded and reported sanely."""
+"""Runs that finish together apply one batch at a time, and a failure is retried, recorded and reported sanely."""
 import asyncio, subprocess, threading, time, uuid
-from datetime import datetime
-from types import SimpleNamespace
 
 import pytest
 
@@ -12,10 +10,10 @@ from temporalio.worker import Worker
 from gardener import activities as a
 from gardener import undo
 from gardener.decisions import DecisionStore
-from gardener.models import DriftConfig, Proposal
+from gardener.models import DriftConfig, Proposal, ReorgInput
 from gardener.snapshot import vault_lock
 from gardener.workflows import SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ApplyInput
-from test_apply import env_or_skip
+from tests.helpers import env_or_skip, gardening
 
 
 def link(name):
@@ -84,7 +82,7 @@ def test_a_retried_apply_keeps_the_first_before_snapshot(tmp_path, monkeypatch):
     env = ActivityEnvironment()
     real = a._apply_batch
 
-    def dies_midway(vault_path, batch):
+    def dies_midway(vault_path, batch, private=None):
         real(vault_path, batch[:1])
         raise SystemExit("worker killed")
 
@@ -103,91 +101,34 @@ def test_a_retried_apply_keeps_the_first_before_snapshot(tmp_path, monkeypatch):
     assert undo.undo(str(v), g, undo.batches(g)[0][0]) == ["restore n0.md", "restore n1.md"]
 
 
-def test_a_retried_record_counts_a_decision_once(tmp_path):
-    p = Proposal("tag:a.md#ai", "add_tag", "a.md", "r", {"tag": "ai"}, status="rejected")
+def test_a_retried_record_counts_a_change_once(tmp_path):
+    p = Proposal("tag:a.md#ai", "add_tag", "a.md", "r", {"tag": "ai"}, status="applied")
     store = DecisionStore(str(tmp_path / "state.db"))
     store.record([p], run="r1"); store.record([p], run="r1")
-    assert store.scope_counts(DriftConfig())["add_tag|tag:ai"] == (1, 0)
+    assert store.stats()[0][1] == 1
     store.record([p], run="r2")
-    assert store.scope_counts(DriftConfig())["add_tag|tag:ai"] == (2, 0)
+    assert store.stats()[0][1] == 2
     store.close()
 
 
-async def test_a_failed_apply_is_reported_and_clears_the_queue(tmp_path):
+async def test_a_failed_apply_fails_the_run_and_is_kept_for_status(tmp_path):
     from temporalio.client import WorkflowFailureError
-    from gardener.workflows import ApprovalInput, ApprovalWorkflow, Decision, ReorgInput
-    v, g = vault(tmp_path, 1)
-    said = []
+    v = tmp_path / "v"; v.mkdir()
+    (v / "secretname.md").write_text("body\n")
 
     @activity.defn(name="apply_snapshotted_batch_activity")
-    async def broken(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal]) -> dict[str, str]:
+    async def broken(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str) -> dict[str, str]:
         raise OSError("disk gone")
 
-    @activity.defn(name="notify_warning_activity")
-    async def warn(channel: str, wf_id: str, text: str, style: str = "warning") -> bool:
-        said.append(text)
-        return True
-
-    @activity.defn(name="notify_proposals_activity")
-    async def post(cfg: DriftConfig, channel: str, wf_id: str, proposals: list[Proposal]) -> bool:
-        return True
-
-    env = await env_or_skip()
-    async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ApprovalWorkflow, ApplyBatchesWorkflow],
-                          activities=[warn, post, a.record_decisions_activity, a.clear_pending_activity]), \
-                   Worker(env.client, task_queue=WRITE_QUEUE, activities=[a.conflicts_activity, broken]):
-            p = link("n0.md"); p.status = "pending"
-            state = str(tmp_path / "state.db")
-            h = await env.client.start_workflow(
-                ApprovalWorkflow.run, ApprovalInput(ReorgInput(str(v), git_dir=g, state_path=state, slack_channel="C1", sync_check=False), [p]),
-                id=str(uuid.uuid4()), task_queue=SLOW_QUEUE)
-            await h.signal(ApprovalWorkflow.decide, Decision([p.id], True))
-            try:
-                await h.result()
-            except WorkflowFailureError:
-                pass
-            else:
-                raise AssertionError("a failed apply must fail the workflow")
-    assert len(said) == 1 and "failed" in said[0] and "n0" not in said[0]
-
-
-@pytest.mark.parametrize("incremental", [False, True])
-def test_an_abandoned_approval_schedules_nothing(monkeypatch, incremental):
-    """Closing a suspended workflow coroutine (what garbage collection does) must not issue commands."""
-    from gardener import workflows as w
-    calls = []
-
-    class Never:
-        def __await__(self):
-            yield self
-
-    class Fake:
-        def execute_activity(self, fn, **kw):
-            calls.append(fn.__name__)
-            return Never()
-
-        async def wait_condition(self, *a, **kw):
-            return None
-
-        def init(self, fn):
-            return fn
-
-        def patched(self, name):
-            return incremental if name == "apply-on-decision" else True
-
-        def now(self):
-            return datetime(2026, 1, 1)
-
-        def info(self):
-            return SimpleNamespace(workflow_id="w")
-
-    monkeypatch.setattr(w, "workflow", Fake())
-    p = link("n.md")
-    run = w.ApprovalWorkflow(arg := w.ApprovalInput(w.ReorgInput("/v", state_path="/s", git_dir="/g"), [p])).run(arg)
-    run.send(None)
-    run.close()
-    assert calls == ["record_decisions_activity"]
+    state = str(tmp_path / "state.db")
+    async with gardening(broken) as run:
+        with pytest.raises(WorkflowFailureError):
+            await run(ReorgInput(str(v), mode="frontmatter", state_path=state, git_dir=str(tmp_path / "s.git"), sync_check=False,
+                                 config=DriftConfig(frontmatter_defaults={"status": "current"})))
+    store = DecisionStore(state)
+    said = [text for _, text in store.events(0)]
+    store.close()
+    assert len(said) == 1 and "failed" in said[0] and "secretname" not in said[0]
 
 
 async def test_an_abandoned_attempt_does_nothing_once_it_gets_the_lock(tmp_path):

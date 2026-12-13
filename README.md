@@ -1,20 +1,18 @@
 # Obsidian Gardener
 
-[![test](https://github.com/agileresearchservices/obsidian-gardener/actions/workflows/test.yml/badge.svg)](https://github.com/agileresearchservices/obsidian-gardener/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11 to 3.13](https://img.shields.io/badge/python-3.11%20to%203.13-blue)
 
-> **Experimental, pre-1.0.** It changes your notes only when you approve, and every change can be undone. Keep your own backup anyway, and read
+> **Experimental, pre-1.0.** It changes your notes by itself, without asking. Every change can be undone. Keep your own backup anyway, and read
 > [the version policy](docs/operations.md#versions) before upgrading.
 
-Keeps an [Obsidian](https://obsidian.md) vault tidy without ever changing it behind your back. Small, durable [Temporal](https://temporal.io)
-workflows look through your notes and **propose** changes: missing frontmatter, duplicate or missing tags, loose notes that belong in a folder,
-related-note links. You review each proposal and approve it; every apply is snapshotted first and can be undone. [Claude](https://www.anthropic.com)
-and Slack are optional extras, not requirements.
+Keeps an [Obsidian](https://obsidian.md) vault tidy on its own. Small, durable [Temporal](https://temporal.io) workflows look through your notes
+for missing frontmatter, duplicate or missing tags, loose notes that belong in a folder and related notes worth linking. What passes a strict rule is
+applied; the rest is left alone and logged. Nothing to review and nothing to click. [Claude](https://www.anthropic.com) is an optional extra.
 
-- **You decide.** Nothing is written until you approve (or explicitly opt in to auto-approve a specific mechanical action).
-- **Private stays private.** Folders you list never reach the Anthropic API, Slack, or a proposal. By default nothing leaves your machine at all.
-- **Reversible.** A git snapshot (outside your vault) before and after every batch; `gardener undo` reverses one.
+- **Self-sustaining.** Schedules run the jobs; a rule in code, not you and not a model, decides what is applied.
+- **Private stays private.** Folders you list are never sent to the Anthropic API or changed. Without an API key nothing leaves your machine.
+- **Reversible.** A git snapshot (outside your vault) before and after every batch; `gardener undo` reverses one, and it is never redone. Each change is made only once, so reverting by hand sticks too.
 - **Boring to run.** Plain Temporal workflows and a SQLite index; a worker you can leave running, or schedule.
 
 ## Try it in two minutes (touches nothing of yours)
@@ -22,47 +20,46 @@ and Slack are optional extras, not requirements.
     git clone https://github.com/agileresearchservices/obsidian-gardener && cd obsidian-gardener && pipx install .      # Python 3.11 to 3.13, plus the Temporal CLI: brew install temporal
     gardener demo
 
-The demo builds a sample vault in a temp folder, proposes changes, approves some, shows the before and after, and shows how to undo.
+The demo builds a sample vault in a temp folder, runs three jobs, shows what was applied and skipped, undoes a batch and shows it stays undone.
 
 ## Use it on your vault
 
     gardener init --vault ~/Vault --private "Taxes" --private "Medical"      # writes ~/.gardener/config.json; your notes are not touched
-    gardener up                 # terminal 1: Temporal and the worker
-    gardener run tags           # terminal 2: plan (also: frontmatter, reorg, links)
-    gardener approve list       # review what it proposes
-    gardener approve yes --group <text>   # approve a group from the list (or ids, 'prefix*'); `no` rejects
-    gardener status             # is it running? what is waiting?
-    gardener undo --list        # changed your mind? reverse a batch
+    gardener up                              # terminal 1: Temporal and the worker
+    gardener run frontmatter --preview       # terminal 2: what would it do? (also: tags, reorg)
+    gardener run frontmatter                 # do it: what passes the rules is applied, with a snapshot
+    gardener schedule install && gardener schedule enable gardener-frontmatter gardener-tags gardener-reorg     # keep doing it
+    gardener history log                     # what changed
+    gardener undo --list                     # not what you wanted? reverse a batch; it is not proposed again
 
-`gardener doctor` checks what is installed, in plain words. Nothing here needs Slack, Ollama or an API key.
+`gardener doctor` checks what is installed, in plain words. Nothing here needs Ollama or an API key. With a key (`ANTHROPIC_API_KEY` or
+`ant auth login`) you can add links (`gardener run links --llm`) and propagation (`gardener run propagate`).
 
-## Your first week
-Run `tags` and `frontmatter` first; they need nothing else. Expect a handful of proposals, not hundreds: it only proposes what the vault itself already
-suggests (tags you already use, folders your links point to). Approve what looks right, reject what does not; a rejected proposal is never made again.
-An approval is applied right away (after a short pause, so several clicks go together); the rest stay waiting.
-`gardener status` shows what is running and waiting; `gardener approve log` and `gardener approve why <note>` show what was done automatically and why;
-`gardener undo --list` reverses a batch. Leave `auto_approve` off until you trust it.
+**Start with `--preview`.** It writes nothing and `gardener history log --all` shows what would be applied and skipped. To keep every job in that
+mode, scheduled ones included, put `"automation": "off"` in `config.json`.
 
 ## What it does
 
-| Job | Proposes | Needs |
-|---|---|---|
-| `frontmatter` | missing required keys (you set the defaults), tag clean-up | nothing |
-| `tags` | tags for notes that have few, merges of near-duplicate tags | nothing |
-| `reorg` | moving loose notes (vault root, `inbox/`) into the right folder | a `Folder Rules.md` note |
-| `links` | a `## Related` section linking notes that belong together | optional Claude judging |
-| `propagate` | dated addenda to older notes when a newer note changes their facts | an Anthropic API key |
+| Job | Changes | Applied when | Needs |
+|---|---|---|---|
+| `frontmatter` | missing required keys (you set the defaults), tag clean-up | always | nothing |
+| `tags` | tags for notes that have few, merges of near-duplicate tags | strong agreement between signals | nothing |
+| `reorg` | loose notes (vault root, `inbox/`) moved into the right folder | two kinds of evidence agree | a `Folder Rules.md` note |
+| `links` | a `## Related` section linking notes that belong together | Claude kept the link and search scores it high | an Anthropic API key |
+| `propagate` | dated addenda in older notes when a newer note changes their facts | the related note scores high enough | an Anthropic API key |
 
-Every proposal carries its reason (`gardener approve list --full`); once decided, `gardener approve why <note>` shows the evidence.
+The rule and its thresholds are in [docs/reference.md](docs/reference.md#what-gets-applied). `gardener history why <note>` shows the evidence behind
+anything done or skipped.
+
+**Read this before enabling `propagate`:** it writes sentences composed by a model into your notes, and nobody reads them first. They are
+sanitised, dated, marked as updates and undoable; they can still be wrong. Leave `add_addendum` out of `actions` in `config.json` if you would
+rather not.
 
 ## Optional extras
-- **Slack approvals:** one digest message with bulk Approve/Reject buttons, only you can click. See [docs/reference.md](docs/reference.md#slack-approvals).
 - **Claude:** judges link candidates and writes propagation addenda. Titles, tags and short excerpts of non-private notes go to the Anthropic API;
   see [SECURITY.md](SECURITY.md).
 - **Semantic search:** run [Ollama](https://ollama.com) (`ollama pull nomic-embed-text`) and similar-note evidence turns on. Without it, search is keyword-only.
-- **Automation:** `auto_approve` for mechanical actions (renames, tags, frontmatter), with confidence floors, per-run caps, a dry-run mode,
-  an audit log (`gardener approve log`) and `gardener undo`. Off by default.
-- **Unattended:** `gardener schedule install` creates paused schedules; `gardener service install` keeps Temporal and the worker running across reboots (macOS launchd).
+- **Unattended:** `gardener service install` keeps Temporal and the worker running across reboots (macOS launchd).
 
 ## More
 [docs/reference.md](docs/reference.md) (every setting and command) · [docs/architecture.md](docs/architecture.md) (how it works) ·

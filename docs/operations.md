@@ -8,30 +8,33 @@ nothing about whether workflows already running under an older version can conti
 `gardener --version` prints what is installed.
 
 ## Upgrading
-A Temporal workflow that is part-way through is continued by whatever code the worker is running now. Approval workflows (ids ending `-approve`) can
-stay open for days while they wait for you, so upgrade like this:
+A Temporal workflow that is part-way through is continued by whatever code the worker is running now, so upgrade when nothing is running:
 
 1. See what is on: `gardener status`, and note which schedules are enabled.
 2. Pause them: `gardener schedule disable <those names>`.
-3. Wait until no planning or apply workflow is running. Approvals that are only waiting for you may stay:
-   `temporal workflow list --query 'ExecutionStatus="Running"'`
+3. Wait until no workflow is running: `temporal workflow list --query 'ExecutionStatus="Running"'`
 4. Update the code (`git pull --ff-only` or check out the release tag), then reinstall: `pipx install --force .`, or for a development
    install `pip install -e .` whenever `pyproject.toml` changed. Do not upgrade unrelated packages in the same environment.
-5. Restart the worker (and the Slack bot if you use it). macOS services: `launchctl kickstart -k gui/$(id -u)/com.gardener.worker` (and
-   `.../com.gardener.slack-bot`). Otherwise stop `gardener up` and start it again.
-6. Re-enable the schedules you paused: `gardener schedule enable <names>`.
+5. Restart the worker (and the watcher if you use it). macOS services: `launchctl kickstart -k gui/$(id -u)/com.gardener.worker`. Otherwise stop
+   `gardener up` and start it again.
+6. `gardener schedule install --vault <vault>` if the changelog says schedules changed, then `gardener schedule enable <names>`.
 7. Check: `gardener doctor`, `gardener status`, and the newest lines of `~/.gardener/logs/worker.log` (services) or the `gardener up` terminal.
 
+**Coming from a version with Slack approvals:** before step 4 run `gardener service uninstall --only slack-bot`, and decide or terminate any open
+`-approve` workflows: their code no longer exists. `schedule install` (step 6) removes the two schedules that are gone, and `gardener doctor`
+names the settings in `config.json` that are no longer used. Moves and addenda now apply without asking: set `"automation": "off"` first if you want
+to see what would happen. Afterwards delete `~/.gardener/slack.env` and the Slack app.
+
 **For contributors:** a change that alters the commands an already running workflow would issue must be guarded with `workflow.patched`, or it will
-fail to replay. This matters most for `ApprovalWorkflow`, which is the one likely to be open during an upgrade. New `Proposal` fields need defaults.
+fail to replay. New `Proposal` fields need defaults.
 
 ## Rolling back
 - **A change made to your vault:** `gardener undo --list`, then `gardener undo <sha>` to see it and `gardener undo <sha> --apply` to reverse it.
-- **The code:** follow "Upgrading" with the previous release tag. If approvals were created by the newer version, decide or reject them first. Roll back only while no apply is running
-  (`temporal workflow list`): an older version cannot replay one the newer version started.
+  What you reverse is not proposed again (`gardener history release` forgets that).
+- **The code:** follow "Upgrading" with the previous release tag. Roll back only while nothing is running (`temporal workflow list`).
 
 ## Where things live
-`~/.gardener/` (or `GARDENER_HOME`): `config.json`, `state.db` (your decisions), the search index, `snapshots.git`, and `logs/` for services.
+`~/.gardener/` (or `GARDENER_HOME`): `config.json`, `state.db` (what was done, skipped and undone), the search index, `snapshots.git`, and `logs/` for services.
 Your vault is wherever `config.json` points; Gardener's own data is never stored inside it.
 
 ## Releasing (maintainers)
