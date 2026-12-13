@@ -134,6 +134,12 @@ def choose(client, model: str, note: StagedNote, places: dict[str, str], tags: l
             min(max(float(data["confidence"]), 0.0), 1.0))
 
 
+def no_math(text: str) -> str:
+    """Obsidian reads `$...$` as a formula, so two amounts on one line would be mangled. Code spans are left as they are."""
+    parts = re.split(r"(`[^`\n]*`)", text)
+    return "".join(part if i % 2 else re.sub(r"(?<!\\)\$", r"\\$", part) for i, part in enumerate(parts))
+
+
 def _one_line(text: str) -> str:
     return " ".join(no_links(inert(str(text))).split())
 
@@ -171,7 +177,7 @@ def render(note: StagedNote, label: str, tags: list[str]) -> str:
         meta["tags"] = tags
     parts = [f"---\n{yaml.safe_dump(meta, sort_keys=False, allow_unicode=True)}---", f"# {_one_line(note.title) or 'Meeting'}"]
     if note.summary:
-        parts.append("## Summary\n\n" + no_links(inert(note.summary)))
+        parts.append("## Summary\n\n" + no_math(no_links(inert(note.summary))))
     if note.body:
-        parts.append(no_links(inert(note.body)))
+        parts.append(no_math(no_links(inert(note.body))))
     return "\n\n".join(parts) + "\n"

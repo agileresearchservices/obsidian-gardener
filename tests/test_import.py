@@ -286,3 +286,7 @@ def test_the_command_says_why_config_stops_imports(tmp_path, conf, word):
     (tmp_path / "config.json").write_text(json.dumps(conf))
     why = import_cli.blocked(str(tmp_path))
     assert word in why and bool(why) == bool(word)
+
+
+def test_dollar_amounts_do_not_become_formulas_but_code_is_left_alone():
+    assert importing.no_math("from $5 to $10, see `a$b` and \\$2") == "from \\$5 to \\$10, see `a$b` and \\$2"
