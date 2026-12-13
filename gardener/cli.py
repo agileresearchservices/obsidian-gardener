@@ -165,14 +165,15 @@ async def status(argv: list[str]) -> int:
     try:
         client = await asyncio.wait_for(Client.connect(addr), 5)
     except Exception:  # noqa: BLE001
-        print(f"Temporal:   not reachable at {addr}. Start it with `gardener up`.")
+        print("Gardener:   not running. Start it with `gardener setup` (or `gardener up`).")
         return 1
     now = time.time()
     checks = await preflight.check_temporal(addr, [SLOW_QUEUE, WRITE_QUEUE, LLM_QUEUE], client=client)
     workers = [c for c in checks if c.name.startswith("worker:")]
-    print(f"Temporal:   up at {addr}; worker " + (", ".join(f"{c.name.split('-')[-1]} {'ok' if c.level == preflight.OK else 'MISSING'}" for c in workers)))
     if any(c.level != preflight.OK for c in workers):
-        print("            no worker is polling: run `gardener up` (or start the service)")
+        print("Gardener:   not working: its background worker is not running. Run `gardener setup` (or `gardener up`).")
+    else:
+        print("Gardener:   running")
     print(f"Schedules:  {schedules_line(await schedule.schedule_states(client))}")
     last = None
     async for wf in client.list_workflows('WorkflowType="ReorgPlanWorkflow"', limit=1):

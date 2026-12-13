@@ -75,7 +75,7 @@ def _wants_history() -> bool:
         return False
     if not sys.stdin.isatty():
         return True
-    return input("Import all your past meetings too? (No = recent and new ones only) [Y/n]: ").strip().lower() not in ("n", "no")
+    return input("Bring in all your past meetings? (No: only recent and new ones) [Y/n]: ").strip().lower() not in ("n", "no")
 
 
 def main(argv: list[str]) -> int:

@@ -12,6 +12,7 @@ from typing import Protocol
 import yaml
 
 from .frontmatter import normalize_tag
+from .vault import scan_vault
 from .models import DriftConfig, Note
 from .paths_guard import safe_path
 from .planner import _bullets, _folder_name, parse_never_move
@@ -155,6 +156,16 @@ def file_name(note: StagedNote) -> str:
     short = hashlib.sha256(note.id.encode()).hexdigest()[:6]
     title = title.encode()[:150].decode(errors="ignore").strip()       # file names are limited in bytes, not characters
     return " ".join(f"{local_date(note.date)} {title or 'Meeting'} ({short})".split()) + ".md"
+
+
+def in_vault(vault: str, ids: set[str]) -> dict[str, str]:
+    """{source id: path} for the imported notes already in the vault, wherever they were moved to since (the bin included: a
+    note the person deleted is not brought back)."""
+    found: dict[str, str] = {}
+    for note in scan_vault(vault, [".obsidian", ".git"]):
+        if "source" in note.frontmatter:
+            found.update({v: note.path for v in note.frontmatter.values() if isinstance(v, str) and v in ids})
+    return found
 
 
 def render(note: StagedNote, label: str, tags: list[str]) -> str:

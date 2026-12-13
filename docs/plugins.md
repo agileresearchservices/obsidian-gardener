@@ -3,8 +3,8 @@
 Optional features that bring things into your vault. Without one installed, Gardener is unchanged.
 
 ## Adding and removing
-Run `gardener setup`: the first run offers the plugins, and on later runs choose **Plugins**. Ticking one installs it and signs you in;
-unticking it asks first, then signs out, removes its service and uninstalls it.
+Run `gardener setup`: the first run asks about each add-on (plugin), and on later runs choose **Add-ons**. Adding one installs it and
+signs you in; removing it signs out, removes its service and uninstalls it.
 
 | Plugin | What it does |
 |---|---|
