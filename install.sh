@@ -144,11 +144,6 @@ main() {
     esac
     if [ -n "$dry" ]; then say "Dry run: nothing was changed."; return 0; fi
     say "Installed."
-    # an older Gardener, left as it was above, may have no `setup` to start
-    if have gardener && ! gardener setup --help </dev/null >/dev/null 2>&1; then
-        say "The installed Gardener has no guided set-up. Upgrade it ($REPO/blob/main/docs/operations.md#upgrading), then: gardener setup"
-        return 0
-    fi
     # a terminal to ask in: under `curl | sh` stdin is the script itself, so the questions are read from the terminal
     if [ -t 1 ] && (: </dev/tty) 2>/dev/null && have gardener; then
         say "Starting the guided set-up (Ctrl-C to leave it for later: gardener setup)"

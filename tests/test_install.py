@@ -180,19 +180,6 @@ def test_with_the_ollama_app_no_second_ollama_is_installed(box, tmp_path, folder
     assert "install ollama" not in box.calls() and "Ollama is required" not in r.stdout
 
 
-OLD = 'case "$*" in "setup --help") exit 2 ;; esac'       # a Gardener from before `setup`
-
-
-def test_an_older_gardener_without_setup_gets_advice_not_an_error(box):
-    box.stub("gardener", OLD)
-    r = box()
-    assert r.returncode == 0, r.stderr
-    assert "no guided set-up" in r.stdout and "#upgrading" in r.stdout
-    status, out = box.terminal()
-    assert status == 0 and "no guided set-up" in out and "Starting" not in out
-    assert "gardener setup \n" not in box.calls()
-
-
 def test_at_a_terminal_setup_starts_and_leaving_it_is_not_a_failure(box):
     box.machine()
     box.stub("gardener", '[ "$*" = setup ] && exit 1\nexit 0')
@@ -263,7 +250,7 @@ def test_pipx_adds_and_removes_the_ui_plugin(tmp_path, copy, how):
     sh(*add)
     assert "--port" in sh(gardener, "ui", "--help").stdout
 
-    # Upgrading in place keeps an injected plugin, at the version it was injected from: it has to be injected again
+    # Reinstalling in place keeps an injected plugin, at the version it was injected from: it has to be injected again
     sh(*install, "--force")
     assert has_ui()
     sh(*add)
