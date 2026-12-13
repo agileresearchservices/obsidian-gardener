@@ -7,13 +7,27 @@ Optional features that bring things into your vault. Without one installed, Gard
     pipx inject obsidian-gardener ./plugins/wispr    # 1. install (in a venv: pip install ./plugins/wispr)
     gardener wispr login                             # 2. sign in: turns it on and schedules it
 
+Without a clone of this repository (the `curl` install), step 1 is
+`pipx inject obsidian-gardener "git+https://github.com/agileresearchservices/obsidian-gardener@main#subdirectory=plugins/wispr"`.
+
 There is no config file to edit and nothing to restart. From then on new meetings arrive every 30 minutes (the first run takes
 the last 7 days). To bring in older ones:
 
     gardener import wispr --since 2026-11-01 --preview     # what would come in
     gardener import wispr --since 2026-11-01
 
-`gardener wispr logout` signs out and turns it off; imported notes stay. `gardener doctor` shows whether the sign-in is good.
+`gardener wispr logout` signs out and turns it off; imported notes stay. Do that before uninstalling the plugin.
+`gardener doctor` checks that a sign-in is saved and still renewable; a sign-in Wispr has revoked shows up in `gardener status`
+after the next run.
+
+Upgrading Gardener does not upgrade the plugin: repeat step 1 with `pipx inject --force`.
+
+If you use `"actions"` in `config.json`, add `"create_note"` to it.
+
+## Taking an import back
+`gardener undo` only removes notes nothing has changed since. The `tags`, `links` and `frontmatter` runs that follow an import
+edit the new notes, so undo those later batches first (`gardener undo --list`). An undone or deleted meeting is not imported
+again; to allow it, `gardener history release create:wispr:<wispr_id>` and run `gardener import wispr`.
 
 ## What happens to an imported meeting
 - One note per meeting: summary, then transcript. Only your own meetings, and only once Wispr marks them final.

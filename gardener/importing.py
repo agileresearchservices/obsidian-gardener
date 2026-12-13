@@ -5,6 +5,7 @@ import hashlib, json, re
 from collections import Counter
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -116,7 +117,7 @@ def tag_vocabulary(notes: list[Note], cfg: DriftConfig) -> list[str]:
 
 def build_prompt(note: StagedNote, places: dict[str, str], tags: list[str]) -> str:
     listed = "\n".join(f"- {line or name}" for name, line in places.items()) or "(none)"
-    return (f"Folders:\n{listed}\n\nTags: {', '.join(tags) or '(none)'}\n\n<meeting>\ntitle: {note.title}\ndate: {note.date[:10]}\n"
+    return (f"Folders:\n{listed}\n\nTags: {', '.join(tags) or '(none)'}\n\n<meeting>\ntitle: {note.title}\ndate: {local_date(note.date)}\n"
             f"attendees: {', '.join(note.attendees) or '-'}\nsummary: {note.summary[:4000]}\n</meeting>")
 
 
@@ -137,11 +138,20 @@ def _one_line(text: str) -> str:
     return " ".join(no_links(inert(str(text))).split())
 
 
+def local_date(when: str) -> str:
+    """The day it happened here: sources give UTC, and an evening meeting must not be filed under tomorrow."""
+    try:
+        moment = datetime.fromisoformat(when.replace("Z", "+00:00"))
+    except ValueError:
+        return when[:10]
+    return (moment.astimezone() if moment.tzinfo else moment).date().isoformat()
+
+
 def file_name(note: StagedNote) -> str:
     title = _UNSAFE_NAME.sub(" ", _one_line(note.title)).replace("`", "").strip(" .")
     short = hashlib.sha256(note.id.encode()).hexdigest()[:6]
     title = title.encode()[:150].decode(errors="ignore").strip()       # file names are limited in bytes, not characters
-    return " ".join(f"{note.date[:10]} {title or 'Meeting'} ({short})".split()) + ".md"
+    return " ".join(f"{local_date(note.date)} {title or 'Meeting'} ({short})".split()) + ".md"
 
 
 def render(note: StagedNote, label: str, tags: list[str]) -> str:
@@ -150,7 +160,11 @@ def render(note: StagedNote, label: str, tags: list[str]) -> str:
     for key, value in note.fields.items():
         meta[key] = [_one_line(v) for v in value] if isinstance(value, list) else _one_line(value)
     if note.date:
-        meta["date"] = note.date[:10]
+        day = local_date(note.date)
+        try:
+            meta["date"] = date.fromisoformat(day)   # unquoted, so Obsidian reads it as a date
+        except ValueError:
+            meta["date"] = day
     if note.attendees:
         meta["attendees"] = [_one_line(a) for a in note.attendees]
     if tags:

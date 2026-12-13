@@ -130,8 +130,15 @@ def main(argv: list[str]) -> None:
     i = sub.add_parser("install"); vault_arg(i); i.add_argument("--home", default=HOME); i.add_argument("--rules-note", default="Folder Rules.md")
     i.add_argument("--paused", action="store_true", help="create new schedules paused instead of enabled")
     sub.add_parser("list")
+    known = {*PLANS, *plugins.schedules()}
+
+    def name(n: str) -> str:   # an import schedule can outlive its plugin, and must still be possible to pause
+        if n in known or n.startswith("gardener-import-"):
+            return n
+        raise argparse.ArgumentTypeError(f"unknown schedule {n!r}; one of: {', '.join(sorted(known))}")
+
     for c in ("enable", "disable"):
-        sub.add_parser(c).add_argument("names", nargs="+", choices=sorted({*PLANS, *plugins.schedules()}))
+        sub.add_parser(c).add_argument("names", nargs="+", type=name)
     a = ap.parse_args(argv)
     asyncio.run({"install": lambda: install(a.vault, a.home, a.rules_note, a.paused), "list": list_all,
                  "enable": lambda: set_paused(a.names, False), "disable": lambda: set_paused(a.names, True)}[a.cmd]())

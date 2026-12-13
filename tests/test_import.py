@@ -1,5 +1,5 @@
 """Importing from a plugin's source, end to end on a temp vault with a fake source and a fake Claude. No network."""
-import json
+import json, time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -9,6 +9,7 @@ from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from gardener import import_cli
 from gardener import activities, import_activities as ia, importing, plugins
 from gardener.decisions import DecisionStore
 from gardener.import_flow import ImportInput, ImportWorkflow
@@ -257,3 +258,31 @@ async def test_a_meeting_that_is_not_final_holds_the_watermark_back(setup):
 def test_bracket_runs_cannot_leave_a_link_behind():
     text = importing.render(note(summary="[[[Secret]] ![[[[Other]]", title="[[[[x"), "fake", [])
     assert "[[" not in text
+
+
+def test_an_evening_meeting_is_dated_the_day_it_happened_here(monkeypatch):
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        late = note(date="2026-12-05T01:30:00Z")
+        assert importing.file_name(late).startswith("2026-12-04 ")
+        assert "date: 2026-12-04\n" in importing.render(late, "fake", [])
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_release_lets_an_undone_meeting_be_imported_again(tmp_path):
+    store = DecisionStore(tmp_path / "state.db")
+    store.record_import("fake", "m1", "Meetings/a.md")
+    store.record_import("fake", "m2", "Meetings/b.md")
+    assert store.release("create:fake:m1") == 1
+    assert store.imported("fake") == {"m2"}
+    store.close()
+
+
+@pytest.mark.parametrize("conf,word", [({}, ""), ({"automation": "off"}, "automation"), ({"actions": ["add_tag"]}, "create_note")])
+def test_the_command_says_why_config_stops_imports(tmp_path, conf, word):
+    (tmp_path / "config.json").write_text(json.dumps(conf))
+    why = import_cli.blocked(str(tmp_path))
+    assert word in why and bool(why) == bool(word)
