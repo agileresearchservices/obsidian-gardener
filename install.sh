@@ -7,7 +7,7 @@
 #   sh install.sh             install, then start the guided set-up
 #   sh install.sh --dry-run   show what it would run, and change nothing
 #
-# Run from a clone, it installs that clone. Piped from curl, it installs from GitHub (branch or tag: GARDENER_REF, default main).
+# Run from a clone, it installs that clone. Piped from curl, it installs from GitHub (branch or tag: GARDENER_REF, default the latest release).
 # It never runs sudo. With Homebrew, missing tools come from Homebrew. Without it (Linux), the Temporal CLI is downloaded into
 # ~/.local/bin, and for anything else it prints the command for you to run.
 set -eu
@@ -86,7 +86,7 @@ main() {
     PATH=$PATH:$bin          # so a second run finds what the first one installed, before you open a new terminal
 
     # this clone if the script was run from one, else GitHub
-    source="git+$REPO@${GARDENER_REF:-main}"
+    source="git+$REPO@${GARDENER_REF:-v0.1.0}"
     if [ -f "$0" ] && [ "${0##*/}" = install.sh ]; then
         here=$(cd "$(dirname "$0")" && pwd)
         if grep -q '^name = "obsidian-gardener"' "$here/pyproject.toml" 2>/dev/null; then source=$here; fi

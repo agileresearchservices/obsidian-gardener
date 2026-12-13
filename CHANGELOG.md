@@ -3,7 +3,7 @@
 All notable changes are recorded here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
 [the pre-1.0 policy](docs/operations.md#versions).
 
-## [0.1.0] - not yet released
+## [0.1.0] - 2026-12-13
 The first release.
 
 ### Added
