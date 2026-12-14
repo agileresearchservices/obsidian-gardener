@@ -243,11 +243,11 @@ async def test_an_undone_addendum_is_not_written_again(tmp_path, monkeypatch):
 
 def test_relevant_passages_finds_the_buried_line_in_a_long_note():
     filler = "\n".join(f"| Item {i} | Unrelated row about expenses and benefits number {i} |" for i in range(120))
-    hub = parse_note("Hub.md", "# Hub\nIntro text.\n\n## Timeline\n" + filler + "\n| Week of Dec 7 | Laptop ships. Watch for tracking and delivery |\n"
-                              "| Mon Dec 14 | Start date. Virtual New Hire Orientation |\n\n## Other\n" + filler)
-    src = parse_note("S.md", "Decision: the laptop now ships Dec 11. New Hire Orientation moves to Dec 15.")
+    hub = parse_note("Hub.md", "# Hub\nIntro text.\n\n## Timeline\n" + filler + "\n| Week of Mar 2 | Desk arrives. Check the courier and the room |\n"
+                              "| Mon Mar 9 | Kickoff. Remote Team Offsite |\n\n## Other\n" + filler)
+    src = parse_note("S.md", "Decision: the desk now arrives Mar 6. Team Offsite moves to Mar 10.")
     out = PropagationJudge.__module__ and __import__("gardener.propagate", fromlist=["x"]).relevant_passages(src, hub)
-    assert "[Timeline] | Week of Dec 7 | Laptop ships" in out and "Virtual New Hire Orientation" in out
+    assert "[Timeline] | Week of Mar 2 | Desk arrives" in out and "Remote Team Offsite" in out
     assert len(out) <= 1900 and "Item 5 " not in out  # the filler is left out
 
 
@@ -263,12 +263,12 @@ def test_judge_prompt_shows_passages_not_just_the_head():
     assert "Approvals are handled by Alice only." in seen["p"]
 
 
-DOC = ("---\ntitle: Hub\n---\n# Hub\nIntro.\n\n## Timeline\n| Week of Dec 7 | Laptop ships |\n\n### Details\nSub text.\n\n"
+DOC = ("---\ntitle: Hub\n---\n# Hub\nIntro.\n\n## Timeline\n| Week of Mar 2 | Desk arrives |\n\n### Details\nSub text.\n\n"
        "```\n## Timeline\n```\n\n## Contacts\n- IT: it@x\n\n## Related\n- [[Other]]\n")
 
 
 def _addendum(section):
-    return Proposal("a", "add_addendum", "n.md", "r", {"source": "S", "date": "2026-12-10", "text": "Ships Dec 11.", "marker": "abc123def456",
+    return Proposal("a", "add_addendum", "n.md", "r", {"source": "S", "date": "2026-12-10", "text": "Arrives Mar 6.", "marker": "abc123def456",
                                                        "section": section, "frontmatter": None})
 
 
@@ -286,7 +286,7 @@ def test_addendum_goes_to_end_of_named_section_including_subsections(tmp_path):
 def test_section_at_eof_unknown_section_and_crlf(tmp_path):
     (tmp_path / "n.md").write_text("# T\n\n## Last\nline\n")
     assert apply_add_addendum(str(tmp_path), _addendum("last")) == "applied"
-    assert (tmp_path / "n.md").read_text() == "# T\n\n## Last\nline\n\n> [!update] Update 2026-12-10\n> Ships Dec 11. See [[S]].\n<!-- gardener:addendum:abc123def456 -->\n"
+    assert (tmp_path / "n.md").read_text() == "# T\n\n## Last\nline\n\n> [!update] Update 2026-12-10\n> Arrives Mar 6. See [[S]].\n<!-- gardener:addendum:abc123def456 -->\n"
     (tmp_path / "m.md").write_text(DOC)
     q = _addendum("Made Up"); q.target = "m.md"
     assert apply_add_addendum(str(tmp_path), q) == "applied"

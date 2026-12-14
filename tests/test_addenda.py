@@ -21,7 +21,7 @@ def test_hostile_text_stays_inside_the_callout_and_does_nothing(tmp_path):
 
 
 def test_sanitising_is_idempotent_and_capped_and_keeps_ordinary_text():
-    assert safe_addendum("Ships Dec 11, see [[Plan]] (budget < 5k).") == "Ships Dec 11, see [[Plan]] (budget &lt; 5k)."
+    assert safe_addendum("Arrives Mar 6, see [[Plan]] (budget < 5k).") == "Arrives Mar 6, see [[Plan]] (budget &lt; 5k)."
     once = safe_addendum(HOSTILE)
     assert safe_addendum(once) == once
     assert len(safe_addendum("x" * 5000)) == MAX_ADDENDUM + 1
