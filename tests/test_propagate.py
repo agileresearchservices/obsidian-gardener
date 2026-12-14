@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from contextlib import closing
 from types import SimpleNamespace as NS
 import pytest
 import yaml
@@ -168,6 +170,28 @@ async def test_propagate_workflow_baseline_then_edit_then_apply(tmp_path, monkey
     assert "Approvals now go through Bob's team. See [[Ops Review]]." in out and out.index("[!update]") < out.index("## Related")
     assert "updated: " in out and "lifecycle" not in out  # 'updates' impact only stamps `updated`
     assert third == []  # the edit was marked seen, and Gardener's own addendum did not count as a new change
+
+
+@pytest.mark.parametrize("actions", [["add_addendum"], []], ids=["on", "addenda-off"])
+async def test_a_deleted_note_leaves_the_search_index_though_nothing_changed(tmp_path, monkeypatch, actions):
+    v, inp, _ = ops_vault(tmp_path, monkeypatch)
+    db = tmp_path / "index.db"
+    kw = {"search_backend": "sqlite", "sqlite_path": str(db), "ollama_url": "http://127.0.0.1:9", "actions": actions}
+
+    def indexed() -> set[str]:
+        with closing(sqlite3.connect(db)) as con:
+            return {path for path, in con.execute("select path from notes")}
+
+    async with gardening() as run:
+        await run(inp(**kw))
+        if not actions:   # nothing indexed yet by a change: the run itself must do it
+            assert "Processes/Ops Process.md" in indexed()
+        else:
+            (v / "Meetings/Ops Review.md").write_text(DECIDED)
+            await run(inp(**kw))
+        (v / "Processes/Ops Process.md").unlink()
+        assert await run(inp(**kw)) == []
+    assert "Processes/Ops Process.md" not in indexed() and "Meetings/Ops Review.md" in indexed()
 
 
 async def test_a_capped_addendum_leaves_its_source_unseen_until_it_is_applied(tmp_path, monkeypatch):

@@ -3,6 +3,10 @@
 All notable changes are recorded here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
 [the pre-1.0 policy](docs/operations.md#versions).
 
+## [Unreleased]
+### Fixed
+- Deleted notes leave the search index at the next propagate run, also when no other note has changed.
+
 ## [0.1.1] - 2026-12-14
 ### Changed
 - `gardener demo` and `gardener init` end by pointing you to `gardener setup`.

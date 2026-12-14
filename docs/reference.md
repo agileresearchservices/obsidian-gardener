@@ -201,7 +201,7 @@ Deploying workflow code changes: pause the schedules, wait until nothing is runn
   (daily), `gardener-reorg` (daily, no LLM), `gardener-tags` (daily, no LLM) and `gardener-links` (weekly). New ones start **enabled**; propagate and links call the
   Anthropic API on vault content and start enabled only if Claude is turned on and the credential works. `--paused` creates them all off; `disable` and `enable`
   change one. An enabled schedule changes notes by itself. A job never runs twice at once.
-  Each run re-indexes first and reads `config.json` as it is at that moment.
+  Each run except frontmatter re-indexes first, so deleted notes leave search; every run reads `config.json` as it is at that moment.
 - **Snapshots:** if git fails, the snapshot step writes a zip of the vault to `~/.gardener/snapshot-zips/` instead, so an apply never runs unprotected.
 
 
