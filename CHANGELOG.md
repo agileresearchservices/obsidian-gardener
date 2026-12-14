@@ -3,7 +3,9 @@
 All notable changes are recorded here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
 [the pre-1.0 policy](docs/operations.md#versions).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-14
+From 0.1.x, upgrade [by hand](docs/operations.md#upgrading) this once: `gardener upgrade` starts with this version.
+
 ### Added
 - `gardener upgrade` moves a pipx install to the newest release, pausing the jobs while it happens.
 - `gardener doctor` says when there is a newer release.
