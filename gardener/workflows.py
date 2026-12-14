@@ -21,6 +21,7 @@ WRITE_QUEUE = "gardener-write"  # served only by the control laptop: the single 
 # No activity retries forever: a stuck one would silently wedge its schedule (overlap SKIP).
 PLAN_RETRY = RetryPolicy(maximum_attempts=3)
 WRITE_RETRY = RetryPolicy(maximum_attempts=5)
+ALWAYS_REINDEX = "propagate-always-reindex"   # patch id: every propagate run re-syncs the search index
 
 
 @workflow.defn
@@ -91,9 +92,12 @@ class ReorgPlanWorkflow:
         changed = await workflow.execute_activity(
             detect_changes_activity, args=[inp.vault_path, cfg, inp.state_path, inp.propagate_include_existing, inp.propagate_quiet_minutes, inp.propagate_max_notes],
             task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=10), retry_policy=PLAN_RETRY)
-        if not changed:
+        # also with nothing changed: a deleted note is not a change, and it must still leave the search index
+        if not changed and not workflow.patched(ALWAYS_REINDEX):
             return PropagationPlan([], {})
         await self._index(inp)
+        if not changed:
+            return PropagationPlan([], {})
         return await workflow.execute_activity(
             plan_propagation_activity,
             args=[inp.vault_path, cfg, changed, inp.search_backend, inp.sqlite_path, inp.ollama_url, inp.embed_model,
@@ -161,6 +165,8 @@ class ReorgPlanWorkflow:
         processed: dict[str, str] = {}  # propagate: the source notes judged, marked as seen only once their addenda are dealt with
         if inp.mode == "propagate" and "add_addendum" not in inp.actions:
             props = []                       # turned off: nothing is read for the API and nothing is paid for
+            if workflow.patched(ALWAYS_REINDEX):
+                await self._index(inp)
         elif inp.mode == "propagate":
             plan = await self._propagate(inp)
             props, processed = plan.proposals, plan.processed
