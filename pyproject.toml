@@ -1,6 +1,6 @@
 [project]
 name = "obsidian-gardener"
-version = "0.1.1"
+version = "0.2.0"
 description = "Durable Temporal workflows that keep an Obsidian vault tidy by themselves, with every change reversible; Claude is optional"
 readme = "README.md"
 license = {text = "MIT"}

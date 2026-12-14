@@ -17,7 +17,7 @@ Both find it by reading the repository's version tags with `git ls-remote`; noth
 (Watch → Custom → Releases).
 
 ### By hand
-For any other install, a particular version, or a version without `gardener upgrade` (0.1.1 and older). A Temporal workflow that
+For any other install, a particular version, or a version without `gardener upgrade` (0.1.x). A Temporal workflow that
 is part-way through is continued by whatever code the worker is running now, so upgrade when nothing is running.
 
 1. `gardener status`, and note which schedules are on. Pause them: `gardener schedule disable <those names>`.
