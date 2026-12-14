@@ -4,6 +4,10 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 [the pre-1.0 policy](docs/operations.md#versions).
 
 ## [Unreleased]
+### Added
+- `gardener upgrade` moves a pipx install to the newest release, pausing the jobs while it happens.
+- `gardener doctor` says when there is a newer release.
+
 ### Fixed
 - Deleted notes leave the search index at the next propagate run, also when no other note has changed.
 

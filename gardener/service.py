@@ -181,6 +181,12 @@ def _load(names: list[str], all_specs: dict, uid: int, quiet: bool = False) -> i
     return int(failed)
 
 
+def stop(names: list[str]) -> None:
+    """Stop the services named and keep their files: installing them again starts them."""
+    for n in names:
+        _launchctl("bootout", f"gui/{os.getuid()}/{PREFIX}.{n}")
+
+
 def uninstall(names: list[str], quiet: bool = False) -> int:
     """Stop and remove the services named. It does not take the vault lock: whoever stops the worker holds it."""
     for n in names:

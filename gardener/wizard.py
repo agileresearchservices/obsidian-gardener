@@ -742,9 +742,28 @@ def _own_server() -> None:
         print(f"ignoring TEMPORAL_ADDRESS: Gardener uses its own server on {paths.temporal_address()}")
 
 
+def repair() -> int:
+    """`gardener setup --repair`, run after an upgrade: restart what is out of date or stopped and bring the jobs up to this
+    version. Asks nothing, and keeps each job on or off as it is."""
+    _own_server()
+    conf = _config()
+    if not conf.get("vault"):
+        return 0
+    _repair(conf)
+    if _states():
+        _schedule(Path(conf["vault"]).expanduser())
+    if sys.platform != "darwin":
+        return 0
+    managed = [n for n in service.managed() if n in plugins.services(every=True) or n in ("temporal", "worker", "watcher")]
+    return int(bool(service.changed(managed, paths.home(), conf["vault"], service.installed_rules_note())))
+
+
 def setup(argv: list[str]) -> int:
-    argparse.ArgumentParser(prog="gardener setup", description="Set Gardener up, or change how it is set up. Enter takes the default; "
-                            "on a later run Enter changes nothing.").parse_args(argv)
+    ap = argparse.ArgumentParser(prog="gardener setup", description="Set Gardener up, or change how it is set up. Enter takes the default; "
+                                 "on a later run Enter changes nothing.")
+    ap.add_argument("--repair", action="store_true", help="only restart what an upgrade left out of date; asks nothing")
+    if ap.parse_args(argv).repair:
+        return repair()
     if not sys.stdin.isatty():
         print("`gardener setup` asks questions: run it in a terminal", file=sys.stderr)
         return 2

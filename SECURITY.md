@@ -22,6 +22,8 @@ Claude jobs only when Claude is turned on and the credential works; `--paused` e
   `## Never move` in `Folder Rules.md` only stops filing. The only control is turning Claude on or off (`gardener setup`). If a note must
   never be sent, leave Claude off or keep the note outside the vault.
 - Symlinks inside the vault are never read or written.
+- `gardener upgrade` and `gardener doctor` read the version tags of the project's GitHub repository (`git ls-remote`), sending
+  nothing about you or your vault. `GARDENER_NO_UPDATE_CHECK=1` stops `doctor` doing it.
 
 **Plugins.** A plugin is extra code you install; it runs with your permissions, so install only what you trust. Set-up installs
 plugins from the same commit as Gardener itself. The `ui` plugin serves a read-only page on 127.0.0.1 only. The Wispr Flow plugin

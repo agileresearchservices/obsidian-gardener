@@ -8,7 +8,17 @@ nothing about whether workflows already running under an older version can conti
 `gardener --version` prints what is installed.
 
 ## Upgrading
-A Temporal workflow that is part-way through is continued by whatever code the worker is running now, so upgrade when nothing is running.
+    gardener upgrade            # --check: only say whether there is a newer version
+
+It pauses the jobs, waits for a running one to finish, installs the newest release, restarts the services and turns the same
+jobs back on. It works for a pipx install (what `install.sh` makes). `gardener doctor` also says when there is a newer release.
+Both find it by reading the repository's version tags with `git ls-remote`; nothing about you or your vault is sent. Set
+`GARDENER_NO_UPDATE_CHECK=1` to stop `doctor` looking. To hear about releases by email, watch the repository on GitHub
+(Watch → Custom → Releases).
+
+### By hand
+For any other install, a particular version, or a version without `gardener upgrade` (0.1.1 and older). A Temporal workflow that
+is part-way through is continued by whatever code the worker is running now, so upgrade when nothing is running.
 
 1. `gardener status`, and note which schedules are on. Pause them: `gardener schedule disable <those names>`.
 2. Wait until no workflow is running: `temporal workflow list --address localhost:7234 --query 'ExecutionStatus="Running"'`
