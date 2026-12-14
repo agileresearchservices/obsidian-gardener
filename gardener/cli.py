@@ -21,14 +21,7 @@ from . import paths, plugins
 
 
 QUICKSTART = """next:
-  gardener setup                           # guided: asks a few questions, then everything runs
-  or by hand:
-  gardener up                              # terminal 1: Temporal and the worker
-  gardener run frontmatter --preview       # terminal 2: what would it do? (also: tags, reorg)
-  gardener run frontmatter                 # do it: what passes the rules is applied, with a snapshot
-  gardener schedule install                # from here on it runs itself
-  gardener history log                     # what changed
-  gardener undo --list                     # not what you wanted? reverse a batch; it is not proposed again"""
+  gardener setup                           # guided: asks a few questions, then everything runs"""
 
 
 def _call(fn, argv: list[str]) -> int:
