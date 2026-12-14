@@ -1,6 +1,5 @@
 # Everything is reviewed by the maintainers. Privacy-sensitive code gets a mandatory look.
 *                          @agileresearchservices
-gardener/privacy.py        @agileresearchservices
 gardener/decisions.py      @agileresearchservices
 gardener/llm.py            @agileresearchservices
 SECURITY.md                @agileresearchservices

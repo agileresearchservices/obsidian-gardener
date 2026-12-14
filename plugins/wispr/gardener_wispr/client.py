@@ -44,7 +44,7 @@ class TokenFile(TokenStorage):
         data = {**self.read(), **values}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w") as f:
             json.dump(data, f)
         os.replace(tmp, self.path)
 
@@ -158,12 +158,13 @@ async def meetings(client, since: str = "") -> list[dict]:
     return sorted(out, key=lambda m: m.get("start") or "", reverse=True)
 
 
-async def _serve_callback(result: asyncio.Future) -> asyncio.Server:
+async def _serve_callback(result: asyncio.Future, expected: dict) -> asyncio.Server:
+    """Takes the one answer that carries the `state` this sign-in sent; anything else that calls is turned away."""
     async def handle(reader, writer):
         line = (await reader.readline()).decode("latin-1").split(" ")
         url = urllib.parse.urlsplit(line[1] if len(line) > 1 else "")
         q = dict(urllib.parse.parse_qsl(url.query))
-        ok = url.path == "/callback" and ("code" in q or "error" in q)
+        ok = url.path == "/callback" and ("code" in q or "error" in q) and q.get("state") == expected.get("state")
         body = "Signed in. You can close this tab." if ok and "code" in q else "Sign-in did not complete."
         writer.write(f"HTTP/1.1 {200 if ok else 404} OK\r\nContent-Type: text/plain\r\nContent-Length: {len(body)}\r\n"
                      f"Connection: close\r\n\r\n{body}".encode())
@@ -179,9 +180,11 @@ async def login(storage: TokenFile | None = None, timeout: float = 300) -> int:
     """Sign in through the browser and keep the tokens. Returns how many meetings are visible, as a check."""
     storage = storage or TokenFile()
     result: asyncio.Future = asyncio.get_running_loop().create_future()
-    server = await _serve_callback(result)
+    expected: dict = {}
+    server = await _serve_callback(result, expected)
 
     async def redirect(url: str) -> None:
+        expected["state"] = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)).get("state")
         print(f"Opening your browser to sign in. If nothing opens, visit:\n{url}")
         webbrowser.open(url)
 

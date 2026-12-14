@@ -310,9 +310,12 @@ def inert(text: str) -> str:
 
 
 def safe_addendum(text: str) -> str:
-    """Model-written text before it enters a note: it may repeat instructions from any note the model read. Inert, and short
-    enough to stay a callout. Idempotent."""
-    text = inert(text)
+    """Model-written text before it enters a note: it may repeat instructions from any note the model read. Inert, adding no
+    wikilink, tag or property, and short enough to stay a callout. Idempotent."""
+    text = _WIKILINK.sub(lambda m: m.group(2) or m.group(1).rsplit("/", 1)[-1], inert(text))   # [[a/B]] reads B
+    text = re.sub(r"\[{2,}", "[", text)                                              # and no other run can open a link
+    text = re.sub(r"(?<![\w&#\\])\\*#(?=\d*(?:[^\W\d]|[-/]))", lambda m: "\\#", text)   # no #tag; "#42" is not one
+    text = re.sub(r":(?=:)", ": ", text)                                              # no Dataview key:: value
     return text if len(text) <= MAX_ADDENDUM else text[:MAX_ADDENDUM].rstrip() + "…"
 
 

@@ -1,6 +1,6 @@
 """The only code that writes to the vault. Idempotent so Temporal retries are safe."""
 from __future__ import annotations
-import hashlib, logging, re
+import hashlib, logging, os, re
 from pathlib import Path
 from .models import Proposal
 from .paths_guard import safe_path
@@ -36,14 +36,36 @@ def apply_move(vault: str, p: Proposal, ignore: tuple[str, ...] = (".obsidian", 
         # a retry after the worker died between the rename and the link rewrite: finish the rewrite
         return _with_failures("already_applied", relink(root, p.target, p.payload["to"], _notes(root, ignore)))
     if dst.exists():
-        return "skipped:destination_exists"
+        if not _half_moved(src, dst):
+            return "skipped:destination_exists"
+        src.unlink()   # a retry after the worker died with the note under both names: finish the move
+        return _with_failures("already_applied", relink(root, p.target, p.payload["to"], _notes(root, ignore)))
     mds = _notes(root, ignore)  # one walk serves the clash check and the link rewrite
     # moving would make [[stem]] ambiguous if another note already has this stem
     if any(m.name == src.name and m != src for m in mds):
         return "skipped:stem_collision"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    src.rename(dst)
+    if not _move_new(src, dst):
+        return "skipped:destination_exists"
     return _with_failures("applied", relink(root, p.target, p.payload["to"], [dst if m == src else m for m in mds]))
+
+
+def _move_new(src: Path, dst: Path) -> bool:
+    """Move a note without ever replacing a file, even one created a moment ago: False if `dst` is taken."""
+    try:
+        os.link(src, dst)
+    except FileExistsError:
+        return False
+    except OSError:          # a file system without hard links; `dst` was not there a moment ago
+        src.rename(dst)
+    else:
+        src.unlink()
+    return True
+
+
+def _half_moved(src: Path, dst: Path) -> bool:
+    """One note under both names, in two different folders: _move_new stopped between its two steps."""
+    return src.stat().st_nlink > 1 and os.path.samefile(src, dst) and not os.path.samefile(src.parent, dst.parent)
 
 
 def apply_create_note(vault: str, p: Proposal) -> str:

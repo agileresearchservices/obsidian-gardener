@@ -3,6 +3,13 @@
 All notable changes are recorded here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
 [the pre-1.0 policy](docs/operations.md#versions).
 
+## [Unreleased]
+### Security
+- Temporary files are never written through a symlink.
+- Moving a note never replaces a file that appeared at the same moment.
+- Text Claude writes into a note can no longer add wikilinks, tags or `key::` properties.
+- The Wispr Flow sign-in ignores any answer but the one to the sign-in you started.
+
 ## [0.2.0] - 2026-12-14
 From 0.1.x, upgrade [by hand](docs/operations.md#upgrading) this once: `gardener upgrade` starts with this version.
 
