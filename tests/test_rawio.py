@@ -4,7 +4,7 @@ import pytest
 from gardener.applier import apply_add_link, apply_move
 from gardener.frontmatter import apply_set_frontmatter
 from gardener.models import Proposal
-from gardener.rawio import SkipFile, decode, encode, load, save
+from gardener.rawio import SkipFile, decode, encode, load, save, write_atomic, write_new
 from gardener.snapshot import snapshot
 from gardener.vault import scan_vault
 
@@ -104,3 +104,13 @@ def test_snapshots_are_byte_exact_despite_hostile_git_config(tmp_path, monkeypat
     for n, d in payload.items():
         got = subprocess.run(["git", "--git-dir", gd, "show", f"{sha}:{n}"], capture_output=True, check=True).stdout
         assert got == d, n
+
+
+@pytest.mark.parametrize("write", [write_atomic, write_new])
+def test_a_planted_temp_symlink_is_not_written_through(tmp_path, write):
+    other = tmp_path / "other.txt"
+    other.write_text("mine")
+    (tmp_path / ".note.md.gardener-tmp").symlink_to(other)
+    write(tmp_path / "note.md", b"new")
+    assert other.read_text() == "mine" and (tmp_path / "note.md").read_bytes() == b"new"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["note.md", "other.txt"]

@@ -39,6 +39,10 @@ text of every note.
 
 **Temporal.** Gardener runs its own Temporal server on 127.0.0.1 only (ports 7234 and 8234), with the UI's newsfeed turned off.
 
+**No login on this computer.** Neither Temporal nor the `ui` page asks who is calling. Any program or user account on this
+computer that can reach those ports can read your notes (the page and the job history) and start jobs that change the vault.
+Do not run Gardener on a computer you share with people you would not show the vault to.
+
 **Uninstalling.** `gardener uninstall` deletes Gardener's saved secrets (the API key file and the Wispr token); they are not backed up.
 A backup in `~/gardener-backups` (readable by you alone) holds note snapshots and history, so treat it like the vault. It does not sign
 you out of `ant` or change environment variables.

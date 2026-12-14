@@ -1,5 +1,5 @@
 #!/bin/sh
-# The required "test" check, run on your machine instead of in GitHub Actions: no minutes used.
+# The project's "test" check, run on your machine instead of in GitHub Actions: no minutes used. Not required to merge.
 # Commit and push, then run this from the repository root. It tests the committed code and marks that commit on GitHub.
 set -eu
 cd "$(dirname "$0")/.."

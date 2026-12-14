@@ -1,5 +1,5 @@
 """Against a fake Wispr: no network, no real account."""
-import json, os, stat, time, urllib.parse
+import asyncio, json, os, stat, time, urllib.parse
 
 import httpx2
 import pytest
@@ -94,7 +94,7 @@ async def test_a_sign_in_that_fails_keeps_the_working_one(tmp_path, monkeypatch)
         def close(self):
             pass
 
-    async def listen(result):
+    async def listen(result, expected):
         return Listener()
 
     def broken(*a, **k):
@@ -113,3 +113,22 @@ def test_an_expired_sign_in_that_cannot_renew_is_not_reported_as_fine(tmp_path):
     assert cli.status(store)[0] is False
     store.write(tokens={"access_token": "a", "refresh_token": "r"})
     assert cli.status(store)[0] is True
+
+
+async def test_only_the_answer_to_this_sign_in_is_accepted(monkeypatch):
+    monkeypatch.setattr(wispr, "PORT", 0)                     # any free port
+    result = asyncio.get_running_loop().create_future()
+    server = await wispr._serve_callback(result, {"state": "mine"})
+    port = server.sockets[0].getsockname()[1]
+
+    async def get(query: str) -> str:
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(f"GET /callback?{query} HTTP/1.1\r\n\r\n".encode())
+        status = (await reader.readline()).decode()
+        writer.close()
+        return status.split()[1]
+    try:
+        assert await get("code=theirs&state=other") == "404" and await get("error=x") == "404" and not result.done()
+        assert await get("code=ours&state=mine") == "200" and result.result()["code"] == "ours"
+    finally:
+        server.close()

@@ -60,12 +60,19 @@ def load(path: Path) -> TextFile:
     return decode(path.read_bytes())
 
 
+def _fresh(tmp: Path):
+    """Open a temp file that is new: whatever has that name (a leftover, or a symlink pointing elsewhere) is removed, not written
+    through."""
+    tmp.unlink(missing_ok=True)
+    return os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), "wb")
+
+
 def write_atomic(path: Path, data: bytes) -> None:
     """Write a sibling temp file, fsync, keep the old file's permissions, os.replace. A crash leaves the old file or the new
     one, never a truncated one."""
     tmp = path.with_name(f".{path.name}.gardener-tmp")
     try:
-        with open(tmp, "wb") as f:
+        with _fresh(tmp) as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
@@ -81,7 +88,7 @@ def write_new(path: Path, data: bytes) -> None:
     """Like write_atomic for a file that must not exist: raises FileExistsError rather than replace one."""
     tmp = path.with_name(f".{path.name}.gardener-tmp")
     try:
-        with open(tmp, "wb") as f:
+        with _fresh(tmp) as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
