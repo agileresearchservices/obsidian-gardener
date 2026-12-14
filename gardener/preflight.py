@@ -156,6 +156,20 @@ async def check_temporal(address: str, queues: list[str], namespace: str = "defa
     return out
 
 
+def check_update() -> list[Check]:
+    """For `gardener doctor`: whether there is a newer release. Not being able to look is not a problem."""
+    if os.environ.get("GARDENER_NO_UPDATE_CHECK"):
+        return []
+    from . import upgrade
+    from .cli import version
+    newest = upgrade.latest_release(timeout=5)
+    if newest is None:
+        return [Check("version", OK, f"{version()} (could not look for a newer one)")]
+    if newest > upgrade.number(version()):
+        return [Check("version", WARN, f"{upgrade.text(newest)} is available, you have {version()}: run `gardener upgrade`")]
+    return [Check("version", OK, f"{version()}, the newest release")]
+
+
 async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://localhost:11434",
               embed_model: str = "nomic-embed-text", llm: bool = False, llm_model: str = DEFAULT_MODEL,
               write: bool = False, state_path: str = "", cache_path: str = "", git_dir: str = "",
@@ -197,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     checks += check_config(load_settings(HOME))
     checks += check_plugins(HOME)
     checks += check_services()
+    checks += check_update()
     print(render(checks))
     bad = [c for c in checks if c.level == FAIL]
     print(f"\n{'NOT READY: ' + str(len(bad)) + ' check(s) failed' if bad else 'ready'}")

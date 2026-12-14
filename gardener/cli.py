@@ -2,6 +2,7 @@
 
   gardener setup                                         guided set-up: asks, signs you in, starts everything; safe to repeat
   gardener uninstall                                     guided removal; your vault is never deleted
+  gardener upgrade [--check]                             move to the newest release, pausing the jobs while it happens
   gardener init --vault ~/Vault                          write ~/.gardener/config.json (nothing in the vault is touched)
   gardener doctor                                        check what is installed and running, in plain words
   gardener status                                        one screen: running? what happened? did anything go wrong?
@@ -199,6 +200,7 @@ COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(s
             "undo": _forward("undo"), "schedule": _forward("schedule"), "service": _forward("service"), "watch": _forward("watch"),
             "query": _forward("query"),
             "setup": _forward("wizard"), "uninstall": lambda argv: _forward("wizard")(["uninstall", *argv]),
+            "upgrade": _forward("upgrade"),
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}
 
 

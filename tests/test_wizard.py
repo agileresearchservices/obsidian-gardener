@@ -651,3 +651,14 @@ def test_a_vault_in_a_synced_folder_keeps_the_pause_without_asking(machine, monk
     vault.mkdir(parents=True)
     answers(monkeypatch)
     wizard._sync(wizard.Ask(), vault, first=True)
+
+
+def test_repair_after_an_upgrade_asks_nothing_and_keeps_each_job_as_it_was(machine, monkeypatch):
+    configured(machine, monkeypatch)
+    before = dict(machine.states)
+    for name in ("worker", "temporal"):           # the upgrade stopped these, or they are out of date
+        machine.launchd.loaded.discard(name)
+    asked = answers(monkeypatch)
+    monkeypatch.setattr(wizard.sys.stdin, "isatty", lambda: False, raising=False)
+    assert wizard.setup(["--repair"]) == 0
+    assert not asked and {"worker", "temporal"} <= machine.launchd.loaded and machine.states == before

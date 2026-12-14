@@ -95,6 +95,11 @@ Choose these in `gardener setup`, now or later.
 - **Web page** (plugin `ui`): search your notes and watch the jobs at http://127.0.0.1:8765. Read-only.
 - **Meetings from Wispr Flow** (plugin `wispr`): see [docs/plugins.md](docs/plugins.md).
 
+## Upgrade
+    gardener upgrade
+
+It pauses the jobs, installs the newest release and turns them back on. `gardener doctor` says when there is one.
+
 ## Uninstall
     gardener uninstall
 
