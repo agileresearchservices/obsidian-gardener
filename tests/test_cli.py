@@ -123,4 +123,4 @@ def test_init_can_install_the_schedules(tmp_path, home, monkeypatch, capsys):
     monkeypatch.setattr(schedule, "install", fake_install)
     cli.main(["init", "--vault", str(v), "--schedules"])
     out = capsys.readouterr().out
-    assert calls == [str(v.resolve())] and "schedules installed" in out and "gardener history log" in out
+    assert calls == [str(v.resolve())] and "schedules installed" in out and "gardener setup" in out

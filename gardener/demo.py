@@ -327,7 +327,7 @@ async def main(argv: list[str]) -> int:
             print(f"  [{'PASS' if ok else 'FAIL'}] {text}")
         print(f"{len(demo.checks) - failed} passed, {failed} failed" + ("; links and propagate were not run (--offline)" if opts.offline else ""))
         from .cli import QUICKSTART
-        print("\nTry it on your own vault:\n  gardener init --vault ~/YourVault\n" + QUICKSTART.replace("next:\n", ""))
+        print("\nTry it on your own vault:\n" + QUICKSTART.replace("next:\n", ""))
         return 1 if failed else 0
     finally:
         log.removeHandler(shown); log.setLevel(level)
