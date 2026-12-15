@@ -129,7 +129,8 @@ def why_nothing(inp: ReorgInput) -> str:
         return (f"Only notes with fewer than {cfg.tag_min_tags} tags get suggestions, from tags already on {cfg.tag_min_uses} or more notes.")
     if inp.mode == "links":
         return "No pair of unlinked notes looked related enough."
-    return "No note changed since the last run (the first run only records where to start; `--include-existing` checks everything)."
+    return ("No note changed since the last run. (Only the very first run records where to start without proposing anything; "
+            "`--include-existing` makes that first run check every note, and has no effect after it.)")
 
 
 if __name__ == "__main__":
