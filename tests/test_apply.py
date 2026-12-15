@@ -160,3 +160,52 @@ async def test_stop_signal_finishes_the_batch_in_progress_and_applies_no_more(tm
             res = await h.result()
     assert res.halted == "stopped by you" and len(res.results) == 1
     assert (v / "projects/n1.md").exists() and (v / "inbox/n2.md").exists(), "batch 1 finished, batch 2 never started"
+
+
+async def test_stop_through_the_cli_keeps_the_snapshots_and_what_was_applied_can_be_undone(tmp_path, monkeypatch, capsys):
+    """The real apply activity (snapshots, state) and the real `gardener stop`, then `gardener undo` of the one batch that ran."""
+    import asyncio
+    from temporalio import activity
+    from temporalio.testing import WorkflowEnvironment
+    from gardener import stop, undo
+    (tmp_path / "v").mkdir(); v = mkvault(tmp_path / "v"); g = str(tmp_path / "s.git")
+    batch_done, release = asyncio.Event(), asyncio.Event()
+
+    @activity.defn(name="apply_snapshotted_batch_activity")
+    async def apply_then_wait(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str = "") -> dict[str, str]:
+        out = await a.apply_snapshotted_batch_activity(git_dir, vault_path, batch_number, batch, state_path)
+        batch_done.set()
+        await release.wait()
+        return out
+
+    try:
+        env = await WorkflowEnvironment.start_local()
+    except Exception as e:
+        import pytest
+        pytest.skip(str(e))
+    async with env:
+        monkeypatch.setenv("TEMPORAL_ADDRESS", env.client.service_client.config.target_host)
+        async with Worker(env.client, task_queue=WRITE_QUEUE, workflows=[ApplyBatchesWorkflow],
+                          activities=[a.conflicts_activity, apply_then_wait]):
+            h = await env.client.start_workflow(
+                ApplyBatchesWorkflow.run,
+                ApplyInput(str(v), g, [mv("inbox/n1.md", "projects/n1.md"), mv("inbox/n2.md", "projects/n2.md")], batch_size=1, sync_check=False),
+                id=str(uuid.uuid4()), task_queue=WRITE_QUEUE)
+            await batch_done.wait()
+            for _ in range(50):   # the run shows up in the listing a moment after it starts
+                capsys.readouterr()
+                assert await stop.stop() == 0
+                if "stopping 1 apply run(s)" in capsys.readouterr().out:
+                    break
+                await asyncio.sleep(0.1)
+            else:
+                raise AssertionError("gardener stop never found the running apply")
+            release.set()
+            res = await h.result()
+    assert res.halted == "stopped by you" and len(res.results) == 1
+    assert (v / "projects/n1.md").exists() and (v / "inbox/n2.md").exists()
+    log = subprocess.run(["git", "--git-dir", g, "log", "--format=%s"], capture_output=True, text=True).stdout.split("\n")
+    assert [l.split(" [")[0] for l in log if l] == ["after batch 1", "before batch 1"], "no batch 2 snapshots: it never started"
+    after = undo.batches(g)[0][0]
+    undo.undo(str(v), g, after, apply=True)
+    assert (v / "inbox/n1.md").exists() and not (v / "projects/n1.md").exists(), "undo puts the stopped run's batch back"
