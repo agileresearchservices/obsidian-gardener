@@ -108,6 +108,41 @@ async def test_status_shows_what_changed_and_what_went_wrong(tmp_path, monkeypat
     assert "applied 1 (1 add_tag)" in out and "Problems:   1" in out and "applying stopped" in out and "Waiting" not in out
 
 
+async def test_status_stops_reporting_missing_embeddings_once_they_are_there(tmp_path, monkeypatch, capsys):
+    import sqlite3
+    from temporalio.client import Client
+    from gardener import preflight, schedule
+    from gardener.decisions import DecisionStore
+
+    class Fake:
+        def list_workflows(self, *a, **k):
+            async def none():
+                for x in ():
+                    yield x
+            return none()
+
+    async def connect(*a, **k): return Fake()
+    async def workers(*a, **k): return [preflight.Check("worker:gardener-slow", preflight.OK, "")]
+    async def states(client): return {"gardener-tags": False}
+    monkeypatch.setattr(Client, "connect", connect)
+    monkeypatch.setattr(preflight, "check_temporal", workers)
+    monkeypatch.setattr(schedule, "schedule_states", states)
+    monkeypatch.setattr(paths, "STATE", str(tmp_path / "state.db"))
+    st = DecisionStore(str(tmp_path / "state.db"))
+    st.add_event("1 note(s) were indexed without embeddings. Is Ollama running?"); st.add_event("applying stopped: conflict copies"); st.close()
+    idx = sqlite3.connect(tmp_path / "index.db")
+    idx.execute("create table notes(path text primary key, title text, hash text)")
+    idx.execute("insert into notes values ('a.md','a','')")   # still waiting for its embedding
+    idx.commit()
+    assert await cli.status([]) == 0
+    out = capsys.readouterr().out
+    assert "Problems:   2" in out and "indexed without embeddings" in out
+    idx.execute("update notes set hash='abc'"); idx.commit(); idx.close()   # the next run embedded it
+    assert await cli.status([]) == 0
+    out = capsys.readouterr().out
+    assert "Problems:   1" in out and "indexed without embeddings" not in out and "applying stopped" in out
+
+
 def test_the_quickstart_in_the_readme_matches_the_one_the_commands_print():
     from pathlib import Path
     readme = (Path(__file__).parent.parent / "README.md").read_text()
