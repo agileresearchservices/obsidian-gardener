@@ -3,6 +3,10 @@
 All notable changes are recorded here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
 [the pre-1.0 policy](docs/operations.md#versions).
 
+## [0.2.2] - 2026-12-15
+### Changed
+- The propagate "nothing to do" message says `--include-existing` only affects a first run.
+
 ## [0.2.1] - 2026-12-14
 ### Security
 - Temporary files are never written through a symlink.
