@@ -3,6 +3,14 @@
 All notable changes are recorded here, in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
 [the pre-1.0 policy](docs/operations.md#versions).
 
+## [Unreleased]
+### Added
+- `gardener stop` ends an apply after the batch in progress.
+- Runs have a summary and a current step in the Temporal UI.
+
+### Changed
+- After the Mac sleeps, schedules make up only runs missed in the last hour.
+
 ## [0.2.2] - 2026-12-15
 ### Changed
 - The propagate "nothing to do" message says `--include-existing` only affects a first run.

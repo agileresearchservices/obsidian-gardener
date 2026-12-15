@@ -49,6 +49,7 @@ class ReorgPlanWorkflow:
             return props  # nothing to judge
         if handle is not None:
             deadline = workflow.now() + timedelta(hours=inp.batch_max_wait_hours)
+            workflow.set_current_details(f"{inp.mode}: waiting for Claude's batch")
             while True:  # durable polling: survives worker restarts, holds no thread
                 status = await workflow.execute_activity(
                     judge_batch_status_activity, handle.batch_id, task_queue=LLM_QUEUE,
@@ -162,6 +163,7 @@ class ReorgPlanWorkflow:
             inp = await workflow.execute_activity(
                 resolve_input_activity, inp, task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=1), retry_policy=PLAN_RETRY)
         cfg = inp.config or DriftConfig()
+        workflow.set_current_details(f"{inp.mode}: planning")
         processed: dict[str, str] = {}  # propagate: the source notes judged, marked as seen only once their addenda are dealt with
         if inp.mode == "propagate" and "add_addendum" not in inp.actions:
             props = []                       # turned off: nothing is read for the API and nothing is paid for
@@ -198,6 +200,7 @@ class ReorgPlanWorkflow:
 
         results: dict[str, str] = {}
         if chosen and write:
+            workflow.set_current_details(f"{inp.mode}: applying {len(chosen)} change(s)")
             results = await self._apply(inp, chosen)
             for p in chosen:
                 result = results.get(p.id)
@@ -213,6 +216,7 @@ class ReorgPlanWorkflow:
                      if p.action == "add_addendum" and (p.status == "deferred" or results.get(p.id, "").startswith(("skipped:changed_since_plan", "skipped:error")))}
             await self._state(inp, mark_seen_activity, {path: h for path, h in processed.items() if path not in again})
         await self._log_run(inp, cfg, props)
+        workflow.set_current_details(f"{inp.mode}: done, {len(props)} proposal(s)")
         return props
 
     async def _apply(self, inp: "ReorgInput", batch: list["Proposal"]) -> dict[str, str]:
@@ -220,7 +224,7 @@ class ReorgPlanWorkflow:
             result = await workflow.execute_child_workflow(
                 ApplyBatchesWorkflow.run,
                 ApplyInput(inp.vault_path, inp.git_dir, batch, inp.batch_size, sync_check=inp.sync_check, state_path=inp.state_path),
-                id=f"{workflow.info().workflow_id}-apply")
+                id=f"{workflow.info().workflow_id}-apply", static_summary=f"apply {len(batch)} {inp.mode} change(s)")
         except ChildWorkflowError:
             await self._event(inp, "applying changes failed; some may be applied. See the worker log and `gardener undo --list`.")
             raise
@@ -256,14 +260,23 @@ class ApplyBatchesWorkflow:
 
     def __init__(self) -> None:
         self.done: dict[str, str] = {}
+        self.stop = False
+
+    @workflow.signal
+    def halt(self) -> None:
+        """`gardener stop`: finish the batch in progress, apply no more."""
+        self.stop = True
 
     @workflow.run
     async def run(self, inp: ApplyInput) -> ApplyResult:
         opts = dict(task_queue=WRITE_QUEUE, start_to_close_timeout=timedelta(minutes=5), retry_policy=WRITE_RETRY)
         ps = [p for p in inp.proposals if p.status == "approved"]
         for i in range(0, len(ps), inp.batch_size):
+            if self.stop:
+                return ApplyResult(self.done, "stopped by you")
             batch = ps[i:i + inp.batch_size]
             n = i // inp.batch_size + 1
+            workflow.set_current_details(f"applying batch {n} of {-(-len(ps) // inp.batch_size)}")
             baseline = await workflow.execute_activity(conflicts_activity, inp.vault_path, **opts)
             res = await workflow.execute_activity(   # snapshots and changes in one activity, one batch at a time across runs
                 apply_snapshotted_batch_activity, args=[inp.git_dir, inp.vault_path, n, batch, inp.state_path],

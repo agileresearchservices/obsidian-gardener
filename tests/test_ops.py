@@ -78,3 +78,8 @@ def test_every_activity_is_registered_on_a_worker():
     defined = {f for f in vars(activities).values() if callable(f) and hasattr(f, "__temporal_activity_definition")}
     registered = set(worker.READ) | set(worker.LLM) | set(worker.WRITE)
     assert defined and defined <= registered, sorted(f.__name__ for f in defined - registered)
+
+
+def test_a_schedule_misses_no_more_than_an_hour_of_runs():
+    from datetime import timedelta
+    assert all(sc.policy.catchup_window == timedelta(hours=1) for sc in schedule.build_schedules("/v", "/h").values())

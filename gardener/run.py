@@ -80,7 +80,7 @@ async def main(argv: list[str]) -> int:
             return 1
     client = await Client.connect(temporal_address())
     wid = f"gardener-{a.mode}-{uuid.uuid4().hex[:8]}"
-    handle = await client.start_workflow(ReorgPlanWorkflow.run, inp, id=wid, task_queue=SLOW_QUEUE)
+    handle = await client.start_workflow(ReorgPlanWorkflow.run, inp, id=wid, task_queue=SLOW_QUEUE, static_summary=f"{a.mode} run")
     print(f"\nstarted {wid}; working...", flush=True)
     try:
         props = await asyncio.wait_for(handle.result(), PLAN_WAIT_SECONDS)

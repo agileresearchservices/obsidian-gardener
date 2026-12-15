@@ -197,10 +197,11 @@ Deploying workflow code changes: pause the schedules, wait until nothing is runn
   trigger; failures retry with backoff (30 s doubling to 10 min). An unmounted vault is never baselined. If your rules note is not `Folder Rules.md`, pass `--rules-note` to `gardener run`, `gardener schedule install` and `gardener service install` alike.
 - **Keep awake:** the `keepawake` service runs `caffeinate -s`, which stops the Mac sleeping on AC power. Schedules only fire while the Mac
   is awake (they catch up after waking). On battery it still sleeps. Remove with `gardener service uninstall --only keepawake`.
+- **Stop applying:** `gardener stop` lets the batch being written finish and applies no more; what was applied stays (`gardener undo --list`), the rest is left for a later run.
 - **Schedules:** `gardener schedule install --vault ~/Vault` creates `gardener-propagate` (30 min), `gardener-frontmatter`
   (daily), `gardener-reorg` (daily, no LLM), `gardener-tags` (daily, no LLM) and `gardener-links` (weekly). New ones start **enabled**; propagate and links call the
   Anthropic API on vault content and start enabled only if Claude is turned on and the credential works. `--paused` creates them all off; `disable` and `enable`
-  change one. An enabled schedule changes notes by itself. A job never runs twice at once.
+  change one. An enabled schedule changes notes by itself. A job never runs twice at once. After the Mac sleeps, only runs missed in the last hour are made up.
   Each run except frontmatter re-indexes first, so deleted notes leave search; every run reads `config.json` as it is at that moment.
 - **Snapshots:** if git fails, the snapshot step writes a zip of the vault to `~/.gardener/snapshot-zips/` instead, so an apply never runs unprotected.
 
