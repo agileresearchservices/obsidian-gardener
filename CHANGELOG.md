@@ -11,6 +11,10 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 ### Changed
 - After the Mac sleeps, schedules make up only runs missed in the last hour.
 
+## [Unreleased]
+### Fixed
+- `gardener status` no longer lists "indexed without embeddings" for a week after Ollama came back and the notes were embedded.
+
 ## [0.2.2] - 2026-12-15
 ### Changed
 - The propagate "nothing to do" message says `--include-existing` only affects a first run.

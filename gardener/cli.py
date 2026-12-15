@@ -149,6 +149,20 @@ def last_run_line(wf, now: float) -> str:
     return f"{wf.id[:40]} {_ago(now - when)} ({wf.status.name.lower() if wf.status else '?'})"
 
 
+def embeddings_pending(index_db: Path) -> bool:
+    """Whether any note is still waiting for its embedding (an unembedded note is left with an empty hash so the next run retries it).
+    Unknown counts as pending: a problem is only hidden once the index shows it is over."""
+    import sqlite3
+    try:
+        db = sqlite3.connect(f"file:{index_db}?mode=ro", uri=True, timeout=5)
+        try:
+            return db.execute("select 1 from notes where hash='' limit 1").fetchone() is not None
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001
+        return True
+
+
 async def status(argv: list[str]) -> int:
     """One screen: is it running, what happened last, what was changed, did anything go wrong."""
     import time
@@ -180,6 +194,8 @@ async def status(argv: list[str]) -> int:
         store.close()
     except Exception:  # noqa: BLE001
         text, events = "", []
+    if not embeddings_pending(Path(paths.STATE).with_name("index.db")):   # Ollama was down once and the notes have since been embedded
+        events = [(ts, what) for ts, what in events if "indexed without embeddings" not in what]
     print(f"Changes:    {text or 'nothing recorded in the last 7 days'}")
     if events:
         latest, times = {}, {}
