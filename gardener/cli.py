@@ -194,7 +194,7 @@ async def status(argv: list[str]) -> int:
         store.close()
     except Exception:  # noqa: BLE001
         text, events = "", []
-    if not embeddings_pending(Path(paths.STATE).with_name("index.db")):   # Ollama was down once and the notes have since been embedded
+    if not embeddings_pending(Path(paths.STATE).expanduser().with_name("index.db")):   # Ollama was down once and the notes have since been embedded
         events = [(ts, what) for ts, what in events if "indexed without embeddings" not in what]
     print(f"Changes:    {text or 'nothing recorded in the last 7 days'}")
     if events:
