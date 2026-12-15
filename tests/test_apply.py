@@ -131,3 +131,32 @@ async def test_apply_halts_on_conflict_without_the_icloud_wait(tmp_path):
                            [mv("inbox/n1.md", "projects/n1.md"), mv("inbox/n2.md", "projects/n2.md")], batch_size=1, sync_check=False),
                 id=str(uuid.uuid4()), task_queue=WRITE_QUEUE)
     assert res.halted.startswith("conflict copies after batch 1") and (v / "inbox/n2.md").exists()
+
+
+async def test_stop_signal_finishes_the_batch_in_progress_and_applies_no_more(tmp_path):
+    import asyncio
+    from temporalio import activity
+    (tmp_path / "v").mkdir(); v = mkvault(tmp_path / "v")
+    started, release = asyncio.Event(), asyncio.Event()
+
+    @activity.defn(name="apply_snapshotted_batch_activity")
+    async def slow_apply(git_dir: str, vault_path: str, batch_number: int, batch: list[Proposal], state_path: str = "") -> dict[str, str]:
+        started.set()
+        await release.wait()
+        return {p.id: apply_move(vault_path, p) for p in batch}
+
+    env = await env_or_skip()
+    async with env:
+        async with Worker(env.client, task_queue=WRITE_QUEUE, workflows=[ApplyBatchesWorkflow],
+                          activities=[a.conflicts_activity, slow_apply]):
+            h = await env.client.start_workflow(
+                ApplyBatchesWorkflow.run,
+                ApplyInput(str(v), str(tmp_path / "s.git"),
+                           [mv("inbox/n1.md", "projects/n1.md"), mv("inbox/n2.md", "projects/n2.md")], batch_size=1, sync_check=False),
+                id=str(uuid.uuid4()), task_queue=WRITE_QUEUE)
+            await started.wait()
+            await h.signal("halt")   # during batch 1
+            release.set()
+            res = await h.result()
+    assert res.halted == "stopped by you" and len(res.results) == 1
+    assert (v / "projects/n1.md").exists() and (v / "inbox/n2.md").exists(), "batch 1 finished, batch 2 never started"

@@ -54,9 +54,9 @@ def build_schedules(vault: str, home: str = HOME, *, paused: bool = False, claud
         off = paused or (llm and not claude)
         note = ("created paused" if off else "created enabled") + (": calls the Anthropic API on vault content" if llm else "")
         out[name] = Schedule(
-            action=ScheduleActionStartWorkflow(ReorgPlanWorkflow.run, inp, id=f"{name}-run", task_queue=SLOW_QUEUE),
+            action=ScheduleActionStartWorkflow(ReorgPlanWorkflow.run, inp, id=f"{name}-run", task_queue=SLOW_QUEUE, static_summary=f"scheduled {mode} run"),
             spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every, offset=OFFSETS.get(name, timedelta(0)))]),
-            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP, catchup_window=timedelta(hours=1)),
             state=ScheduleState(paused=off, note=note))
     return out
 
