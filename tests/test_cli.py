@@ -127,8 +127,9 @@ async def test_status_stops_reporting_missing_embeddings_once_they_are_there(tmp
     monkeypatch.setattr(Client, "connect", connect)
     monkeypatch.setattr(preflight, "check_temporal", workers)
     monkeypatch.setattr(schedule, "schedule_states", states)
-    monkeypatch.setattr(paths, "STATE", str(tmp_path / "state.db"))
-    st = DecisionStore(str(tmp_path / "state.db"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(paths, "STATE", "~/state.db")   # as in real use: the tilde is not expanded until a file is opened
+    st = DecisionStore("~/state.db")
     st.add_event("1 note(s) were indexed without embeddings. Is Ollama running?"); st.add_event("applying stopped: conflict copies"); st.close()
     idx = sqlite3.connect(tmp_path / "index.db")
     idx.execute("create table notes(path text primary key, title text, hash text)")
