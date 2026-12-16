@@ -228,10 +228,14 @@ def plan_propagation(notes: list[Note], changed_paths: list[str], searcher, judg
                 decisions, impacts = judge.judge(src, [t for t, _ in cands])
                 if decisions:
                     score = {t.title.lower(): (t, s) for t, s in cands}
+                    seen: set[str] = set()   # one addendum per target from this source, even if the judge lists it twice
                     for im in impacts:
                         hit = score.get(im.target.lower())
+                        if hit is not None and hit[0].path in seen:
+                            continue
                         if hit is None or im.impact not in IMPACTS or im.impact == "none" or not im.addendum:
                             continue
+                        seen.add(hit[0].path)
                         proposals.append(_proposal(src, hit[0], hit[1], im, today))
             processed[path] = change_hash(src)
         except Exception as e:
