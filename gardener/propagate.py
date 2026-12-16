@@ -29,15 +29,24 @@ _RELATED = re.compile(r"^## Related\s*\n(?:(?!#).*\n?)*", re.M)
 _WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]")
 
 
+def _clean_body(n: Note) -> str:
+    body = _BLOCK.sub("", n.body)
+    body = _RELATED.sub("", body)
+    body = _WIKILINK.sub(lambda m: m.group(2) or m.group(1).rsplit("/", 1)[-1], body)
+    return re.sub(r"\n{3,}", "\n\n", body).strip()
+
+
 def change_hash(n: Note) -> str:
     """Hash of what a person wrote: title and body, minus everything Gardener itself edits. Addendum blocks, the
     '## Related' section (add_link), frontmatter (tags/defaults/lifecycle) and wikilink targets (move rewrites) are
     ignored, so Gardener's own work never looks like a new decision and never triggers propagation in turn."""
-    body = _BLOCK.sub("", n.body)
-    body = _RELATED.sub("", body)
-    body = _WIKILINK.sub(lambda m: m.group(2) or m.group(1).rsplit("/", 1)[-1], body)
-    body = re.sub(r"\n{3,}", "\n\n", body).strip()
-    return hashlib.sha256(json.dumps([n.title, body]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([n.title, _clean_body(n)]).encode()).hexdigest()
+
+
+def content_hash(n: Note) -> str:
+    """`change_hash` without the title, so it survives a rename; "" for an empty note, which says nothing about who it is."""
+    body = _clean_body(n)
+    return hashlib.sha256(body.encode()).hexdigest() if body else ""
 
 
 class ChangeStore:

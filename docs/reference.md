@@ -132,7 +132,7 @@ source change counts as handled).
 
 Each change is made once. What was applied, or what you undid, is not made again, so putting a note back by hand sticks too; `history release`
 allows it again. This is remembered by the note's path. Once a run finds the note gone (deleted or renamed), what was applied to it is forgotten,
-so a new `Untitled.md` starts fresh; what you undid at a path is kept, and so is the fact that a note was moved out of it. Addenda are different: a later change to a source can add another, unless you undid one for that pair.
+so a new `Untitled.md` starts fresh; what you undid at a path is kept, and so is the fact that a note was moved out of it. A note you rename by hand is followed: if exactly one new note has the same text (frontmatter, Gardener's own sections and links aside) as one that vanished, what was applied or undone for it carries over to the new name. This needs the text to be unchanged since Gardener last looked, and it does not apply to empty notes. Addenda are different: a later change to a source can add another, unless you undid one for that pair.
 
 Some notes are left alone because nobody would check the result: a tag list that cannot be cleaned without losing characters (`C++`, `R&D`,
 emoji), a `tags` block with YAML comments, and anything inside another git repository in the vault (it is not snapshotted either).

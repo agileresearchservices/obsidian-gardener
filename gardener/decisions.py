@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from pathlib import PurePosixPath
 from .models import Proposal
+from .vault import parse_note
 
 ACTIONS = ("set_frontmatter", "rename_tag", "add_tag", "add_link", "move", "add_addendum", "create_note")
 # Minimum confidence per action (config `min_confidence` overrides). An addendum's confidence is a search score, not model certainty.
@@ -135,6 +136,8 @@ class DecisionStore:
         # what was imported from where. Never forgotten: a note you delete or move must not come back (unlike `decisions`)
         self.db.execute("create table if not exists imports(source text, source_id text, path text, ts real, unique(source, source_id))")
         self.db.execute("create table if not exists import_runs(source text primary key, ts real)")
+        # what each note with a history looked like when last seen, to recognise it under a new name after you rename it
+        self.db.execute("create table if not exists fingerprints(path text primary key, hash text)")
 
     def rejected(self) -> set[str]:
         """Settled, never proposed again: applied, undone by you (or rejected under an earlier version). What was said about a
@@ -285,21 +288,81 @@ class DecisionStore:
     def forget_gone(self, vault: str) -> None:
         """A note deleted or renamed away takes "already made" with it, so a new note reusing its name (`Untitled.md`) starts
         fresh. Gone means: no file under any path Gardener's own moves link it to. The rows stay, marked, so `history` still shows
-        what was done; undos keep holding."""
+        what was done; undos keep holding. A note you rename by hand is the exception: if exactly one new note has the same
+        text as one that vanished, it is that note, and its history (undos included) follows it to the new name."""
         root = Path(vault)
         if not root.is_dir():
             return
         moves = self._moves()
+        self._follow_renames(root, moves)
         gone = []
         for rowid, target in self.db.execute("select rowid, target from decisions where decision in ('auto', 'approved') and target != '' and gone is null"):
-            paths = {target}
-            for src, dest in moves:
-                if src in paths or dest in paths:
-                    paths |= {src, dest}
-            if not any((root / path).exists() or (root / path).with_name(f".{Path(path).name}.icloud").exists() for path in paths):
+            if not self._exists(root, self._paths(target, moves)):
                 gone.append((time.time(), rowid))
         self.db.executemany("update decisions set gone = ? where rowid = ?", gone)
+        self._remember_notes(root, moves)
         self.db.commit()
+
+    @staticmethod
+    def _paths(target: str, moves: list[tuple[str, str]]) -> set[str]:
+        paths = {target}
+        for src, dest in moves:
+            if src in paths or dest in paths:
+                paths |= {src, dest}
+        return paths
+
+    @staticmethod
+    def _exists(root: Path, paths: set[str]) -> bool:
+        return any((root / p).exists() or (root / p).with_name(f".{Path(p).name}.icloud").exists() for p in paths)
+
+    def _with_history(self) -> set[str]:
+        return {t for (t,) in self.db.execute(
+            "select distinct target from decisions where decision in ('auto', 'approved', 'undone') and target != '' and gone is null")}
+
+    @staticmethod
+    def _fingerprint(root: Path, rel: str) -> str:
+        from .propagate import content_hash   # propagate imports this module
+        try:
+            return content_hash(parse_note(rel, (root / rel).read_text(encoding="utf-8-sig", errors="replace")))
+        except OSError:
+            return ""
+
+    def _remember_notes(self, root: Path, moves: list[tuple[str, str]]) -> None:
+        """Fingerprint every note that has a history, so a later rename can be recognised."""
+        for target in self._with_history():
+            paths = self._paths(target, moves)
+            here = next((p for p in sorted(paths) if (root / p).is_file()), None)
+            if here and (fp := self._fingerprint(root, here)):
+                self.db.executemany("insert or replace into fingerprints values (?,?)", [(p, fp) for p in paths])
+
+    def _follow_renames(self, root: Path, moves: list[tuple[str, str]]) -> None:
+        vanished: dict[str, list[set[str]]] = {}   # text hash -> the vanished notes (as sets of paths) that had it
+        for target in self._with_history():
+            paths = self._paths(target, moves)
+            row = self.db.execute("select hash from fingerprints where path = ?", (target,)).fetchone()
+            if row and not self._exists(root, paths) and paths not in vanished.get(row[0], []):
+                vanished.setdefault(row[0], []).append(paths)
+        if not vanished:
+            return
+        from .vault import scan_vault
+        from .propagate import content_hash
+        known = {p for (p,) in self.db.execute("select path from fingerprints")} | self._with_history()
+        arrived: dict[str, list[str]] = {}
+        for n in scan_vault(str(root), []):
+            if n.path not in known and (h := content_hash(n)) in vanished:
+                arrived.setdefault(h, []).append(n.path)
+        for h, olds in vanished.items():
+            if len(olds) == 1 and len(arrived.get(h, [])) == 1:
+                new = arrived[h][0]
+                for old in olds[0]:
+                    for rowid, key, decision in list(self.db.execute(
+                            "select rowid, key, decision from decisions where decision in ('auto', 'approved', 'undone') and target = ?", (old,))):
+                        if decision == "undone":   # an undo also stays at the old name: a different note given it is never made that change either
+                            self.db.execute("insert into decisions(key, action, decision, ts, target, scopes) select ?, action, decision, ts, ?, scopes "
+                                            "from decisions where rowid = ?", (_under(key, old, new) or key, new, rowid))
+                        else:
+                            self.db.execute("update decisions set key = ?, target = ? where rowid = ?", (_under(key, old, new) or key, new, rowid))
+                    self.db.execute("delete from fingerprints where path = ?", (old,))
 
     def release(self, prefix: str, dry_run: bool = False) -> int:
         """Forget applied changes, undos and skips so the planner may propose them again: rows whose key starts

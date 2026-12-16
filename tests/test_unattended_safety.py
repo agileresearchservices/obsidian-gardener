@@ -143,3 +143,52 @@ def test_proposals_cannot_leave_the_vault(tmp_path):
 
 def test_tests_cannot_reach_the_real_gardener_home():
     assert paths.home() != Path.home() / ".gardener"
+
+
+def _rename_setup(tmp_path, text="Real text.\n"):
+    v = tmp_path / "v"; v.mkdir()
+    (v / "a.md").write_text(text)
+    st = DecisionStore(str(tmp_path / "s.db"))
+    tag = Proposal("tag:a.md#ai", "add_tag", "a.md", "r", {"tag": "ai"}, status="applied")
+    st.record([tag]); st.record_applying("b", [tag]); st.record_undone("b", ["a.md"])
+    st.forget_gone(str(v))                                   # the note is seen once under its old name
+    return v, st, tag
+
+
+def test_what_you_undid_follows_a_note_you_rename_by_hand(tmp_path):
+    v, st, tag = _rename_setup(tmp_path)
+    (v / "a.md").rename(v / "Better name.md")
+    st.forget_gone(str(v))
+    moved = Proposal("tag:Better name.md#ai", "add_tag", "Better name.md", "r", {"tag": "ai"})
+    assert drop_rejected([moved], st.rejected()) == []       # still undone, under the new name
+    st.forget_gone(str(v))
+    assert drop_rejected([moved], st.rejected()) == []       # and the next run does not lose it
+    st.close()
+
+
+def test_a_rename_is_only_followed_when_exactly_one_note_matches(tmp_path):
+    v, st, tag = _rename_setup(tmp_path)
+    (v / "a.md").rename(v / "One.md"); (v / "Two.md").write_text("Real text.\n")
+    st.forget_gone(str(v))
+    assert drop_rejected([Proposal("tag:One.md#ai", "add_tag", "One.md", "r", {"tag": "ai"})], st.rejected()) != []
+    st.close()
+
+
+def test_an_empty_note_is_never_taken_for_a_renamed_one(tmp_path):
+    v, st, tag = _rename_setup(tmp_path, text="")
+    (v / "a.md").rename(v / "b.md")
+    st.forget_gone(str(v))
+    assert drop_rejected([Proposal("tag:b.md#ai", "add_tag", "b.md", "r", {"tag": "ai"})], st.rejected()) != []
+    st.close()
+
+
+def test_a_new_note_reusing_the_old_name_after_a_rename_starts_fresh_but_an_undo_still_holds(tmp_path):
+    v, st, tag = _rename_setup(tmp_path)
+    done = fm("a.md", {"status": "current"}); done.status = "applied"
+    st.record([done]); st.forget_gone(str(v))
+    (v / "a.md").rename(v / "Better name.md")
+    st.forget_gone(str(v))
+    (v / "a.md").write_text("Something else.\n")
+    st.forget_gone(str(v))
+    assert drop_rejected([done], st.rejected()) == [done] and drop_rejected([tag], st.rejected()) == []
+    st.close()
