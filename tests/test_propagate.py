@@ -80,6 +80,13 @@ def test_no_decisions_means_no_proposals_and_failures_are_retried():
     assert props == [] and done == {}  # not processed -> not marked seen -> retried next run
 
 
+def test_a_target_listed_twice_by_the_judge_gets_one_addendum():
+    ns = notes_of()
+    judge = FakeJudge(["x"], [Impact("Ops Process", "updates", "First.", "r"), Impact("Ops Process", "updates", "Again.", "r")])
+    props, _ = plan_propagation(ns, ["Meetings/Ops Review.md"], FakeSearcher(["Ops Process"]), judge, "2026-12-10", 0.3)
+    assert len(props) == 1 and props[0].payload["text"] == "First."
+
+
 def addendum(**kw):
     payload = {"source": "Ops Review", "date": "2026-12-10", "text": "Approvals now go through Bob's team.", "impact": "outdated", "marker": "abc123def456",
                "frontmatter": {"set": {"updated": "2026-12-10", "lifecycle": "stale"}, "expect": {"updated": None, "lifecycle": None}}}

@@ -165,6 +165,7 @@ class DecisionStore:
             for key in keys(p) if p.status == "applied" else []:
                 if key not in done:
                     self._insert(p, "auto", now, None, run, key)
+                    done.add(key)   # the same key twice in one batch is one change
         self.db.commit()
 
     def imported(self, source: str) -> set[str]:

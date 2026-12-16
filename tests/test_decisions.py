@@ -202,3 +202,11 @@ async def test_a_below_floor_proposal_is_logged_once_and_not_remembered(tmp_path
     assert len(rows) == 1 and rows[0][1] == "set_frontmatter" and rows[0][2] == "confidence 0.8 below 0.9"   # logged once, not twice
     assert st.rejected() == set()
     st.close()
+
+
+def test_the_same_change_twice_in_one_batch_is_logged_once(tmp_path):
+    st = DecisionStore(str(tmp_path / "s.db"))
+    p = _prop("add_tag", "A/y.md", tag="t")
+    p.status = "applied"
+    st.record([p, p], "run-1")
+    assert st.db.execute("select count(*) from decisions where decision = 'auto'").fetchone() == (1,)
