@@ -58,6 +58,16 @@ Tools, all read-only: `search_notes` (query, limit, tags, folder), `read_note` (
 search index (any job or set-up builds it) and reads the vault named in `config.json`. `search_notes` also has a small Claude model reorder the best 20 hits by meaning (one Haiku call per search; if it fails the search order stands). Whatever an agent reads is sent to Claude, so with
 `"claude": false` every tool refuses. A note is read only if the index knows it, never through a symlink. Details: `plugins/mcp/README.md`.
 
+## The chat plugin: talk to Claude about your notes
+`chat` serves a page at http://127.0.0.1:8766 where Claude searches your vault (the same hybrid search and reranking as the MCP plugin) and answers
+with the notes it used. It can also *propose* creating, replacing or deleting a note, or remembering something under `Memory/`: you see the exact
+diff and approve or decline. Nothing is written without that, a note you edited since the proposal is never overwritten, every change is
+snapshotted and `gardener undo` reverses it, and what you undo is not done again. A conversation is a Temporal workflow (`chat-<id>`, visible in the
+Temporal UI): your messages and decisions are Updates, each model call and tool call is an activity that is retried on failure, and a long
+conversation continues as new. Transcripts are files in `~/.gardener/chat/` (owner only); note text never enters Temporal's history. Everything
+you say and every note Claude reads goes to Anthropic, so it refuses to start with `"claude": false`. Limits per message: 8 model calls, 12 tool
+calls; per conversation: 400,000 tokens. Reminders, sub-agents, streaming replies and calendar, Slack and email look-ups come later.
+
 ## Writing a plugin
 A package declares one `gardener.plugins.Plugin` under the entry-point group `gardener.plugins` (see `plugins/wispr/`), and set-up's
 catalogue lists it. A background service goes in `services` (see `plugins/ui/`). To import notes, give it a `sources` entry that follows

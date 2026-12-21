@@ -19,12 +19,13 @@ async def gardening(*stubs):
     Every real activity is registered; a stub replaces the one of the same activity name."""
     from gardener import worker as gw
     from gardener.workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ReorgPlanWorkflow
+    from gardener.chat_flow import ChatWorkflow
     name = lambda f: f.__temporal_activity_definition.name
     over = {name(f): f for f in stubs}
     pick = lambda fns: [over.get(name(f), f) for f in fns]
     env = await env_or_skip()
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow], activities=pick(gw.READ)), \
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ReorgPlanWorkflow, ApplyBatchesWorkflow, ChatWorkflow], activities=pick(gw.READ)), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=pick(gw.WRITE)), \
                    Worker(env.client, task_queue=LLM_QUEUE, activities=pick(gw.LLM)):
             async def run(inp, wid: str | None = None):
