@@ -6,7 +6,7 @@ Exit code 0 when nothing failed (warnings allowed), 1 otherwise. Each check retu
 ok | warn | fail; checks never raise and never send vault content anywhere (the Anthropic check only retrieves model
 metadata, which is free)."""
 from __future__ import annotations
-import argparse, asyncio, json, os, shutil, subprocess, sys, urllib.parse, urllib.request
+import argparse, asyncio, json, os, shutil, sqlite3, subprocess, sys, urllib.parse, urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from .llm import DEFAULT_MODEL
@@ -33,6 +33,25 @@ def check_vault(vault: str) -> Check:
         return Check("vault", FAIL, f"{p} is not a directory")
     n = sum(1 for _ in p.rglob("*.md"))
     return Check("vault", OK if n else WARN, f"{n} markdown notes" if n else "no markdown notes found")
+
+
+def check_index(vault: str, sqlite_path: str, skip: tuple[str, ...] = (".obsidian", ".git", ".trash")) -> Check:
+    """Does the search index list the notes that are in the vault? Compares file paths only (nothing is read or sent anywhere).
+    An index that is behind, or still lists notes that were moved or deleted, makes search answer from the past."""
+    if not sqlite_path or not Path(sqlite_path).expanduser().is_file():
+        return Check("search index", WARN, "not built yet: it is made by the first run (`gardener run reorg --preview`)")
+    root = Path(vault).expanduser()
+    try:
+        with sqlite3.connect(f"file:{Path(sqlite_path).expanduser()}?mode=ro", uri=True, timeout=5) as db:
+            indexed = {r[0] for r in db.execute("select path from notes")}
+    except sqlite3.Error as e:
+        return Check("search index", WARN, f"could not be read ({e})")
+    on_disk = {p.relative_to(root).as_posix() for p in root.rglob("*.md") if not any(part in skip for part in p.relative_to(root).parts[:-1])}
+    missing, stale = on_disk - indexed, indexed - on_disk
+    if not missing and not stale:
+        return Check("search index", OK, f"{len(indexed)} notes, matches the vault")
+    parts = ([f"{len(missing)} in the vault but not indexed"] if missing else []) + ([f"{len(stale)} indexed but no longer in the vault"] if stale else [])
+    return Check("search index", WARN, f"{', '.join(parts)}: the next run brings it up to date (`gardener run reorg --preview` now)")
 
 
 def check_outside_vault(vault: str, **paths: str) -> list[Check]:
@@ -179,6 +198,7 @@ async def run(vault: str, sqlite_path: str = "", ollama_url: str = "http://local
     paths["index"] = sqlite_path
     checks += [check_sqlite_vec(), check_ollama(ollama_url, embed_model)]
     checks += check_outside_vault(vault, **paths)
+    checks.append(check_index(vault, sqlite_path))
     if llm:
         checks.append(check_anthropic(llm_model))
     if temporal:

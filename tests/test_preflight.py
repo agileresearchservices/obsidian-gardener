@@ -74,3 +74,20 @@ def test_api_key_comes_from_the_environment_then_a_private_file(tmp_path, monkey
     assert paths.anthropic_auth() == {"api_key": "from-file"}
     monkeypatch.setenv("ANTHROPIC_API_KEY", "from-env")
     assert paths.anthropic_auth() == {}                      # the SDK reads the environment itself
+
+
+def test_index_check_compares_paths_with_the_vault(tmp_path):
+    import sqlite3
+    v = tmp_path / "v"; (v / ".obsidian").mkdir(parents=True); (v / "a.md").write_text("x"); (v / "b.md").write_text("y"); (v / ".obsidian" / "n.md").write_text("z")
+    idx = tmp_path / "index.db"
+    assert pf.check_index(str(v), str(idx)).level == pf.WARN and "not built" in pf.check_index(str(v), str(idx)).detail
+    db = sqlite3.connect(idx); db.execute("create table notes (path text)"); db.executemany("insert into notes values (?)", [("a.md",), ("b.md",)]); db.commit(); db.close()
+    assert pf.check_index(str(v), str(idx)).level == pf.OK                       # .obsidian is not a note
+    (v / "c.md").write_text("new")
+    got = pf.check_index(str(v), str(idx))
+    assert got.level == pf.WARN and "1 in the vault but not indexed" in got.detail
+    (v / "b.md").unlink()
+    got = pf.check_index(str(v), str(idx))
+    assert "1 indexed but no longer in the vault" in got.detail
+    idx.write_text("not a database")
+    assert pf.check_index(str(v), str(idx)).level == pf.WARN
