@@ -5,16 +5,16 @@ The model only proposes. Reading tools (search_notes, read_note, list_tags, back
 tools (propose_create_note, propose_replace_note, propose_delete_note, save_memory) change nothing: they stage a change and its diff for the
 person to approve (`userwrite`)."""
 from __future__ import annotations
-import asyncio, json, logging, uuid
+import asyncio, hashlib, json, logging
 from datetime import timedelta
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from temporalio import activity
 from . import chat_store
 from .activities import heartbeat, offload
-from .llm import new_client
+from .llm import ClaudeNotEnabled, new_client
 from .memory import MemoryError, build_memory_note
-from .settings import load_settings
+from .settings import claude_allowed, load_settings
 from .userwrite import RefusedChange, UserChange, approve, stage_change
 from .vault_tools import ToolError, Vault
 
@@ -98,23 +98,29 @@ def _client():
 
 @activity.defn
 @offload
-def chat_user_message_activity(home: str, convo: str, text: str) -> None:
-    chat_store.append(home, convo, {"role": "user", "content": text})
+def chat_user_message_activity(home: str, convo: str, text: str, key: str = "") -> None:
+    chat_store.append(home, convo, {"role": "user", "content": text}, key)
 
 
 @activity.defn
 @offload
-def chat_note_activity(home: str, convo: str, text: str) -> None:
+def chat_note_activity(home: str, convo: str, text: str, key: str = "") -> None:
     """A message from Gardener itself (an approval's outcome, an error), as the next thing the model reads. Always the user's voice: it is not the model's."""
-    chat_store.append(home, convo, {"role": "user", "content": f"[Gardener] {text}"})
+    chat_store.append(home, convo, {"role": "user", "content": f"[Gardener] {text}"}, key)
 
 
 @activity.defn
-async def chat_step_activity(home: str, convo: str, model: str) -> StepResult:
+async def chat_step_activity(home: str, convo: str, model: str, key: str = "") -> StepResult:
     """One model call over the transcript. The reply streams to the conversation's Workflow Stream as it is written (a page can show it
     live) and is appended to the transcript when complete."""
     from temporalio.contrib.workflow_streams import WorkflowStreamClient
+    if not claude_allowed(home):          # turned off since the conversation began: nothing more is sent
+        raise ClaudeNotEnabled()
     messages = chat_store.load(home, convo)
+    done = chat_store.find(home, convo, key) if key else None
+    if done:                              # a retry after the reply was already saved: do not ask (or pay) twice
+        calls = [ToolCall(b["id"], b["name"]) for b in done["content"] if b.get("type") == "tool_use"]
+        return StepResult(done.get("stop_reason", "end_turn"), calls, 0)
     params = dict(model=model or DEFAULT_CHAT_MODEL, max_tokens=4000, system=SYSTEM, tools=TOOLS,
                   output_config={"effort": "medium"}, messages=chat_store.for_model(messages))
     loop = asyncio.get_running_loop()
@@ -127,6 +133,8 @@ async def chat_step_activity(home: str, convo: str, model: str) -> StepResult:
                 loop.call_soon_threadsafe(events.publish, ChatEvent("text", piece))
             return s.get_final_message()
 
+    if activity.info().attempt > 1:       # a retry writes the reply again: tell the page to drop the half it showed
+        events.publish(ChatEvent("status", "retrying"))
     async with stream:      # batches what is published and flushes it when the call ends
         msg = await asyncio.to_thread(call)
     blocks, calls = [], []
@@ -138,9 +146,11 @@ async def chat_step_activity(home: str, convo: str, model: str) -> StepResult:
             calls.append(ToolCall(b.id, b.name))
     if msg.stop_reason == "refusal":
         blocks = [{"type": "text", "text": "I can't help with that."}]
-    chat_store.append(home, convo, {"role": "assistant", "content": blocks or [{"type": "text", "text": ""}]})
     used = getattr(msg, "usage", None)
-    return StepResult(msg.stop_reason or "end_turn", calls, (getattr(used, "input_tokens", 0) or 0) + (getattr(used, "output_tokens", 0) or 0))
+    tokens = (getattr(used, "input_tokens", 0) or 0) + (getattr(used, "output_tokens", 0) or 0)
+    chat_store.append(home, convo, {"role": "assistant", "content": blocks or [{"type": "text", "text": ""}], "tokens": tokens,
+                                    "stop_reason": msg.stop_reason or "end_turn"}, key)
+    return StepResult(msg.stop_reason or "end_turn", calls, tokens)
 
 
 def _read_since_the_person_spoke(messages: list[dict]) -> bool:
@@ -179,7 +189,7 @@ def _run_tool(home: str, convo: str, vault: Vault, vault_path: str, call: ToolCa
     else:
         raise ToolError(f"There is no tool called {name}")
     change, diff = stage_change(home, vault_path, op, target, body)
-    approval = uuid.uuid4().hex[:12]
+    approval = hashlib.sha256(f"{convo}:{call.id}".encode()).hexdigest()[:12]     # the same request gives the same id: a retry stages nothing new
     digest = approve(change).approval
     chat_store.save_proposal(home, convo, approval, {"id": approval, "op": op, "path": target, "diff": diff, "digest": digest,
                                                      "change": asdict(change), "memory": name == "save_memory"})
@@ -190,7 +200,7 @@ def _run_tool(home: str, convo: str, vault: Vault, vault_path: str, call: ToolCa
 
 @activity.defn
 @offload
-def chat_tools_activity(home: str, convo: str, calls: list[ToolCall], allow: bool = True) -> list[ToolOutcome]:
+def chat_tools_activity(home: str, convo: str, calls: list[ToolCall], allow: bool = True, key: str = "") -> list[ToolOutcome]:
     """Run the model's tool requests and append their results (one user message holding every result, as the API requires).
     `allow=False` answers each with a refusal (the turn's tool budget is spent)."""
     conf = load_settings(home)
@@ -215,5 +225,5 @@ def chat_tools_activity(home: str, convo: str, calls: list[ToolCall], allow: boo
         body = _fence(text[:MAX_RESULT_CHARS]) if call.name in READ_TOOLS and not is_error else text[:MAX_RESULT_CHARS]
         results.append({"type": "tool_result", "tool_use_id": call.id, "content": body, "is_error": is_error})
         outcomes.append(ToolOutcome(call.id, call.name, not is_error, info))
-    chat_store.append(home, convo, {"role": "user", "content": results})
+    chat_store.append(home, convo, {"role": "user", "content": results}, key)
     return outcomes

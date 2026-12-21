@@ -52,6 +52,12 @@ serves holds; writes need the page's own Origin and a JSON body; replies never u
 A program running as you can still read the page and so the token: what it could then do is ask for a change, which is written only after the
 person approves its exact diff on this page, and which `gardener undo` reverses.
 
+The chat also spends money and keeps text. Each conversation has a token budget (400,000, kept in the transcript so waiting does not reset it), a turn is
+limited in model and tool calls, and `gardener stop` cancels running chat turns. Transcripts (`~/.gardener/chat/<id>.jsonl`) and the proposals beside them
+(`<id>.proposals/`, with full diffs, so a deleted note's whole text) are plain files readable only by you and are kept until you delete them; delete a
+conversation's files to forget it. They hold note text the model read, so treat that folder like the vault. If Claude is turned off, a running conversation
+stops sending at its next model call.
+
 **Uninstalling.** `gardener uninstall` deletes Gardener's saved secrets (the API key file and the Wispr token); they are not backed up.
 A backup in `~/gardener-backups` (readable by you alone) holds note snapshots and history, so treat it like the vault. It does not sign
 you out of `ant` or change environment variables.

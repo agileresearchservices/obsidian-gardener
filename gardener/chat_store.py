@@ -22,11 +22,26 @@ def _file(home: str | Path, convo: str) -> Path:
     return chat_dir(home) / f"{convo}.jsonl"
 
 
-def append(home: str | Path, convo: str, message: dict) -> None:
+def append(home: str | Path, convo: str, message: dict, key: str = "") -> bool:
+    """Add one message. With a `key` the message is added once: an activity that is retried finds its message already there. Returns whether it was added."""
     f = _file(home, convo)
+    if key:
+        message = {**message, "key": key}
+        if any(m.get("key") == key for m in load(home, convo)):
+            return False
     fd = os.open(f, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as out:
         out.write(json.dumps({**message, "t": round(time.time(), 1)}, ensure_ascii=False) + "\n")
+    return True
+
+
+def find(home: str | Path, convo: str, key: str) -> dict | None:
+    return next((m for m in load(home, convo) if m.get("key") == key), None)
+
+
+def tokens_used(home: str | Path, convo: str) -> int:
+    """Tokens the model calls of this conversation have used, so the budget holds when the workflow restarts."""
+    return sum(int(m.get("tokens", 0) or 0) for m in load(home, convo))
 
 
 def load(home: str | Path, convo: str) -> list[dict]:
@@ -42,9 +57,34 @@ def load(home: str | Path, convo: str) -> list[dict]:
     return out
 
 
+OLD_RESULT_CHARS = 800
+KEEP_RESULTS = 2          # the latest tool-result messages are sent whole; older ones are shortened
+
+
+def _result_ids(m: dict) -> list[str]:
+    return [b["id"] for b in m["content"] if isinstance(m.get("content"), list) and b.get("type") == "tool_use"] if m["role"] == "assistant" else []
+
+
 def for_model(messages: list[dict]) -> list[dict]:
-    """What the Messages API is sent: role and content only."""
-    return [{"role": m["role"], "content": m["content"]} for m in messages]
+    """What the Messages API is sent: role and content only. Every tool request is answered (a request whose tool never ran, or whose
+    answer was lost, gets an error result: otherwise the API refuses the whole conversation from then on), and old tool results are shortened."""
+    out: list[dict] = []
+    for i, m in enumerate(messages):
+        out.append({"role": m["role"], "content": m["content"]})
+        wanted = _result_ids(m)
+        if not wanted:
+            continue
+        nxt = messages[i + 1] if i + 1 < len(messages) else None
+        answered = {b.get("tool_use_id") for b in nxt["content"] if nxt and nxt["role"] == "user" and isinstance(nxt["content"], list)} if nxt else set()
+        missing = [w for w in wanted if w not in answered]
+        if missing and (nxt is None or nxt["role"] != "user" or not isinstance(nxt["content"], list)):
+            out.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": w, "content": "This tool did not run.", "is_error": True} for w in missing]})
+    holders = [i for i, m in enumerate(out) if m["role"] == "user" and isinstance(m["content"], list)]
+    for i in holders[:-KEEP_RESULTS]:
+        out[i] = {"role": "user", "content": [{**b, "content": (b["content"][:OLD_RESULT_CHARS] + " [older result shortened]") if isinstance(b.get("content"), str)
+                                               and len(b["content"]) > OLD_RESULT_CHARS else b.get("content")} if b.get("type") == "tool_result" else b
+                                              for b in out[i]["content"]]}
+    return out
 
 
 def save_proposal(home: str | Path, convo: str, approval: str, data: dict) -> None:
