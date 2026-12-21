@@ -64,6 +64,17 @@ class ChatInput:
     stream_state: WorkflowStreamState | None = None
 
 
+def make_input(home: str, convo: str) -> "ChatInput":
+    """A conversation's input from config.json, as the page and the morning briefing both start one. A restarted conversation keeps its spent tokens."""
+    from pathlib import Path
+    from . import chat_store
+    from .settings import load_settings
+    conf = load_settings(home)
+    return ChatInput(convo, str(Path(conf.get("vault", "")).expanduser()), str(home), sqlite_path=str(Path(home) / "index.db"),
+                     tokens_used=chat_store.tokens_used(home, convo), ollama_url=conf.get("ollama_url", "http://localhost:11434"),
+                     embed_model=conf.get("embed_model", "nomic-embed-text"), **({"model": conf["chat_model"]} if isinstance(conf.get("chat_model"), str) else {}))
+
+
 @dataclass
 class SendMessage:
     text: str

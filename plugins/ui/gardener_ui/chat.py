@@ -9,7 +9,7 @@ import asyncio, json, os, queue, secrets, time, urllib.request, uuid
 from pathlib import Path
 from gardener import chat_store
 from gardener.paths import TEMPORAL_UI
-from gardener.settings import claude_allowed, load_settings
+from gardener.settings import claude_allowed
 
 SPEECH_URL = os.environ.get("GARDENER_SPEECH_URL", "http://127.0.0.1:8767")     # the `speech` plugin's local voice, if it is installed
 READ_TOOLS = ("read_note", "search_notes", "backlinks", "list_tags")
@@ -25,13 +25,8 @@ class Chat:
         return self.app.home
 
     def _input(self, convo: str):
-        from gardener.chat_flow import ChatInput
-        conf = load_settings(self.home)
-        return ChatInput(convo, str(Path(conf.get("vault", "")).expanduser()), str(self.home), sqlite_path=str(self.home / "index.db"),
-                         tokens_used=chat_store.tokens_used(self.home, convo),     # a workflow that restarted after idling keeps the budget spent
-
-                         ollama_url=conf.get("ollama_url", "http://localhost:11434"), embed_model=conf.get("embed_model", "nomic-embed-text"),
-                         **({"model": conf["chat_model"]} if isinstance(conf.get("chat_model"), str) else {}))
+        from gardener.chat_flow import make_input
+        return make_input(str(self.home), convo)
 
     def _ensure(self, convo: str) -> None:
         """Make sure the conversation's workflow is running (it ends after 30 idle minutes; the transcript stays)."""

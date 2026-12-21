@@ -544,7 +544,7 @@ def _start_jobs(ask: Ask, vault: Path, claude: bool) -> None:
         return
     _schedule(vault)
     states = _states() or {}
-    names = [n for n in states if claude or not (n in schedule.PLANS and schedule.PLANS[n][2])]
+    names = [n for n in states if n != schedule.BRIEFING and (claude or not (n in schedule.PLANS and schedule.PLANS[n][2]))]   # the briefing stays paused until asked for
     if paused := [n for n in names if states[n]]:
         _async(lambda: schedule.set_paused(paused, False), "start the jobs")
     for n in names:

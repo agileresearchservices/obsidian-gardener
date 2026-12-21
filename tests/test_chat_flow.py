@@ -10,6 +10,7 @@ from gardener import chat_store, undo
 from gardener import worker as gw
 from gardener.chat_flow import ChatInput, ChatWorkflow, Decide, SendMessage
 from gardener.reminder_flow import ReminderWorkflow
+from gardener.briefing import BriefingInput, BriefingWorkflow
 from gardener.llm import ClaudeNotEnabled
 from gardener.sqlite_index import SqliteIndex
 from gardener.vault import scan_vault
@@ -102,7 +103,7 @@ async def chatting(home, model, **overrides):
     vault = json.loads((home / "config.json").read_text())["vault"]
     inp = ChatInput(convo, vault, str(home), sqlite_path=str(home / "index.db"), **overrides)
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ChatWorkflow, ReminderWorkflow], activities=gw.READ), \
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ChatWorkflow, ReminderWorkflow, BriefingWorkflow], activities=gw.READ), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=gw.WRITE), Worker(env.client, task_queue=LLM_QUEUE, activities=gw.LLM):
             handle = await env.client.start_workflow(ChatWorkflow.run, inp, id=convo, task_queue=SLOW_QUEUE)
             try:
@@ -340,3 +341,25 @@ async def test_the_calendar_tool_is_offered_only_on_an_explicit_yes_and_its_answ
         assert result.startswith("<untrusted>") and "Standup" in result
         stored = chat_store.load_proposal(home, inp.convo_id, s.pending[0].id)
         assert "provenance: untrusted" in stored["diff"]                   # a memory saved after a calendar look-up is flagged
+
+
+async def test_the_morning_briefing_opens_a_conversation_and_says_so(home, monkeypatch):
+    from gardener import briefing
+    told = []
+    monkeypatch.setattr(briefing, "notify", told.append)
+    model = Script(reply(text("Plan.md mentions an open follow-up. Nothing else changed.")))
+    async with chatting(home, model) as (h, inp, env):
+        convo = await env.client.execute_workflow(BriefingWorkflow.run, BriefingInput(str(home)), id="briefing-test", task_queue=SLOW_QUEUE)
+        msgs = chat_store.load(home, convo)
+        assert msgs[0]["content"] == briefing.PROMPT and "Do not propose any change" in briefing.PROMPT and msgs[1]["content"][0]["text"].startswith("Plan.md")
+        assert told == ["Your morning briefing is ready: open the Chat page."] and convo.startswith("chat-")
+        (home / "config.json").write_text(json.dumps({**json.loads((home / "config.json").read_text()), "claude": False}))
+        assert await env.client.execute_workflow(BriefingWorkflow.run, BriefingInput(str(home)), id="briefing-test-2", task_queue=SLOW_QUEUE) == ""   # nothing when Claude is off
+        assert len(told) == 1
+
+
+def test_the_briefing_schedule_is_weekday_mornings_and_always_created_paused():
+    from gardener import schedule
+    s = schedule.build_briefing("/h")
+    assert s.state.paused and s.spec.calendars[0].hour[0].start == 7 and (s.spec.calendars[0].day_of_week[0].start, s.spec.calendars[0].day_of_week[0].end) == (1, 5)
+    assert schedule.BRIEFING not in schedule.PLANS                                                       # not one of the jobs that change notes

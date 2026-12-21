@@ -47,11 +47,11 @@ async def test_uninstall_removes_only_gardeners_schedules_and_workflows(server, 
     mine, theirs = f"gardener-tags-{uuid.uuid4().hex[:6]}", "theirs-1"
     for wid in (mine, theirs):          # no worker polls these queues, so both stay running
         await server.start_workflow("SomeWorkflow", id=wid, task_queue="nobody-polls-this")
-    await until(lambda: _has(server, {*schedule.PLANS, "theirs"}, {mine, theirs}))
+    await until(lambda: _has(server, {*schedule.PLANS, schedule.BRIEFING, "theirs"}, {mine, theirs}))
 
     names, stopped = await wizard.drop_temporal(server)
 
-    assert set(names) == set(schedule.PLANS) and stopped == 1
+    assert set(names) == {*schedule.PLANS, schedule.BRIEFING} and stopped == 1
     await until(lambda: _has(server, {"theirs"}, {theirs}, exactly=True))
 
 
