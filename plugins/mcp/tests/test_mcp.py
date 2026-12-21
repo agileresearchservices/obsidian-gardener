@@ -35,6 +35,7 @@ def test_search_finds_notes_with_paths_tags_and_a_snippet(home):
     assert top["path"] in ("Projects/Apollo.md", "Ann.md") and top["file"].endswith(top["path"])
     apollo = next(h for h in out["hits"] if h["path"] == "Projects/Apollo.md")
     assert apollo["tags"] == ["project/apollo"] and "**" in apollo["snippet"]
+    assert "passage" in apollo and apollo["passage"] == ""        # keyword-only here (no embedder), so no passage matched by meaning
 
 
 def test_filters_and_the_empty_query(home):

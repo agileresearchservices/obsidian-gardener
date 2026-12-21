@@ -322,6 +322,27 @@ def index_vault_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, ol
         index.db.close()
 
 
+@activity.defn
+@offload
+def reindex_paths_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, ollama_url: str, embed_model: str,
+                           paths: list[str]) -> dict[str, int]:
+    """Bring the search index up to date for just these notes, right after a write, so search shows the change (and no longer shows a
+    deleted note) without waiting for the next run. A path that is gone, unsafe (symlink, nested repository), in an ignored folder or
+    not a note is dropped from the index, as a full scan would."""
+    notes, gone = [], []
+    for rel in paths:
+        file = safe_path(vault_path, rel)
+        if file is None or not rel.endswith(".md") or any(part in cfg.index_ignore_dirs for part in Path(rel).parts[:-1]) or not file.is_file():
+            gone.append(rel)
+            continue
+        notes.append(parse_note(rel, file.read_text(encoding="utf-8-sig", errors="replace")))
+    index = SqliteIndex(os.path.expanduser(sqlite_path), _embedder(ollama_url, embed_model))
+    try:
+        return {**index.index_paths(notes, gone), "embed_failed": index.embed_failed}
+    finally:
+        index.db.close()
+
+
 def _anthropic():
     return new_client()
 

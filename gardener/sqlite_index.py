@@ -11,21 +11,39 @@ Embedder = Callable[[list[str]], list[list[float]]]
 CHUNK_CHARS = 800
 
 
-def chunk_text(note: Note, size: int = CHUNK_CHARS) -> list[str]:
-    """Paragraph-packed chunks, each prefixed with the title so it embeds with context."""
-    chunks: list[str] = []
-    cur = ""
-    for para in re.split(r"\n\s*\n", note.body):
-        para = para.strip()
+PASSAGES_VERSION = "1"   # meta key `passages_v`: the passages table has been filled for every note it can be
+
+
+def chunk_spans(body: str, size: int = CHUNK_CHARS) -> list[tuple[int, int, str]]:
+    """Paragraph-packed chunks of a note body as (start, end, text). `start` and `end` are where the first and the last paragraph
+    sit in `body`; `text` is the chunk itself, its paragraphs joined by a blank line."""
+    pieces, pos = [], 0
+    for m in re.finditer(r"\n\s*\n", body):
+        pieces.append((pos, body[pos:m.start()]))
+        pos = m.end()
+    pieces.append((pos, body[pos:]))
+    out: list[tuple[int, int, str]] = []
+    cur, start, end = "", 0, 0
+    for offset, raw in pieces:
+        para = raw.strip()
         if not para:
             continue
+        at = offset + len(raw) - len(raw.lstrip())
         if cur and len(cur) + len(para) > size:
-            chunks.append(cur)
+            out.append((start, end, cur))
             cur = ""
+        if not cur:
+            start = at
         cur = f"{cur}\n\n{para}" if cur else para
+        end = at + len(para)
     if cur:
-        chunks.append(cur)
-    return [f"{note.title}\n\n{c}" for c in chunks] or [note.title]
+        out.append((start, end, cur))
+    return out
+
+
+def chunk_text(note: Note, size: int = CHUNK_CHARS) -> list[str]:
+    """Paragraph-packed chunks, each prefixed with the title so it embeds with context."""
+    return [f"{note.title}\n\n{text}" for _, _, text in chunk_spans(note.body, size)] or [note.title]
 
 
 def content_hash(note: Note) -> str:
@@ -55,6 +73,7 @@ class SqliteIndex:
         else:
             self.db = sqlite3.connect(path, timeout=30)  # wait for a competing writer instead of failing after the default 5 s
             self.db.execute("pragma journal_mode=wal")      # readers (planners) never block the indexer, or the other way round
+        self._passages: bool | None = None              # whether this index has the passages table (an old one may not)
         self.embed_failed = 0                           # notes whose embedding failed in this run (Ollama down)
         self.embed = embed
         self.has_vec = self._load_vec()
@@ -85,11 +104,45 @@ class SqliteIndex:
             create index if not exists chunks_path on chunks(path);
             create table if not exists meta(k text primary key, v text);
             create virtual table if not exists fts using fts5(path unindexed, title, tags, body, tokenize='porter unicode61');
+            create table if not exists passages(id integer primary key, path text, start integer, end integer, text text);
+            create index if not exists passages_path on passages(path);
         """)
         row = self.db.execute("select v from meta where k='dim'").fetchone()
         if row and self.has_vec:
             self.dim = int(row[0])
             self._ensure_vec_table()
+        self._backfill_passages()
+
+    def _backfill_passages(self) -> None:
+        """An index made before passages were kept gets them from the note text it already holds (the FTS table), without
+        re-embedding: chunking is deterministic, so chunk i of a note is the i-th row of its `chunks`. Done once (`passages_v`)."""
+        row = self.db.execute("select v from meta where k='passages_v'").fetchone()
+        if row and row[0] == PASSAGES_VERSION:
+            return
+        have = {p for (p,) in self.db.execute("select distinct path from passages")}
+        for path, title, body in self.db.execute("select path, title, body from fts").fetchall():
+            if path in have:
+                continue
+            ids = [i for (i,) in self.db.execute("select id from chunks where path=? order by id", (path,))]
+            spans = chunk_spans(body) or [(0, 0, title)]
+            if len(spans) == len(ids):
+                self.db.executemany("insert into passages values (?,?,?,?,?)", [(i, path, s, e, t) for i, (s, e, t) in zip(ids, spans)])
+        self.db.execute("insert or replace into meta values ('passages_v', ?)", (PASSAGES_VERSION,))
+        self.db.commit()
+
+    @property
+    def passages_enabled(self) -> bool:
+        """False on an index that no writer has upgraded yet (a read-only opener cannot upgrade it)."""
+        if self._passages is None:
+            self._passages = bool(self.db.execute("select 1 from sqlite_master where type='table' and name='passages'").fetchone())
+        return self._passages
+
+    def passage_text(self, chunk_id: int) -> str:
+        """The text of one chunk, or "" when this index does not hold it."""
+        if not self.passages_enabled:
+            return ""
+        row = self.db.execute("select text from passages where id=?", (chunk_id,)).fetchone()
+        return row[0] if row else ""
 
     def _ensure_vec_table(self) -> None:
         self.db.execute(f"create virtual table if not exists chunk_vec using vec0(embedding float[{self.dim}] distance_metric=cosine)")
@@ -102,9 +155,17 @@ class SqliteIndex:
         """Sync the index to `notes`: add/update changed, delete vanished. Returns counts. Commits per note, so a run that is
         interrupted keeps what it already indexed; `on_progress()` is called after each (the activity heartbeats with it)."""
         known = dict(self.db.execute("select path, hash from notes"))
-        current = {n.path: n for n in notes}
+        return self._sync(notes, set(known) - {n.path for n in notes}, known, on_progress)
+
+    def index_paths(self, notes: list[Note], removed: list[str] = ()) -> dict[str, int]:
+        """Bring only these notes up to date and drop the `removed` paths: what is left of the index is not looked at. For right
+        after a write, so that search shows the change without waiting for the next run."""
+        known = dict(self.db.execute("select path, hash from notes"))
+        return self._sync(notes, {p for p in removed if p in known}, known, None)
+
+    def _sync(self, notes: list[Note], gone: set[str], known: dict[str, str], on_progress) -> dict[str, int]:
         stats = {"indexed": 0, "unchanged": 0, "deleted": 0}
-        for path in set(known) - set(current):
+        for path in gone:
             self._delete(path)
             stats["deleted"] += 1
         self.db.commit()
@@ -146,6 +207,7 @@ class SqliteIndex:
         if self.vectors_enabled:
             self.db.execute("delete from chunk_vec where rowid in (select id from chunks where path=?)", (path,))
         self.db.execute("delete from chunks where path=?", (path,))
+        self.db.execute("delete from passages where path=?", (path,))
         self.db.execute("delete from fts where path=?", (path,))
         self.db.execute("delete from links where src=?", (path,))
         self.db.execute("delete from notes where path=?", (path,))
@@ -154,8 +216,11 @@ class SqliteIndex:
         self.db.execute("insert into notes values (?,?,?)", (n.path, n.title, h))
         self.db.execute("insert into fts(path,title,tags,body) values (?,?,?,?)", (n.path, n.title, " ".join(n.tags), n.body))
         self.db.executemany("insert into links values (?,?)", [(n.path, t) for t in n.links])
-        chunks = chunk_text(n)
+        spans = chunk_spans(n.body)
+        chunks = [f"{n.title}\n\n{text}" for _, _, text in spans] or [n.title]
         ids = [self.db.execute("insert into chunks(path) values (?)", (n.path,)).lastrowid for _ in chunks]
+        self.db.executemany("insert into passages values (?,?,?,?,?)",
+                            [(i, n.path, s, e, t) for i, (s, e, t) in zip(ids, spans or [(0, 0, n.title)])])
         if self.embed and self.has_vec:
             try:
                 vecs = self.embed(chunks)

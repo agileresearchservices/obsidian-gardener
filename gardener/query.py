@@ -25,7 +25,8 @@ class Hit:
     title: str
     score: float
     via: str          # "keyword", "semantic" or "both"
-    snippet: str = ""
+    snippet: str = ""   # what to show: the matching words in context, or for a meaning-only hit the start of the matching passage
+    passage: str = ""   # the passage (about 800 characters) that matched by meaning; "" for a keyword-only hit or an index without passages
 
 
 def _terms(query: str) -> list[str]:
@@ -70,14 +71,28 @@ def keyword_hits(index: SqliteIndex, query: str, k: int, allowed: set[str] | Non
     return [(p, s.replace("\n", " ")) for p, s in rows]
 
 
-def semantic_hits(index: SqliteIndex, vec: list[float], k: int, allowed: set[str] | None = None) -> list[str]:
-    """Paths of the notes owning the nearest chunks, best first, one entry per note. With `allowed`, look much further down
-    the nearest chunks first, since the filter removes most of them."""
+def semantic_passages(index: SqliteIndex, vec: list[float], k: int, allowed: set[str] | None = None) -> list[tuple[str, int]]:
+    """(path, id of its nearest chunk) for the notes owning the nearest chunks, best first, one entry per note. With `allowed`,
+    look much further down the nearest chunks first, since the filter removes most of them."""
     import sqlite_vec
     rows = index.db.execute(
-        "select c.path from chunk_vec v join chunks c on c.id=v.rowid where v.embedding match ? and k=? order by v.distance",
+        "select c.path, c.id from chunk_vec v join chunks c on c.id=v.rowid where v.embedding match ? and k=? order by v.distance",
         (sqlite_vec.serialize_float32(vec), k * (40 if allowed is not None else 4))).fetchall()
-    return [p for p in dict.fromkeys(p for (p,) in rows) if allowed is None or p in allowed][:k]
+    best: dict[str, int] = {}
+    for path, chunk in rows:
+        if (allowed is None or path in allowed) and path not in best:
+            best[path] = chunk
+    return list(best.items())[:k]
+
+
+def semantic_hits(index: SqliteIndex, vec: list[float], k: int, allowed: set[str] | None = None) -> list[str]:
+    """Paths of the notes owning the nearest chunks, best first, one entry per note."""
+    return [p for p, _ in semantic_passages(index, vec, k, allowed)]
+
+
+def _brief(text: str, n: int = 240) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[:n].rstrip() + "…"
 
 
 def browse(index: SqliteIndex, tags: list[str] = (), folder: str = "") -> list[Hit]:
@@ -98,11 +113,11 @@ def search(index: SqliteIndex, query: str, limit: int = 10, embed=None, tags: li
     if in_folder is not None:
         allowed = in_folder if allowed is None else allowed & in_folder
     kw = keyword_hits(index, query, pool, allowed, marks)
-    sem: list[str] = []
+    sem: list[tuple[str, int]] = []
     mode = "keyword: index has no vectors" if not index.vectors_enabled else "keyword: no embedder"
     if index.vectors_enabled and embed:
         try:
-            sem = semantic_hits(index, embed([query])[0], pool, allowed)
+            sem = semantic_passages(index, embed([query])[0], pool, allowed)
             mode = "hybrid"
         except Exception as e:
             mode = f"keyword: could not embed the query ({type(e).__name__})"
@@ -111,15 +126,16 @@ def search(index: SqliteIndex, query: str, limit: int = 10, embed=None, tags: li
     for rank, (p, _) in enumerate(kw):
         score[p] = score.get(p, 0.0) + 1 / (RRF_K + rank)
         via.setdefault(p, set()).add("keyword")
-    for rank, p in enumerate(sem):
+    for rank, (p, _) in enumerate(sem):
         score[p] = score.get(p, 0.0) + 1 / (RRF_K + rank)
         via.setdefault(p, set()).add("semantic")
-    snippets = dict(kw)
-    titles = dict(index.db.execute("select path, title from notes"))
+    snippets, chunk_of = dict(kw), dict(sem)
     ranked = sorted(score, key=lambda p: -score[p])
+    passages = {p: index.passage_text(chunk_of[p])[:1200] for p in ranked[:limit] if p in chunk_of}
+    titles = dict(index.db.execute("select path, title from notes"))
     top = max(score.values(), default=1.0)
     hits = [Hit(p, titles.get(p, p), round(score[p] / top, 3), "both" if len(via[p]) == 2 else next(iter(via[p])),
-                snippets.get(p, "")) for p in ranked[:limit]]
+                snippets.get(p) or _brief(passages.get(p, "")), passages.get(p, "")) for p in ranked[:limit]]
     return hits, mode
 
 

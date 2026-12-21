@@ -72,7 +72,10 @@ the next run. Pre-flight checks all of this. (`search_backend="local"` is an in-
 **Searching it yourself:** `gardener query "tax form 2025" [--limit 10] [--tag project] [--json]`. `--tag` (repeatable, all
 must match) keeps only notes carrying the tag; a parent tag also matches its nested ones (`project` finds `project/alpha`). Hybrid (BM25 plus nearest
 chunks, merged by reciprocal-rank fusion); if Ollama can't embed the query it falls back to keyword-only and says so on
-stderr. It covers the whole vault, `archive/` included.
+stderr. It covers the whole vault, `archive/` included. Every hit has a `snippet` to show: the matching words in context, or for a
+meaning-only hit the start of the passage that matched. `--json` also has `passage`, the chunk (about 800 characters) that matched by
+meaning. Passages are stored in the index (a table filled from the notes already indexed the first time a writer opens an older index, no
+re-embedding); a read-only opener of an older index still searches, with no passages.
 
 **Tags and relatedness.** Link candidates get a boost of up to 0.15 for shared tags, weighted by rarity (a tag on every note counts for
 nothing, two notes sharing a rare tag score high), shown as `tags` in a link proposal's reason. It is a boost on top of the other signals,
