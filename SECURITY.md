@@ -26,6 +26,8 @@ Claude jobs only when Claude is turned on and the credential works; `--paused` e
 - `gardener upgrade` and `gardener doctor` read the version tags of the project's GitHub repository (`git ls-remote`), sending
   nothing about you or your vault. `GARDENER_NO_UPDATE_CHECK=1` stops `doctor` doing it.
 
+**Memory.** `Memory/` notes (the chat agent's long-term memory, once it exists) are persistent, searched and trusted by later conversations, so a bad one would keep misleading the agent. They are ordinary notes you can read and delete; their text is made inert (no links, tags, embeds or code); one proposed after the agent read text you did not write is marked `provenance: untrusted` and says so at the top; and the jobs never edit them.
+
 **Plugins.** A plugin is extra code you install; it runs with your permissions, so install only what you trust. Set-up installs
 plugins from the same commit as Gardener itself. The `ui` plugin serves a read-only page on 127.0.0.1 only. The `mcp` plugin is a stdio server for your own Claude clients: it returns
 any note the agent asks for (search results and full text), so with it registered, any note can be sent to the Anthropic API by that agent. It

@@ -191,7 +191,7 @@ See [plugins.md](plugins.md). `gardener import <source> [--since DATE] [--previe
 problems), `snapshots.git`, and `config.json`. Keys: `vault`, `claude`, `plugins`, `frontmatter_defaults`, `frontmatter_no_default_folders`, the keys above,
 `inbox_folders`, `tag_taxonomy_note` and `tag_blocklist`. It is read when each run starts (and by the watcher on each use), so edits
 apply without reinstalling anything; flags add to it.
-The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/`. `gardener up` and the
+The search index covers every note except `.obsidian`, `.git` and `.trash` (archived notes stay searchable); planners also skip `archive/` and `Memory/` (the chat agent's memories: notes you can read and edit, searched like any note; see `gardener/memory.py`). `gardener up` and the
 `temporal` service keep the server's database here too (`temporal.db`), so runs survive a reboot.
 Deploying workflow code changes: pause the schedules, wait until nothing is running, restart the worker, unpause.
 
