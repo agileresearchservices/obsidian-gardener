@@ -164,7 +164,7 @@ PAGE_BODY = """<div class=chat><aside><button id=new>New chat</button><ul id=lis
 CSS = """
 .chat{display:grid;grid-template-columns:200px 1fr 230px;gap:20px;height:calc(100vh - 110px)}.chat aside{overflow:auto}.chat section{display:flex;flex-direction:column;min-width:0}
 .chat ul{list-style:none;padding:0;margin:8px 0}.chat li{padding:6px 8px;cursor:pointer;border-radius:6px;font-size:14px}.chat li:hover,.chat li.on{background:var(--soft)}
-#log{flex:1;overflow:auto}.m{margin:8px 0;padding:8px 12px;border-radius:8px;white-space:pre-wrap}.m.user{background:var(--soft)}.m.assistant{border:1px solid var(--line)}
+#log{flex:1;overflow:auto}.m{margin:8px 0;padding:8px 12px;border-radius:8px;white-space:pre-wrap}.m.user{background:var(--soft)}.m.assistant{border:1px solid var(--line);white-space:normal}.m p{margin:0 0 .6em}.m p:last-child{margin-bottom:0}.m ul,.m ol{margin:.3em 0 .6em;padding-left:1.4em}.m .h{font-weight:600;margin:.4em 0 .2em}.m code{background:var(--soft);padding:0 4px;border-radius:4px}.m pre{background:var(--soft);padding:8px;border-radius:6px;overflow:auto;white-space:pre-wrap}
 .m.gardener{font-size:13px;color:var(--warn)}.tools{font-size:12px;color:var(--muted)}.card{border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0}
 .card pre{max-height:260px;overflow:auto;background:var(--soft);padding:8px;font-size:12px;white-space:pre-wrap;border-radius:6px}
 #form textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit}
@@ -185,7 +185,21 @@ try{const r=await fetch('/api/chat/conversations/'+id+'/stream',{headers:{'X-Cha
 for(;;){const {done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
 while((i=buf.indexOf('\n\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+2);if(!line.startsWith('data: '))continue;retry=0;const e=JSON.parse(line.slice(6));onEvent(e)}}}catch(x){}
 if(cur===id)setTimeout(()=>{if(cur===id&&!document.hidden)stream()},retry=Math.min(30000,(retry||3000)*2))}
-function onEvent(e){if(e.k==='text'){if(!live){live=el('div','m assistant');$('log').append(live)}live.textContent+=e.t;said+=e.t;$('log').scrollTop=$('log').scrollHeight}
+/* the reply is shown with a few markdown marks (bold, italic, code, lists, headings): built as page nodes, never as HTML, and no links or images are made from model text */
+function inl(t){const f=document.createDocumentFragment();t.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*)/).forEach((x,i)=>{if(!x)return;if(i%2===0)f.append(x);else if(x[0]==='`')f.append(el('code','',x.slice(1,-1)));else if(x.startsWith('**'))f.append(el('strong','',x.slice(2,-2)));else f.append(el('em','',x.slice(1,-1)))});return f}
+function md(t){const out=document.createDocumentFragment();let list=null,para=null,code=null;
+const end=()=>{list=null;para=null};
+for(const line of t.split('\n')){
+if(code){if(/^\s*```/.test(line)){out.append(code);code=null}else code.textContent+=(code.textContent?'\n':'')+line;continue}
+if(/^\s*```/.test(line)){end();code=el('pre');continue}
+if(!line.trim()){end();continue}
+let m;
+if(m=line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/)){const ord=/^\s*\d/.test(line);if(!list||list.tagName!==(ord?'OL':'UL')){list=el(ord?'ol':'ul');out.append(list)}para=null;const li=el('li');li.append(inl(m[1]));list.append(li);continue}
+if(m=line.match(/^#{1,6}\s+(.*)$/)){end();const h=el('div','h');h.append(inl(m[1]));out.append(h);continue}
+list=null;if(!para){para=el('p');out.append(para)}else para.append(document.createElement('br'));para.append(inl(line))}
+if(code)out.append(code);return out}
+function show(d,t){d.replaceChildren(md(t))}
+function onEvent(e){if(e.k==='text'){if(!live){live=el('div','m assistant');$('log').append(live)}said+=e.t;show(live,said);$('log').scrollTop=$('log').scrollHeight}
 else{if(e.k==='status'&&e.t==='idle'){if(said)say(said);said=''}if(e.t==='retrying')said='';live=null;refresh()}}
 /* voice: both off until the person turns them on; only the model's reply text is ever spoken (never approvals, notes or tool output), and nothing is sent without Send */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition,TTS=window.speechSynthesis;let rec=null;
@@ -209,7 +223,7 @@ rec.onresult=ev=>{let t='';for(let i=ev.resultIndex;i<ev.results.length;i++)if(e
 rec.onend=()=>{rec=null;$('talk').textContent='Talk'};rec.onerror=ev=>{$('banner').textContent='Speech recognition: '+ev.error};$('talk').textContent='Stop talking';rec.start()}}
 async function refresh(){if(!cur)return;let j;try{j=await api('/api/chat/conversations/'+cur)}catch(e){$('banner').textContent=e.message;return}
 const log=$('log');log.replaceChildren();
-for(const m of j.messages){if(!m.text&&!(m.tools&&m.tools.length))continue;const d=el('div','m '+m.role,m.text);
+for(const m of j.messages){if(!m.text&&!(m.tools&&m.tools.length))continue;const d=el('div','m '+m.role);if(m.role==='assistant')show(d,m.text||'');else d.textContent=m.text||'';
 if(m.tools&&m.tools.length)d.append(el('div','tools','used: '+m.tools.join(', ')));log.append(d)}
 if(live&&busy)log.append(live);log.scrollTop=log.scrollHeight;const cards=$('cards');cards.replaceChildren();
 for(const p of j.pending){const c=el('div','card');c.append(el('b','',(p.memory?'Remember: ':'')+p.op+' '+p.path),el('pre','',p.diff));
