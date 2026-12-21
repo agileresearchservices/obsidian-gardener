@@ -121,7 +121,7 @@ def test_the_page_is_served_with_a_strict_policy_and_no_inline_script(home):
         assert "default-src 'self'" in csp and "unsafe-inline" not in csp and "frame-ancestors 'none'" in csp
         assert "media-src 'self' blob:" in csp and "id=testv" in page                                 # the voice's audio is a blob: without this the browser silently refuses it
         assert "function md(" in chat_tab.JS and "insertAdjacentHTML" not in chat_tab.JS   # replies show bold, lists and code, built as nodes: model text never becomes markup
-        assert "Chrome sends the audio to Google" in page and "id=speak" in page                   # voice is explained, and both parts start off
+        assert "id=speak" in page and "id=talk" not in page and "SpeechRecognition" not in chat_tab.JS                   # voice is explained, and both parts start off
         assert "checked" not in page.split("id=speak")[1].split(">")[0] and "requestSubmit" in chat_tab.JS and "fetch" not in chat_tab.JS.split("function say")[1].split("}")[0]
         assert "innerHTML" not in chat_tab.JS                                                       # model text only via textContent
 

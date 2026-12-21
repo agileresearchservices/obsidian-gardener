@@ -58,8 +58,7 @@ person approves its exact diff on this page, and which `gardener undo` reverses.
 
 The optional `speech` add-on is a local service on 127.0.0.1:8767 that turns reply text into audio with Kokoro on this computer: it answers only this computer's Host header, keeps nothing, and only the Gardener page's server calls it (through the same token and Origin checks as the rest of the chat API). Its model files are fetched once from the kokoro-onnx GitHub release and checked against fixed SHA-256 hashes.
 
-Voice in the chat is off until you turn it on. Talk uses your browser's speech recognition and only fills the text box (you press Send): in Chrome the audio goes
-to Google, in Safari it can stay on this computer; Gardener never receives audio. Speak replies reads the model's reply text, with the `speech` add-on's Kokoro voice if it is running and otherwise the browser's voices on this computer. Approvals, notes
+Voice in the chat is off until you turn it on. There is no in-page microphone (use macOS Dictation or Wispr); Gardener never receives audio. Speak replies reads the model's reply text, with the `speech` add-on's Kokoro voice if it is running and otherwise the browser's voices on this computer. Approvals, notes
 and tool output are never spoken, and nothing is approved by voice.
 
 Reminders set in the chat are Temporal workflows of their own (up to 20 waiting, 30 days ahead): Temporal keeps their short text, time and conversation id, they write nothing to the vault, and when one is due Gardener shows a macOS notification and leaves a note in the chat; neither calls Claude. `gardener stop` does not cancel them; ask the chat to cancel one, or cancel it in the Temporal UI.
