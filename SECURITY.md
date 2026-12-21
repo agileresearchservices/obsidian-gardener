@@ -46,7 +46,11 @@ text of every note.
 
 **No login on this computer.** Neither Temporal nor the `ui` page asks who is calling. Any program or user account on this
 computer that can reach those ports can read your notes (the page and the job history) and start jobs that change the vault.
-Do not run Gardener on a computer you share with people you would not show the vault to.
+Do not run Gardener on a computer you share with people you would not show the vault to. The `chat` page (127.0.0.1:8766) can start a change, so
+it checks more than the others: every request, whatever its method, must carry this computer's Host header; API calls need a token that only the page it
+serves holds; writes need the page's own Origin and a JSON body; replies never use inline script and model text is only ever put on the page as text.
+A program running as you can still read the page and so the token: what it could then do is ask for a change, which is written only after the
+person approves its exact diff on this page, and which `gardener undo` reverses.
 
 **Uninstalling.** `gardener uninstall` deletes Gardener's saved secrets (the API key file and the Wispr token); they are not backed up.
 A backup in `~/gardener-backups` (readable by you alone) holds note snapshots and history, so treat it like the vault. It does not sign
