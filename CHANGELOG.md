@@ -4,6 +4,8 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 [the pre-1.0 policy](docs/operations.md#versions).
 
 ## [Unreleased]
+### Fixed
+- Chat: a failed, cancelled or retried step can no longer break the conversation (every tool request is always answered; transcript writes happen once, with fixed approval ids), an approval made during a turn is told to the model after it, the token budget and a waiting approval survive the 30-minute idle end, old tool results are shortened, `gardener stop` cancels chat turns, a conversation stops sending if Claude is turned off, and the page backs off when reconnecting.
 ### Added
 - Chat, in the one page (`ui` plugin, http://127.0.0.1:8765, now Chat · Search · Work · Monitor): Claude searches your vault and proposes creating, replacing or deleting notes (or saving a `Memory/` note) that you approve by their exact diff. One Temporal workflow per conversation: messages and decisions are Updates, model and tool calls are retried activities, the reply streams over a Workflow Stream (with polling as the fallback), and long conversations continue as new; transcripts are local files, not Temporal history. A context panel shows what was read and sent to Claude, and links to the conversation in the Temporal UI.
 - Changes you direct from the chat can now be written, safely, without a UI yet: create, replace and delete a note with an approval bound to the exact diff, checked again at write time, snapshotted and undoable (`gardener/userwrite.py`, `apply_user_changes_activity`). Nothing calls it yet; the chat will.

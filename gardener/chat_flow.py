@@ -110,7 +110,9 @@ class ChatWorkflow:
         self.tokens_used = self.turns = self.batches = 0
         self.timeline: list[str] = []
         self.cancel = False
+        self.notes: list[str] = []         # outcomes of decisions made while a turn runs: told to the model between turns, never between a tool request and its result
         self.apply_lock = asyncio.Lock()
+        self.seq = 0
 
     # --- what the person can do ---
 
@@ -192,8 +194,19 @@ class ChatWorkflow:
         self.events.publish(ChatEvent(k, t, path, id))
 
     async def _note(self, text: str) -> None:
-        await workflow.execute_activity(chat_note_activity, args=[self.inp.home, self.inp.convo_id, text], task_queue=SLOW_QUEUE,
+        if self.status == "thinking":
+            self.notes.append(text)
+            return
+        await self._write_note(text)
+
+    async def _write_note(self, text: str) -> None:
+        await workflow.execute_activity(chat_note_activity, args=[self.inp.home, self.inp.convo_id, text, self._key("note")], task_queue=SLOW_QUEUE,
                                         start_to_close_timeout=timedelta(minutes=1), retry_policy=IO_RETRY)
+
+    def _key(self, what: str) -> str:
+        """Names one transcript entry, so an activity that is retried adds it once."""
+        self.seq += 1
+        return f"{workflow.info().run_id}:{self.seq}:{what}"
 
     @workflow.run
     async def run(self, inp: ChatInput) -> str:
@@ -205,6 +218,11 @@ class ChatWorkflow:
             try:
                 await workflow.wait_condition(lambda: bool(self.queue), timeout=timedelta(minutes=inp.idle_minutes))
             except asyncio.TimeoutError:
+                now = workflow.now().timestamp()
+                for k in [k for k, p in self.pending.items() if now - p.created > APPROVAL_HOURS * 3600]:
+                    del self.pending[k]          # expired
+                if self.pending:
+                    continue                      # a change is waiting for the person: stay, so it can still be approved
                 return "idle"   # the transcript stays on disk; opening the conversation again starts a new workflow over it
             await self._turn(self.queue.pop(0))
             carried += 1
@@ -219,13 +237,13 @@ class ChatWorkflow:
         self.turns += 1
         calls = 0
         try:
-            await workflow.execute_activity(chat_user_message_activity, args=[inp.home, inp.convo_id, text], task_queue=SLOW_QUEUE,
+            await workflow.execute_activity(chat_user_message_activity, args=[inp.home, inp.convo_id, text, self._key("user")], task_queue=SLOW_QUEUE,
                                             start_to_close_timeout=timedelta(minutes=1), retry_policy=IO_RETRY)
             for n in range(inp.max_model_calls):
                 if self.cancel:
                     self._log("turn cancelled")
                     break
-                step = await workflow.execute_activity(chat_step_activity, args=[inp.home, inp.convo_id, inp.model], task_queue=LLM_QUEUE,
+                step = await workflow.execute_activity(chat_step_activity, args=[inp.home, inp.convo_id, inp.model, self._key("step")], task_queue=LLM_QUEUE,
                                                        start_to_close_timeout=timedelta(minutes=3), retry_policy=STEP_RETRY)
                 self.tokens_used += step.tokens
                 self._log(f"model call {n + 1}: {step.stop_reason}, {len(step.tool_calls)} tool request(s)")
@@ -233,7 +251,7 @@ class ChatWorkflow:
                     break
                 allow = calls + len(step.tool_calls) <= inp.max_tool_calls and self.tokens_used < inp.token_budget
                 calls += len(step.tool_calls)
-                outcomes = await workflow.execute_activity(chat_tools_activity, args=[inp.home, inp.convo_id, step.tool_calls, allow],
+                outcomes = await workflow.execute_activity(chat_tools_activity, args=[inp.home, inp.convo_id, step.tool_calls, allow, self._key("tools")],
                                                            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=3), retry_policy=IO_RETRY)
                 for o in outcomes:
                     self._log(f"{o.name}: {'ok' if o.ok else 'refused'}")
@@ -247,4 +265,10 @@ class ChatWorkflow:
             self._log(f"stopped: {self.last_error}")
         finally:
             self.status = "idle"
+            notes, self.notes = self.notes, []
+            for n in notes:
+                try:
+                    await self._write_note(n)
+                except ActivityError:
+                    pass
             self._event("status", "idle")

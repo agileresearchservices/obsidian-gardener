@@ -27,6 +27,8 @@ class Chat:
         from gardener.chat_flow import ChatInput
         conf = load_settings(self.home)
         return ChatInput(convo, str(Path(conf.get("vault", "")).expanduser()), str(self.home), sqlite_path=str(self.home / "index.db"),
+                         tokens_used=chat_store.tokens_used(self.home, convo),     # a workflow that restarted after idling keeps the budget spent
+
                          ollama_url=conf.get("ollama_url", "http://localhost:11434"), embed_model=conf.get("embed_model", "nomic-embed-text"),
                          **({"model": conf["chat_model"]} if isinstance(conf.get("chat_model"), str) else {}))
 
@@ -150,19 +152,19 @@ button.ghost{background:transparent;color:var(--accent)}.ctx h4{margin:12px 0 4p
 .ctx div{overflow-wrap:anywhere}@media (max-width:900px){.chat{grid-template-columns:1fr;height:auto}}
 """
 
-JS = r"""(()=>{const tok=document.querySelector('meta[name=chat-token]').content;let cur=null,busy=false,live=null,ctl=null;
+JS = r"""(()=>{const tok=document.querySelector('meta[name=chat-token]').content;let cur=null,busy=false,live=null,ctl=null,retry=0;
 const $=id=>document.getElementById(id);
 async function api(path,body){const o={headers:{'X-Chat-Token':tok}};if(body!==undefined){o.method='POST';o.headers['Content-Type']='application/json';o.body=JSON.stringify(body)}
 const r=await fetch(path,o);const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
 async function list(){const j=await api('/api/chat/conversations');const ul=$('list');ul.replaceChildren();
 for(const c of j.conversations){const li=el('li',c.id===cur?'on':'',c.title);li.onclick=()=>open(c.id);ul.append(li)}}
-function open(id){cur=id;live=null;if(ctl)ctl.abort();refresh();list();stream()}
+function open(id){cur=id;retry=0;live=null;if(ctl)ctl.abort();refresh();list();stream()}
 async function stream(){const id=cur;ctl=new AbortController();
 try{const r=await fetch('/api/chat/conversations/'+id+'/stream',{headers:{'X-Chat-Token':tok},signal:ctl.signal});const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
 for(;;){const {done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
-while((i=buf.indexOf('\n\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+2);if(!line.startsWith('data: '))continue;const e=JSON.parse(line.slice(6));onEvent(e)}}}catch(x){}
-if(cur===id)setTimeout(()=>{if(cur===id)stream()},3000)}
+while((i=buf.indexOf('\n\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+2);if(!line.startsWith('data: '))continue;retry=0;const e=JSON.parse(line.slice(6));onEvent(e)}}}catch(x){}
+if(cur===id)setTimeout(()=>{if(cur===id&&!document.hidden)stream()},retry=Math.min(30000,(retry||3000)*2))}
 function onEvent(e){if(e.k==='text'){if(!live){live=el('div','m assistant');$('log').append(live)}live.textContent+=e.t;$('log').scrollTop=$('log').scrollHeight}
 else{live=null;refresh()}}
 async function refresh(){if(!cur)return;let j;try{j=await api('/api/chat/conversations/'+cur)}catch(e){$('banner').textContent=e.message;return}
