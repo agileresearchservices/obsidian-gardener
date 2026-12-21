@@ -5,6 +5,7 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 
 ## [Unreleased]
 ### Added
+- `mcp` plugin: `gardener mcp` serves `search_notes`, `read_note`, `list_tags` and `backlinks` to Claude agents over MCP (stdio, read-only, refuses when Claude is off). Setup offers it as "search for Claude agents".
 - `gardener stop` ends an apply after the batch in progress.
 - Runs have a summary and a current step in the Temporal UI.
 

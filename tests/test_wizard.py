@@ -141,8 +141,8 @@ def plists(m) -> dict:
 # ---------------------------------------------------------------- first run
 
 def test_saying_no_to_every_option_needs_only_the_vault(machine, monkeypatch):
-    # vault, synced, claude, search page, wispr, watcher, keep awake, change notes
-    answers(monkeypatch, str(machine.vault), "", "n", "n", "n", "n", "n", "n", "y")
+    # vault, synced, claude, search page, wispr, agent search, watcher, keep awake, change notes
+    answers(monkeypatch, str(machine.vault), "", "n", "n", "n", "n", "n", "n", "n", "y")
     assert wizard.setup([]) == 0
     assert config(machine) == {"vault": str(machine.vault.resolve()), "sync_check": False, "claude": False, "automation": "on"}
     assert ["/bin/ollama", "pull", "nomic-embed-text"] in machine.run and record.read() == [("model", "nomic-embed-text")]
@@ -158,7 +158,7 @@ def test_enter_at_every_question_of_a_first_run_turns_everything_on_and_runs_it(
     machine.claude = OK
     answers(monkeypatch, str(machine.vault), then="")
     assert wizard.setup([]) == 0
-    assert settings.claude_allowed(machine.home) and machine.installed == {"ui": True, "wispr": True}
+    assert settings.claude_allowed(machine.home) and machine.installed == {"ui": True, "wispr": True, "mcp": True}
     assert machine.launchd.loaded == {"ollama", "temporal", "worker", "ui", "watcher", "keepawake"}
     assert (machine.vault / "Folder Rules.md").exists() and config(machine)["automation"] == "on"
     assert not any(machine.states[n] for n in schedule.PLANS)
@@ -166,7 +166,7 @@ def test_enter_at_every_question_of_a_first_run_turns_everything_on_and_runs_it(
 
 
 def test_not_letting_it_change_notes_is_recorded(machine, monkeypatch):
-    answers(monkeypatch, str(machine.vault), "", "n", "n", "n", "n", "n", "n", "n")
+    answers(monkeypatch, str(machine.vault), "", "n", "n", "n", "n", "n", "n", "n", "n")
     assert wizard.setup([]) == 0 and config(machine)["automation"] == "off"
 
 
@@ -381,18 +381,18 @@ def test_the_catalogue_lists_exactly_the_plugins_in_the_repository():
 def test_each_add_on_is_one_question_and_yes_installs_and_signs_in(machine, monkeypatch):
     machine.home.mkdir()
     (machine.home / "config.json").write_text(json.dumps({"vault": str(machine.vault)}))
-    answers(monkeypatch, "", "", "")      # add both (yes on a first run); sign in to Wispr
+    answers(monkeypatch, "", "", "", "")      # add all three (yes on a first run); sign in to Wispr
     added = wizard._plugins(wizard.Ask(), first=True)
-    assert added == {"ui", "wispr"} and config(machine)["plugins"] == ["ui"]
+    assert added == {"ui", "wispr", "mcp"} and config(machine)["plugins"] == ["ui", "mcp"]
     wizard._sign_ins(wizard.Ask(), added)
     assert machine.run[-1][-2:] == ["wispr", "login"]
 
 
 def test_removing_an_add_on_takes_a_yes(machine, monkeypatch):
     configured(machine, monkeypatch)
-    answers(monkeypatch, "1", "", "")            # add-ons; Enter keeps both
+    answers(monkeypatch, "1", "", "", "")        # add-ons; Enter keeps both and does not add agent search
     assert wizard.setup([]) == 0 and machine.run == [] and "wispr" in machine.installed
-    answers(monkeypatch, "1", "y", "n")          # remove the search page; keep Wispr
+    answers(monkeypatch, "1", "y", "n", "")      # remove the search page; keep Wispr
     assert wizard.setup([]) == 0
     assert "ui" not in machine.installed and "ui" not in config(machine)["plugins"] and "ui" not in machine.launchd.loaded
     assert machine.run == [["pipx", "uninject", wizard.Path(wizard.sys.prefix).name, "gardener-ui"]]
@@ -401,9 +401,9 @@ def test_removing_an_add_on_takes_a_yes(machine, monkeypatch):
 def test_a_sign_in_is_offered_only_when_the_plugin_check_fails(machine, monkeypatch):
     configured(machine, monkeypatch)
     machine.wispr = FAIL
-    answers(monkeypatch, "1", "", "", "")        # Enter keeps the add-ons; Enter at the offered sign-in = not now
+    answers(monkeypatch, "1", "", "", "", "")    # Enter keeps the add-ons; Enter at the offered sign-in = not now
     assert wizard.setup([]) == 0 and machine.run == []
-    answers(monkeypatch, "1", "", "", "y")
+    answers(monkeypatch, "1", "", "", "", "y")
     assert wizard.setup([]) == 0 and machine.run[-1][-2:] == ["wispr", "login"]
 
 

@@ -27,7 +27,9 @@ Claude jobs only when Claude is turned on and the credential works; `--paused` e
   nothing about you or your vault. `GARDENER_NO_UPDATE_CHECK=1` stops `doctor` doing it.
 
 **Plugins.** A plugin is extra code you install; it runs with your permissions, so install only what you trust. Set-up installs
-plugins from the same commit as Gardener itself. The `ui` plugin serves a read-only page on 127.0.0.1 only. The Wispr Flow plugin
+plugins from the same commit as Gardener itself. The `ui` plugin serves a read-only page on 127.0.0.1 only. The `mcp` plugin is a stdio server for your own Claude clients: it returns
+any note the agent asks for (search results and full text), so with it registered, any note can be sent to the Anthropic API by that agent. It
+refuses everything when `"claude": false`, never writes, and never reads outside the index or through a symlink. The Wispr Flow plugin
 reads your own meetings through Wispr's MCP server, calling only its two read tools. With Claude on, each meeting's title, date,
 attendee names and summary are sent to the Anthropic API with your folder names and tags to file it; afterwards it is a note like
 any other, so `links` and `propagate` may send excerpts of it. Its sign-in is a second secret, `~/.gardener/wispr_token.json`, readable by you

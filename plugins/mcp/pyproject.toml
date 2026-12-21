@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gardener-mcp"
+version = "0.1.0"
+description = "Optional Obsidian Gardener plugin: an MCP server so Claude agents can search and read the vault (read-only)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+# Obsidian Gardener itself is not listed: install this into the environment that already has it (see README.md), so that
+# nothing of the same name is ever fetched from a package index. anyio, httpx2 and pydantic are pinned there.
+dependencies = [
+  "mcp==2.3.0",
+  # what mcp needs beyond Gardener's own
+  "attrs==26.1.0",
+  "cffi==2.1.1 ; platform_python_implementation != 'PyPy'",
+  "click==8.5.1",
+  "cryptography==51.0.1",
+  "jsonschema==4.26.0",
+  "jsonschema-specifications==2025.9.1",
+  "mcp-types==2.3.0",
+  "pycparser==3.12 ; implementation_name != 'PyPy'",
+  "PyJWT==2.15.1",
+  "python-multipart==0.0.34",
+  "referencing==0.37.0",
+  "rpds-py==2026.9.1",
+  "sse-starlette==3.8.0",
+  "starlette==1.10.0",
+  "uvicorn==0.56.0",
+]
+
+[project.entry-points."gardener.plugins"]
+mcp = "gardener_mcp:plugin"
+
+[tool.setuptools]
+packages = ["gardener_mcp"]

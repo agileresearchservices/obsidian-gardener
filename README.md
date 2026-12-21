@@ -37,7 +37,7 @@ search. Set-up gets it for you where it can. Everything else is optional.
 ## Set up
     gardener setup                           # guided: asks a few questions, then everything runs
 
-It asks for your vault (picked from Obsidian's list), then about Claude, the two add-ons and running in the background. Pressing
+It asks for your vault (picked from Obsidian's list), then about Claude, the three add-ons and running in the background. Pressing
 Enter says yes; answer `n` to leave something out. When it finishes, search is ready and the jobs you allowed are running.
 
 Run it again any time to add or remove add-ons, turn Claude on or off, or change jobs. On a later run, Enter changes nothing.
@@ -94,6 +94,8 @@ Choose these in `gardener setup`, now or later.
   to mark a folder private; the only control is turning Claude on or off. See [SECURITY.md](SECURITY.md).
 - **Web page** (plugin `ui`): search your notes and watch the jobs at http://127.0.0.1:8765. Read-only.
 - **Meetings from Wispr Flow** (plugin `wispr`): see [docs/plugins.md](docs/plugins.md).
+- **Search for Claude agents** (plugin `mcp`): `claude mcp add gardener -- gardener mcp` lets Claude Code, Claude Desktop and other MCP clients
+  search and read your notes. Read-only; what an agent reads goes to Claude. See [docs/plugins.md](docs/plugins.md).
 
 ## Upgrade
     gardener upgrade
