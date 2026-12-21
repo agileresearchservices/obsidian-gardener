@@ -35,7 +35,7 @@ EXTRAS = {"watcher": ("tidy new notes at once", "Tidy a new note within minutes 
 BREW = {"temporal": "the Temporal CLI", "ollama": "Ollama", "anthropics/tap/ant": "the Claude sign-in tool `ant`"}
 CLAUDE_TEXT = ("Claude is Anthropic's AI. Gardener uses it to link related notes, to add updates from new notes to older ones, and to\n"
                "file your meetings. This means any note in your vault may be sent to Anthropic, and you pay for what is used.\n"
-               "Without Claude, everything else still works.")
+               "Claude is on unless you say no here. Without it, everything else still works.")
 
 
 class Stop(Exception):
@@ -459,14 +459,14 @@ def _pause_claude_jobs() -> None:
 
 
 def _claude(ask: Ask, first: bool = False) -> tuple[bool, bool]:
-    """Claude is used only after an explicit yes, recorded in config.json; a sign-in alone does not turn it on. (before, after)"""
-    before = claude_allowed(paths.home())
+    """Claude is on unless the person says no; the answer is recorded in config.json either way. (before, after)"""
+    before = claude_allowed(paths.home()) and not first   # a first run starts from "not on yet", so a failed sign-in can leave it off
     print(CLAUDE_TEXT)
     if not first:
         print(f"  Claude is {'on' if before else 'off'} now.")
     if not ask.yes("Use Claude?", first or before):
+        _update(claude=False)
         if before:
-            _update(claude=False)
             _pause_claude_jobs()
             print("  Claude is off. Nothing is sent, and the two jobs that use it are paused. `ant auth logout` signs you out.")
         return before, False
@@ -474,11 +474,12 @@ def _claude(ask: Ask, first: bool = False) -> tuple[bool, bool]:
         print("  signed in")
     elif not _sign_in(ask):
         if not before:
+            _update(claude=False)
             print("  Claude stays off until a sign-in works: run setup again")
             return before, False
         print("  the sign-in does not work now: Claude stays on, and its jobs fail until it does. Run setup again to sign in.")
+    _update(claude=True)
     if not before:
-        _update(claude=True)
         print("  Claude is on")
     return before, True
 

@@ -9,6 +9,7 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 - Runs have a summary and a current step in the Temporal UI.
 
 ### Changed
+- **Claude is on by default.** A `config.json` with no `claude` key now means on; `"claude": false` (setup's "no") turns it off, and a config that cannot be read counts as off. Setup still asks, defaults to yes and records the answer. Nothing is sent without a working sign-in or key.
 - After the Mac sleeps, schedules make up only runs missed in the last hour.
 
 ## [Unreleased]

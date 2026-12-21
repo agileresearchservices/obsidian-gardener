@@ -79,8 +79,9 @@ nothing, two notes sharing a rare tag score high), shown as `tags` in a link pro
 so notes without tags score exactly as before. Tagging more notes (the `tags` job) therefore also improves link suggestions.
 
 ## Claude
-Claude is off until you say yes in `gardener setup`, which sets `"claude": true` in `config.json`; a credential alone is not enough.
-With it on, any note can be sent to the Anthropic API.
+Claude is on unless you say no: `gardener setup` asks (Enter means yes) and records `"claude": true` or `"claude": false` in `config.json`.
+A missing key means on; a config that cannot be read, or holds anything but true or false, counts as off. Without a working credential nothing is sent
+and the Claude jobs fail or stay disabled. With it on, any note can be sent to the Anthropic API.
 
 ## Claude link judging
 `gardener run links` has Claude judge each suggested link, as the weekly `gardener-links` schedule does. Judging always uses one Message Batch

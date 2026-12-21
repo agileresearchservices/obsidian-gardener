@@ -21,5 +21,5 @@ and to re-run. **Policy** (`decisions.py`) is the one rule that says what is app
 **Apply** (`applier.py`, `rawio.py`) edits files byte-exactly (line endings, BOM and YAML comments are preserved) and refuses to touch a note that
 changed after it was planned. **Undo** (`undo.py`) reverses a batch and records what it reversed, so it is not proposed again.
 
-**Privacy.** Search and indexing are local. A job gets a Claude client only if `config.json` says `"claude": true` (set by `gardener setup`);
+**Privacy.** Search and indexing are local. A job gets a Claude client unless `config.json` says `"claude": false` (`gardener setup` asks, defaults to yes and records the answer);
 with it on, any note can be sent to the Anthropic API. See [SECURITY.md](../SECURITY.md).

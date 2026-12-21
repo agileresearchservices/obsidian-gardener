@@ -254,8 +254,8 @@ async def test_batch_past_its_deadline_is_cancelled_and_the_run_still_finishes(t
     assert planned and all(p.reason.endswith("(unjudged)") and p.status == "skipped" for p in planned)
 
 
-@pytest.mark.parametrize("conf", [None, "{}", '{"claude": false}', '{"claude": "yes"}', "not json"])
-def test_no_claude_client_without_an_explicit_yes(tmp_path, monkeypatch, conf):
+@pytest.mark.parametrize("conf", ['{"claude": false}', '{"claude": "yes"}', "not json"])
+def test_no_claude_client_when_turned_off_or_when_the_config_is_unclear(tmp_path, monkeypatch, conf):
     monkeypatch.setattr(llm, "HOME", str(tmp_path))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")     # having a credential is not consent
     if conf is not None:
@@ -272,7 +272,18 @@ def test_claude_yes_gives_a_client(tmp_path, monkeypatch):
     assert llm.new_client() == "client"
 
 
-async def test_a_run_that_needs_claude_starts_nothing_without_a_yes(tmp_path, capsys):
+@pytest.mark.parametrize("conf", [None, "{}", '{"vault": "/v"}'])
+def test_claude_is_on_by_default(tmp_path, monkeypatch, conf):
+    import anthropic
+    monkeypatch.setattr(llm, "HOME", str(tmp_path))
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: "client")
+    if conf is not None:
+        (tmp_path / "config.json").write_text(conf)
+    assert llm.new_client() == "client"
+
+
+async def test_a_run_that_needs_claude_starts_nothing_when_it_is_turned_off(tmp_path, capsys):
     from gardener.run import main
+    (tmp_path / "config.json").write_text('{"claude": false}')
     assert await main(["links", "--vault", str(tmp_path), "--home", str(tmp_path)]) == 1
     assert "Claude is not turned on" in capsys.readouterr().out

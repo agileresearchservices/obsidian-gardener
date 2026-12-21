@@ -144,7 +144,7 @@ def test_saying_no_to_every_option_needs_only_the_vault(machine, monkeypatch):
     # vault, synced, claude, search page, wispr, watcher, keep awake, change notes
     answers(monkeypatch, str(machine.vault), "", "n", "n", "n", "n", "n", "n", "y")
     assert wizard.setup([]) == 0
-    assert config(machine) == {"vault": str(machine.vault.resolve()), "sync_check": False, "automation": "on"}
+    assert config(machine) == {"vault": str(machine.vault.resolve()), "sync_check": False, "claude": False, "automation": "on"}
     assert ["/bin/ollama", "pull", "nomic-embed-text"] in machine.run and record.read() == [("model", "nomic-embed-text")]
     assert machine.launchd.loaded == {"ollama", "temporal", "worker"}
     assert not any(c[0] in ("brew", "pipx", "ant", "open") or "login" in c for c in machine.run)
@@ -241,6 +241,8 @@ def test_leaving_part_way_is_not_a_failure(machine, monkeypatch):
 
 
 def test_a_pasted_key_is_saved_for_the_owner_only(machine, monkeypatch):
+    machine.home.mkdir(exist_ok=True)
+    (machine.home / "config.json").write_text('{"claude": false}')     # a later run, after saying no
     replies = iter([FAIL, OK])
     monkeypatch.setattr(preflight, "check_anthropic", lambda model: preflight.Check("anthropic", next(replies), ""))
     monkeypatch.setattr(wizard.getpass, "getpass", lambda prompt: "test-key")
@@ -251,15 +253,28 @@ def test_a_pasted_key_is_saved_for_the_owner_only(machine, monkeypatch):
     assert settings.claude_allowed(machine.home)
 
 
-def test_a_sign_in_alone_does_not_turn_claude_on(machine, monkeypatch):
+def test_a_sign_in_alone_does_not_turn_claude_back_on(machine, monkeypatch):
+    machine.home.mkdir(exist_ok=True)
+    (machine.home / "config.json").write_text('{"claude": false}')     # said no earlier: Enter changes nothing
     machine.claude = OK
     answers(monkeypatch, "")
     assert wizard._claude(wizard.Ask()) == (False, False) and not settings.claude_allowed(machine.home)   # a later run
 
 
-def test_claude_stays_off_without_a_working_sign_in(machine, monkeypatch):
+def test_a_first_run_leaves_claude_off_and_says_so_without_a_working_sign_in(machine, monkeypatch):
     answers(monkeypatch, "y", "3")
-    assert wizard._claude(wizard.Ask()) == (False, False) and not settings.claude_allowed(machine.home)
+    assert wizard._claude(wizard.Ask(), first=True) == (False, False)
+    assert config(machine)["claude"] is False and not settings.claude_allowed(machine.home)   # on by default, so "off" is written down
+
+
+def test_a_first_run_records_claude_on_when_the_sign_in_works(machine, monkeypatch):
+    machine.claude = OK
+    answers(monkeypatch, "")
+    assert wizard._claude(wizard.Ask(), first=True) == (False, True) and config(machine)["claude"] is True
+
+
+def test_claude_is_on_without_a_recorded_answer(machine):
+    assert settings.claude_allowed(machine.home)
 
 
 # ---------------------------------------------------------------- later runs: Enter changes nothing

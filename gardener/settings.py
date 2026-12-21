@@ -28,9 +28,10 @@ def load_settings(home: str | Path) -> dict:
 
 
 def claude_allowed(home: str | Path) -> bool:
-    """Notes are sent to Claude only after the person said yes (`gardener setup` records it). Having a credential is not consent."""
+    """Claude is on unless config.json says `"claude": false` (`gardener setup` records the answer). A config that cannot be read, or
+    holds anything but true or false, counts as off: when in doubt nothing is sent. Without a credential nothing can be sent anyway."""
     try:
-        return load_settings(home).get("claude") is True
+        return load_settings(home).get("claude", True) is True
     except (OSError, ValueError):
         return False
 
