@@ -25,7 +25,8 @@ def test_schedules_skip_overlap_and_only_llm_ones_use_the_api():
     assert all(sc.action.args[0].git_dir.endswith("snapshots.git") for sc in s.values())  # changes get a snapshot
 
 
-def test_launchd_plists_round_trip_and_use_absolute_paths(tmp_path):
+def test_launchd_plists_round_trip_and_use_absolute_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(service.sys, "platform", "darwin")       # the plists are macOS's; Linux makes systemd units from the same specs
     sp = service.specs(tmp_path, Path("/repo"), python="/repo/.venv/bin/python", temporal="/bin/temporal", vault="/v")
     assert "watcher" not in service.specs(tmp_path, Path("/repo"))          # no vault given: no watcher guessed
     assert set(sp) == {"temporal", "worker", "watcher", "keepawake", "ollama", *plugins.services(every=True)}

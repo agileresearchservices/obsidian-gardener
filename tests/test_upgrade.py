@@ -129,7 +129,7 @@ async def test_pausing_on_a_real_server_waits_for_running_jobs(server, tmp_path,
     monkeypatch.setattr(upgrade, "_jobs", jobs)
 
     async def listed():
-        return set(await schedule.schedule_states(server)) == set(schedule.PLANS)
+        return set(await schedule.schedule_states(server)) == {*schedule.PLANS, schedule.BRIEFING}
     await until(listed)
     monkeypatch.setattr(upgrade, "JOB_WAIT_SECONDS", 0)
     paused: list[str] = []

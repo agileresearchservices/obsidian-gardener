@@ -42,7 +42,7 @@ Enter says yes; answer `n` to leave something out. When it finishes, search is r
 
 Run it again any time to add or remove add-ons, turn Claude on or off, or change jobs. On a later run, Enter changes nothing.
 
-On Linux there are no background services: run `gardener up` under your own service manager, then run setup again to schedule the jobs.
+On Linux, setup installs the same services as systemd user units (`~/.config/systemd/user/gardener-*.service`); run `loginctl enable-linger $USER` once so they keep running when you log out and start at boot. Without systemd, run `gardener up` under your own service manager, then run setup again to schedule the jobs. Desktop notifications use `notify-send` when it is installed. Ollama is installed and started by its own Linux installer, not by Gardener.
 
 **macOS:** if your vault is in Documents, Desktop or iCloud Drive, macOS may block the background services, so jobs find no notes.
 If that happens, allow the Python that Gardener runs on under System Settings → Privacy & Security → Full Disk Access.
