@@ -11,6 +11,7 @@
   gardener history log|why|stats|skipped|release         what was applied or skipped, and why (see `gardener history`)
   gardener demo [--offline]                              every feature end to end on a throwaway vault (--offline: no Claude)
   gardener undo --list | <sha> [--apply]                 reverse an applied batch
+  gardener chat prune [--days 90] [--yes]                delete old chat transcripts (lists first)
   gardener stop                                          stop applying after the batch in progress
   gardener schedule | service | watch | worker           unattended running (service: macOS), the file watcher
   gardener --version
@@ -215,7 +216,7 @@ def demo(argv: list[str]) -> int:
 
 COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(status(argv)), "up": up, "demo": demo, "run": _forward("run"), "history": _forward("history"),
             "undo": _forward("undo"), "stop": _forward("stop"), "schedule": _forward("schedule"), "service": _forward("service"), "watch": _forward("watch"),
-            "query": _forward("query"),
+            "query": _forward("query"), "chat": _forward("chat_cli"),
             "eval": _forward("evalset"),
             "setup": _forward("wizard"), "uninstall": lambda argv: _forward("wizard")(["uninstall", *argv]),
             "upgrade": _forward("upgrade"),

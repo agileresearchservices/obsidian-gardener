@@ -238,3 +238,11 @@ def test_the_local_voice_is_used_through_the_guarded_api(home, monkeypatch):
     finally:
         voice.shutdown()
         voice.server_close()
+
+
+def test_open_streams_are_capped(home, monkeypatch):
+    from gardener_ui import web
+    monkeypatch.setattr(web.Handler, "streams", web.MAX_STREAMS)
+    with serving(home) as app:
+        convo = "chat-" + "0" * 8 + "-0000-0000-0000-" + "0" * 12
+        assert call(app, f"/api/chat/conversations/{convo}/stream", **{"X-Chat-Token": app.chat.token})[0] == 429

@@ -27,6 +27,7 @@ PORT, PAGE_SIZE, POOL = 8765, 20, 200
 GROUPS = (("Chat", ("/chat",)), ("Search", ("/",)), ("Work", ("/jobs", "/schedules")), ("Monitor", ("/recent", "/log")))
 PAGES = {"/chat": "Chat", "/": "Search", "/jobs": "Running", "/schedules": "Schedules", "/recent": "Recent results", "/log": "Worker log"}
 RUN_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (\w+): (\d+) notes checked, (\d+) applied, (\d+) skipped(.*)$")
+MAX_STREAMS = 8   # open live-reply streams at once (one browser page needs one)
 CHAT_ROUTE = re.compile(r"^/api/chat/conversations/(chat-[0-9a-f-]{36})(?:/(messages|decide|cancel|stream))?$")
 MARK_ON, MARK_OFF = "\x02", "\x03"     # around matches in snippets: never in a note, so escaping cannot break them
 VIA = {"keyword": "keyword", "semantic": "meaning", "both": "both"}
@@ -411,6 +412,9 @@ def _chart(rows, now: float, days: int = 14) -> str:
 
 
 class Handler(BaseHTTPRequestHandler):
+    streams = 0
+    stream_lock = threading.Lock()
+
     app: App
     server_version = "gardener"
 
@@ -497,8 +501,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def _stream(self, convo: str) -> None:
         """Server-sent events from the conversation's Workflow Stream, until the page goes away or the workflow ends."""
+        with Handler.stream_lock:
+            if Handler.streams >= MAX_STREAMS:        # one page needs one; a runaway client must not pile up threads and subscriptions
+                return self._json(429, {"error": "too many open streams"})
+            Handler.streams += 1
         out: queue.Queue = queue.Queue()
-        feed = self.app.chat.subscribe(convo, out)
+        try:
+            feed = self.app.chat.subscribe(convo, out)
+        except Exception:
+            with Handler.stream_lock:
+                Handler.streams -= 1
+            raise
         self.send_response(200)
         for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
                      ("Content-Security-Policy", "default-src 'none'")):
@@ -520,6 +533,8 @@ class Handler(BaseHTTPRequestHandler):
             pass   # the page went away
         finally:
             feed.cancel()
+            with Handler.stream_lock:
+                Handler.streams -= 1
 
     def do_POST(self) -> None:
         if not self._host_ok():
