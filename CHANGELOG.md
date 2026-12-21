@@ -5,6 +5,7 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 
 ## [Unreleased]
 ### Fixed
+- Speak replies made no sound with the local Kokoro voice: the page's security policy did not allow the audio (a `blob:` URL), and the failure was silent. It is now allowed, a failure is shown and falls back to the browser voice, and there is a Test voice button.
 - `gardener status` no longer lists "indexed without embeddings" for a week after Ollama came back and the notes were embedded.
 - Chat: a failed, cancelled or retried step can no longer break the conversation (every tool request is always answered; transcript writes happen once, with fixed approval ids), an approval made during a turn is told to the model after it, the token budget and a waiting approval survive the 30-minute idle end, old tool results are shortened, `gardener stop` cancels chat turns, a conversation stops sending if Claude is turned off, and the page backs off when reconnecting.
 ### Added

@@ -157,7 +157,7 @@ PAGE_BODY = """<div class=chat><aside><button id=new>New chat</button><ul id=lis
 <section><div id=banner class=bad></div><div id=log></div><div id=cards></div>
 <form id=form><textarea id=text rows=3 maxlength=8000 placeholder="Ask about your notes, or tell me what to change (Cmd-Enter sends)"></textarea>
 <div><button id=send>Send</button> <button id=stop type=button class=ghost>Stop</button> <button id=talk type=button class=ghost hidden>Talk</button>
-<label class="small muted" id=speakl hidden><input type=checkbox id=speak> Speak replies</label> <span id=meta class="muted small"></span></div>
+<label class="small muted" id=speakl hidden><input type=checkbox id=speak> Speak replies</label> <button type=button id=testv class=ghost hidden>Test voice</button> <span id=vnote class="small bad"></span> <span id=meta class="muted small"></span></div>
 <div id=voice class="muted small" hidden>Talk types what you say into the box; you press Send. It uses your browser's speech recognition: Chrome sends the audio to Google, Safari can keep it on this computer. Speak replies uses <span id=vkind>voices on this computer</span>; the text is spoken on this computer and sent nowhere.</div></form></section>
 <aside class=ctx><h4>Context</h4><div id=ctx class="small muted">Nothing read yet.</div><h4>Temporal</h4><div id=tmp class="small muted"></div></aside></div>"""
 
@@ -194,13 +194,15 @@ function halt(){gen++;if(audio){audio.pause();audio=null}if(TTS)TTS.cancel()}
 function chunks(t){const out=[];let cur='';for(const x of t.replace(/\s+/g,' ').match(/[^.!?]+[.!?]*\s*/g)||[t]){if(cur&&(cur+x).length>300){out.push(cur);cur=''}cur+=x}if(cur)out.push(cur);return out.slice(0,12)}
 async function piece(t){const r=await fetch('/api/chat/speak',{method:'POST',headers:{'X-Chat-Token':tok,'Content-Type':'application/json'},body:JSON.stringify({text:t})});if(!r.ok)throw new Error(r.status);return URL.createObjectURL(await r.blob())}
 function browserSay(t){if(TTS)TTS.speak(new SpeechSynthesisUtterance(t.slice(0,4000)))}
-async function say(t){if(!$('speak').checked)return;halt();const my=gen,parts=chunks(t);
-if(!kok){browserSay(t);return}
-try{let next=piece(parts[0]);for(let i=0;i<parts.length;i++){const url=await next;if(my!==gen){URL.revokeObjectURL(url);return}if(i+1<parts.length)next=piece(parts[i+1]);
-await new Promise(res=>{audio=new Audio(url);audio.onended=audio.onerror=()=>{URL.revokeObjectURL(url);res()};audio.play().catch(res)})}}
-catch(x){if(my===gen)browserSay(parts.join(' '))}}
-api('/api/chat/speech').then(j=>{kok=!!j.speech;if(kok){$('speakl').hidden=false;$('voice').hidden=false;$('vkind').textContent='the local Kokoro voice'}}).catch(()=>{});
-if(TTS){$('speakl').hidden=false;$('voice').hidden=false;$('vkind').textContent='voices on this computer';$('speak').checked=localStorage.getItem('gardener-speak')==='1';
+async function say(t,force){if(!force&&!$('speak').checked)return;halt();$('vnote').textContent='';const my=gen,parts=chunks(t);
+if(!kok){if(!TTS){$('vnote').textContent='This browser cannot speak.';return}browserSay(t);return}
+let i=0;try{let next=piece(parts[0]);for(;i<parts.length;i++){const url=await next;if(my!==gen){URL.revokeObjectURL(url);return}if(i+1<parts.length)next=piece(parts[i+1]);
+const why=await new Promise(res=>{audio=new Audio(url);audio.onended=()=>{URL.revokeObjectURL(url);res('')};audio.onerror=()=>{URL.revokeObjectURL(url);res('the audio could not be played')};audio.play().catch(e=>res(e.name||'blocked'))});
+if(why)throw new Error(why)}}
+catch(x){if(my===gen){$('vnote').textContent='Local voice failed ('+x.message+'): using the browser voice.';browserSay(parts.slice(i).join(' '))}}}
+api('/api/chat/speech').then(j=>{kok=!!j.speech;if(kok){$('testv').hidden=false;$('speakl').hidden=false;$('voice').hidden=false;$('vkind').textContent='the local Kokoro voice'}}).catch(()=>{});
+$('testv').onclick=()=>say('Hello. This is how Gardener will read its replies.',true);
+if(TTS){$('testv').hidden=false;$('speakl').hidden=false;$('voice').hidden=false;$('vkind').textContent='voices on this computer';$('speak').checked=localStorage.getItem('gardener-speak')==='1';
 $('speak').onchange=()=>{localStorage.setItem('gardener-speak',$('speak').checked?'1':'0');if(!$('speak').checked)halt()}}
 if(SR){$('talk').hidden=false;$('voice').hidden=false;$('talk').onclick=()=>{if(rec){rec.stop();return}halt();rec=new SR();rec.interimResults=false;rec.continuous=true;
 rec.onresult=ev=>{let t='';for(let i=ev.resultIndex;i<ev.results.length;i++)if(ev.results[i].isFinal)t+=ev.results[i][0].transcript;if(t){const a=$('text');a.value=(a.value?a.value+' ':'')+t.trim()}};
