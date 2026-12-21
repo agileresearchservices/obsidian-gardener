@@ -10,6 +10,7 @@ signs you in; removing it signs out, removes its service and uninstalls it.
 |---|---|
 | `ui` | a read-only web page to search your notes and watch the jobs, at http://127.0.0.1:8765 |
 | `wispr` | imports your Wispr Flow meetings as notes |
+| `mcp` | an MCP server so Claude agents can search and read your notes (read-only) (see below) |
 
 Reinstalling Gardener removes plugins: run `gardener setup` again after [upgrading](operations.md#upgrading).
 
@@ -42,6 +43,16 @@ again; to allow it, `gardener history release create:wispr:<wispr_id>` and run `
 - `frontmatter`, `tags` and `links` then run, unless you paused their schedules. `propagate` picks new notes up on its own
   schedule. The first import and `gardener import` are history, so `propagate` ignores those notes.
 - Nothing is fetched while `"automation"` is `"off"`.
+
+## The MCP plugin: search from Claude agents
+`gardener mcp` is a stdio [MCP](https://modelcontextprotocol.io) server over the same hybrid search as `gardener query` and the web page.
+Add it in `gardener setup` (or `pipx inject obsidian-gardener ./plugins/mcp`), then register it with a client:
+
+    claude mcp add gardener -- gardener mcp        # Claude Code; Claude Desktop takes the same command in its MCP config
+
+Tools, all read-only: `search_notes` (query, limit, tags, folder), `read_note` (path), `list_tags` and `backlinks` (path). It needs the
+search index (any job or set-up builds it) and reads the vault named in `config.json`. Whatever an agent reads is sent to Claude, so with
+`"claude": false` every tool refuses. A note is read only if the index knows it, never through a symlink. Details: `plugins/mcp/README.md`.
 
 ## Writing a plugin
 A package declares one `gardener.plugins.Plugin` under the entry-point group `gardener.plugins` (see `plugins/wispr/`), and set-up's

@@ -25,6 +25,8 @@ CATALOGUE = {
     "ui": {"name": "the search page", "what": "to search your notes in your browser and see what Gardener is doing", "services": ["ui"]},
     "wispr": {"name": "Wispr Flow", "what": "to turn your meetings into notes (with Claude on, their titles, attendees and summaries "
               "go to Claude to choose a folder)", "login": ["wispr", "login"], "logout": ["wispr", "logout"], "services": []},
+    "mcp": {"name": "search for Claude agents", "what": "so Claude agents and apps can search and read your notes (read-only; `gardener mcp` is "
+            "the command to register with them)", "services": []},
 }
 JOBS = {"gardener-frontmatter": "add missing properties to notes (daily)", "gardener-tags": "tag notes that have few tags (daily)",
         "gardener-reorg": "move loose notes into your folders (daily)",
@@ -241,8 +243,8 @@ def add_plugin(name: str, again: bool = False) -> bool:
                     doing=f"installing {CATALOGUE[name]['name']}"):
             print(f"  the {name} plugin did not install (see above)")
             return False
-    if name == "ui" and "ui" not in plugins.configured():   # nothing to sign in to: choosing it turns it on. wispr: its sign-in does
-        plugins.set_enabled("ui", True)
+    if name in ("ui", "mcp") and name not in plugins.configured():   # nothing to sign in to: choosing it turns it on. wispr: its sign-in does
+        plugins.set_enabled(name, True)
     return True
 
 
