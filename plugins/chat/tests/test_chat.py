@@ -16,12 +16,34 @@ def reply(*blocks, stop="end_turn"):
     return NS(stop_reason=stop, content=list(blocks), usage=NS(input_tokens=10, output_tokens=5))
 
 
+class _Stream:
+    """What `client.messages.stream(...)` returns: a context manager with the reply's text in pieces, then the whole message."""
+    def __init__(self, reply):
+        self.reply = reply
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    @property
+    def text_stream(self):
+        for b in self.reply.content:
+            if b.type == "text":
+                half = len(b.text) // 2
+                yield from (p for p in (b.text[:half], b.text[half:]) if p)
+
+    def get_final_message(self):
+        return self.reply
+
+
 class Script:
     def __init__(self, *replies):
         self.replies, self.messages = list(replies), self
 
-    def create(self, **kw):
-        return self.replies.pop(0)
+    def stream(self, **kw):
+        return _Stream(self.replies.pop(0))
 
 
 @pytest.fixture

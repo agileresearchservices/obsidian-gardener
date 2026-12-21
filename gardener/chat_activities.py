@@ -5,7 +5,8 @@ The model only proposes. Reading tools (search_notes, read_note, list_tags, back
 tools (propose_create_note, propose_replace_note, propose_delete_note, save_memory) change nothing: they stage a change and its diff for the
 person to approve (`userwrite`)."""
 from __future__ import annotations
-import json, logging, uuid
+import asyncio, json, logging, uuid
+from datetime import timedelta
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from temporalio import activity
@@ -50,6 +51,15 @@ TOOLS = [
     {"name": "save_memory", "description": "Propose remembering one short fact about the person. kind: preference, fact, decision, person or project.",
      "input_schema": {"type": "object", "properties": {"kind": {"type": "string"}, "title": {"type": "string"}, "text": {"type": "string"}}, "required": ["kind", "title", "text"]}},
 ]
+
+
+@dataclass
+class ChatEvent:
+    """One item on the conversation's Workflow Stream (topic "events"): what the page shows live. Never note text except the model's own reply."""
+    k: str              # text | status | tool | approval | applied
+    t: str = ""         # text: the next piece of the reply; status: thinking | idle; tool: its name; applied: the outcome
+    path: str = ""
+    id: str = ""
 
 
 @dataclass
@@ -100,13 +110,25 @@ def chat_note_activity(home: str, convo: str, text: str) -> None:
 
 
 @activity.defn
-@offload
-def chat_step_activity(home: str, convo: str, model: str) -> StepResult:
-    """One model call over the transcript. The reply (text and tool requests) is appended to it."""
+async def chat_step_activity(home: str, convo: str, model: str) -> StepResult:
+    """One model call over the transcript. The reply streams to the conversation's Workflow Stream as it is written (a page can show it
+    live) and is appended to the transcript when complete."""
+    from temporalio.contrib.workflow_streams import WorkflowStreamClient
     messages = chat_store.load(home, convo)
-    msg = _client().messages.create(
-        model=model or DEFAULT_CHAT_MODEL, max_tokens=4000, system=SYSTEM, tools=TOOLS,
-        output_config={"effort": "medium"}, messages=chat_store.for_model(messages))
+    params = dict(model=model or DEFAULT_CHAT_MODEL, max_tokens=4000, system=SYSTEM, tools=TOOLS,
+                  output_config={"effort": "medium"}, messages=chat_store.for_model(messages))
+    loop = asyncio.get_running_loop()
+    stream = WorkflowStreamClient.from_within_activity(batch_interval=timedelta(milliseconds=250))
+    events = stream.topic("events", type=ChatEvent)
+
+    def call():
+        with _client().messages.stream(**params) as s:
+            for piece in s.text_stream:
+                loop.call_soon_threadsafe(events.publish, ChatEvent("text", piece))
+            return s.get_final_message()
+
+    async with stream:      # batches what is published and flushes it when the call ends
+        msg = await asyncio.to_thread(call)
     blocks, calls = [], []
     for b in msg.content:
         if b.type == "text":

@@ -16,11 +16,12 @@ from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.contrib.workflow_streams import WorkflowStream, WorkflowStreamState
 from temporalio.exceptions import ActivityError, ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from .activities import apply_user_changes_activity, reindex_paths_activity
-    from .chat_activities import (DEFAULT_CHAT_MODEL, ApprovalInfo, chat_note_activity, chat_step_activity, chat_tools_activity,
+    from .chat_activities import (DEFAULT_CHAT_MODEL, ApprovalInfo, ChatEvent, chat_note_activity, chat_step_activity, chat_tools_activity,
                                   chat_user_message_activity)
     from .models import DriftConfig
     from .userwrite import approve
@@ -60,6 +61,7 @@ class ChatInput:
     turns: int = 0
     batches: int = 0
     timeline: list[str] = field(default_factory=list)
+    stream_state: WorkflowStreamState | None = None
 
 
 @dataclass
@@ -97,7 +99,10 @@ class ChatState:
 
 @workflow.defn
 class ChatWorkflow:
-    def __init__(self) -> None:
+    @workflow.init
+    def __init__(self, inp: ChatInput) -> None:
+        self.stream = WorkflowStream(inp.stream_state)      # the live channel to the page: see chat_activities.ChatEvent
+        self.events = self.stream.topic("events", type=ChatEvent)
         self.inp: ChatInput | None = None
         self.queue: list[str] = []
         self.pending: dict[str, Pending] = {}
@@ -132,6 +137,7 @@ class ChatWorkflow:
         if not d.accept:
             await self._note(f"The person declined the change to {info.path}.")
             self._log(f"declined {info.op} {info.path}")
+            self._event("applied", "declined", info.path, info.id)
             return "declined"
         async with self.apply_lock:
             self.batches += 1
@@ -152,6 +158,7 @@ class ChatWorkflow:
                     self._log("the search index could not be updated; the next run will")
         await self._note(f"The person approved the change to {info.path}: {status}.")
         self._log(f"{info.op} {info.path}: {status}")
+        self._event("applied", status, info.path, info.id)
         return status
 
     @decide.validator
@@ -181,6 +188,9 @@ class ChatWorkflow:
         self.timeline.append(text)
         del self.timeline[:-200]
 
+    def _event(self, k: str, t: str = "", path: str = "", id: str = "") -> None:
+        self.events.publish(ChatEvent(k, t, path, id))
+
     async def _note(self, text: str) -> None:
         await workflow.execute_activity(chat_note_activity, args=[self.inp.home, self.inp.convo_id, text], task_queue=SLOW_QUEUE,
                                         start_to_close_timeout=timedelta(minutes=1), retry_policy=IO_RETRY)
@@ -199,12 +209,13 @@ class ChatWorkflow:
             await self._turn(self.queue.pop(0))
             carried += 1
             if carried >= inp.turns_before_continue and not self.queue and workflow.all_handlers_finished():
-                workflow.continue_as_new(replace(inp, pending=list(self.pending.values()), tokens_used=self.tokens_used, turns=self.turns,
-                                                 batches=self.batches, timeline=self.timeline[-60:]))
+                await self.stream.continue_as_new(lambda st: [replace(inp, pending=list(self.pending.values()), tokens_used=self.tokens_used, turns=self.turns,
+                                                                       batches=self.batches, timeline=self.timeline[-60:], stream_state=st)])
 
     async def _turn(self, text: str) -> None:
         inp = self.inp
         self.status, self.last_error = "thinking", ""
+        self._event("status", "thinking")
         self.turns += 1
         calls = 0
         try:
@@ -226,11 +237,14 @@ class ChatWorkflow:
                                                            task_queue=SLOW_QUEUE, start_to_close_timeout=timedelta(minutes=3), retry_policy=IO_RETRY)
                 for o in outcomes:
                     self._log(f"{o.name}: {'ok' if o.ok else 'refused'}")
+                    self._event("tool", o.name)
                     if o.approval:
                         self.pending[o.approval.id] = Pending(o.approval, workflow.now().timestamp())
+                        self._event("approval", o.approval.op, o.approval.path, o.approval.id)
         except ActivityError as e:
             cause = e.cause
             self.last_error = getattr(cause, "type", None) or type(cause).__name__
             self._log(f"stopped: {self.last_error}")
         finally:
             self.status = "idle"
+            self._event("status", "idle")
