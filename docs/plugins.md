@@ -10,6 +10,7 @@ signs you in; removing it signs out, removes its service and uninstalls it.
 |---|---|
 | `ui` | the one web page: chat with Claude about your notes, search them, and watch the jobs, at http://127.0.0.1:8765 (see below) |
 | `wispr` | imports your Wispr Flow meetings as notes |
+| `speech` | reads the chat's replies aloud with a local Kokoro voice (needs `uv`; a 350 MB model; off unless you add it) |
 | `mcp` | an MCP server so Claude agents can search and read your notes (read-only) (see below) |
 
 Reinstalling Gardener removes plugins: run `gardener setup` again after [upgrading](operations.md#upgrading).

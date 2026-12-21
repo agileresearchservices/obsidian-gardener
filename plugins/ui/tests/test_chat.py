@@ -1,4 +1,4 @@
-import asyncio, contextlib, json, threading, urllib.error, urllib.request
+import asyncio, contextlib, http.server, json, threading, urllib.error, urllib.request
 from types import SimpleNamespace as NS
 
 import pytest
@@ -195,3 +195,44 @@ async def test_a_conversation_through_the_page_api(home, monkeypatch):
                 assert ok == (200, {"result": "applied"}) and plan.read_text() == "# Plan\nship tomorrow\n"
                 listing = (await io("/api/chat/conversations", **{"X-Chat-Token": app.chat.token}))[1]["conversations"]
                 assert [c["id"] for c in listing] == [convo]
+
+
+class _FakeVoice(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        body = b'{"ready": true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        said = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["text"]
+        body = b"RIFF" + said.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_the_local_voice_is_used_through_the_guarded_api(home, monkeypatch):
+    voice = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeVoice)
+    threading.Thread(target=voice.serve_forever, daemon=True).start()
+    try:
+        with serving(home) as app:
+            monkeypatch.setattr(chat_tab, "SPEECH_URL", "http://127.0.0.1:1")                      # no voice running
+            assert call(app, "/api/chat/speech", **good(app))[1] == {"speech": False}
+            assert call(app, "/api/chat/speak", {"text": "hi"}, **good(app))[0] == 502
+            monkeypatch.setattr(chat_tab, "SPEECH_URL", f"http://127.0.0.1:{voice.server_address[1]}")
+            app.chat._speech_at = 0
+            assert call(app, "/api/chat/speech", **good(app))[1] == {"speech": True}
+            assert call(app, "/api/chat/speak", {"text": "hello"}, **good(app)) == (200, "RIFFhello")
+            assert call(app, "/api/chat/speak", {"text": "hello"}, **{"Content-Type": "application/json"})[0] == 403   # needs the token
+            assert call(app, "/api/chat/speak", {"text": "hello"}, **{**good(app), "Origin": "http://evil.test"})[0] == 403
+    finally:
+        voice.shutdown()
+        voice.server_close()

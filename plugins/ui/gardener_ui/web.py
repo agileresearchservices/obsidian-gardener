@@ -417,8 +417,8 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args) -> None:   # never log requests: a search term can be as private as a note
         pass
 
-    def _send(self, code: int, body: str, kind: str = "text/html; charset=utf-8") -> None:
-        data = body.encode()
+    def _send(self, code: int, body: str | bytes, kind: str = "text/html; charset=utf-8") -> None:
+        data = body if isinstance(body, bytes) else body.encode()
         self.send_response(code)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
@@ -482,6 +482,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _chat_get(self, path: str) -> None:
         chat = self.app.chat
+        if path == "/api/chat/speech":
+            return self._json(200, chat.speech_ready())
         if path == "/api/chat/conversations":
             return self._json(200, chat.conversations())
         m = CHAT_ROUTE.match(path)
@@ -540,6 +542,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/chat/conversations":
                 return self._json(200, chat.new())
+            if path == "/api/chat/speak":
+                return self._send(200, chat.speak(str(body.get("text", ""))), "audio/wav")
             m = CHAT_ROUTE.match(path)
             if not m or m.group(2) not in ("messages", "decide", "cancel") or not chat_store.ID.match(m.group(1)):
                 return self._send(404, "not found", "text/plain")

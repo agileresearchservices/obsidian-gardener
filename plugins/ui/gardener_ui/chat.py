@@ -5,12 +5,13 @@ The rest of the UI only reads. These endpoints (under /api/chat/) are the one pl
 the Host check of every request, a per-process token that only the page serves, and for writes the page's own Origin and a JSON body. A
 change is written only after the person approves the exact diff, and `gardener undo` reverses it. Model text is only put on the page as text."""
 from __future__ import annotations
-import asyncio, queue, secrets, uuid
+import asyncio, json, os, queue, secrets, time, urllib.request, uuid
 from pathlib import Path
 from gardener import chat_store
 from gardener.paths import TEMPORAL_UI
 from gardener.settings import claude_allowed, load_settings
 
+SPEECH_URL = os.environ.get("GARDENER_SPEECH_URL", "http://127.0.0.1:8767")     # the `speech` plugin's local voice, if it is installed
 READ_TOOLS = ("read_note", "search_notes", "backlinks", "list_tags")
 
 
@@ -104,6 +105,26 @@ class Chat:
             return await c.get_workflow_handle(convo).execute_update(ChatWorkflow.decide, Decide(approval, digest, accept), id=str(uuid.uuid4()))
         return {"result": self.app.temporal(go, 360)}
 
+    def speech_ready(self) -> dict:
+        """Whether the local Kokoro voice is up (asked at most every 10 seconds); the page then speaks with it, else with the browser's voice."""
+        if time.time() - getattr(self, "_speech_at", 0) > 10:
+            self._speech_at = time.time()
+            try:
+                with urllib.request.urlopen(f"{SPEECH_URL}/health", timeout=1) as r:
+                    self._speech = bool(json.load(r).get("ready"))
+            except (OSError, ValueError):
+                self._speech = False
+        return {"speech": self._speech}
+
+    def speak(self, text: str) -> bytes:
+        """The voice's WAV for a short piece of the reply (local: the text goes to 127.0.0.1 only)."""
+        req = urllib.request.Request(f"{SPEECH_URL}/speak", json.dumps({"text": text[:1000]}).encode(), {"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.read(20_000_000)
+        except OSError as e:
+            raise RuntimeError("the local voice did not answer") from e
+
     def cancel(self, convo: str) -> dict:
         from gardener.chat_flow import ChatWorkflow
 
@@ -140,7 +161,7 @@ PAGE_BODY = """<div class=chat><aside><button id=new>New chat</button><ul id=lis
 <form id=form><textarea id=text rows=3 maxlength=8000 placeholder="Ask about your notes, or tell me what to change (Cmd-Enter sends)"></textarea>
 <div><button id=send>Send</button> <button id=stop type=button class=ghost>Stop</button> <button id=talk type=button class=ghost hidden>Talk</button>
 <label class="small muted" id=speakl hidden><input type=checkbox id=speak> Speak replies</label> <span id=meta class="muted small"></span></div>
-<div id=voice class="muted small" hidden>Talk types what you say into the box; you press Send. It uses your browser's speech recognition: Chrome sends the audio to Google, Safari can keep it on this computer. Speak replies uses voices on this computer; nothing is sent anywhere.</div></form></section>
+<div id=voice class="muted small" hidden>Talk types what you say into the box; you press Send. It uses your browser's speech recognition: Chrome sends the audio to Google, Safari can keep it on this computer. Speak replies uses <span id=vkind>voices on this computer</span>; the text is spoken on this computer and sent nowhere.</div></form></section>
 <aside class=ctx><h4>Context</h4><div id=ctx class="small muted">Nothing read yet.</div><h4>Temporal</h4><div id=tmp class="small muted"></div></aside></div>"""
 
 CSS = """
@@ -171,10 +192,20 @@ function onEvent(e){if(e.k==='text'){if(!live){live=el('div','m assistant');$('l
 else{if(e.k==='status'&&e.t==='idle'){if(said)say(said);said=''}if(e.t==='retrying')said='';live=null;refresh()}}
 /* voice: both off until the person turns them on; only the model's reply text is ever spoken (never approvals, notes or tool output), and nothing is sent without Send */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition,TTS=window.speechSynthesis;let rec=null;
-function say(t){if(!TTS||!$('speak').checked)return;TTS.cancel();TTS.speak(new SpeechSynthesisUtterance(t.slice(0,4000)))}
-if(TTS){$('speakl').hidden=false;$('voice').hidden=false;$('speak').checked=localStorage.getItem('gardener-speak')==='1';
-$('speak').onchange=()=>{localStorage.setItem('gardener-speak',$('speak').checked?'1':'0');if(!$('speak').checked)TTS.cancel()}}
-if(SR){$('talk').hidden=false;$('voice').hidden=false;$('talk').onclick=()=>{if(rec){rec.stop();return}if(TTS)TTS.cancel();rec=new SR();rec.interimResults=false;rec.continuous=true;
+let kok=false,gen=0,audio=null;
+function halt(){gen++;if(audio){audio.pause();audio=null}if(TTS)TTS.cancel()}
+function chunks(t){const out=[];let cur='';for(const x of t.replace(/\s+/g,' ').match(/[^.!?]+[.!?]*\s*/g)||[t]){if(cur&&(cur+x).length>300){out.push(cur);cur=''}cur+=x}if(cur)out.push(cur);return out.slice(0,12)}
+async function piece(t){const r=await fetch('/api/chat/speak',{method:'POST',headers:{'X-Chat-Token':tok,'Content-Type':'application/json'},body:JSON.stringify({text:t})});if(!r.ok)throw new Error(r.status);return URL.createObjectURL(await r.blob())}
+function browserSay(t){if(TTS)TTS.speak(new SpeechSynthesisUtterance(t.slice(0,4000)))}
+async function say(t){if(!$('speak').checked)return;halt();const my=gen,parts=chunks(t);
+if(!kok){browserSay(t);return}
+try{let next=piece(parts[0]);for(let i=0;i<parts.length;i++){const url=await next;if(my!==gen){URL.revokeObjectURL(url);return}if(i+1<parts.length)next=piece(parts[i+1]);
+await new Promise(res=>{audio=new Audio(url);audio.onended=audio.onerror=()=>{URL.revokeObjectURL(url);res()};audio.play().catch(res)})}}
+catch(x){if(my===gen)browserSay(parts.join(' '))}}
+api('/api/chat/speech').then(j=>{kok=!!j.speech;if(kok){$('speakl').hidden=false;$('voice').hidden=false;$('vkind').textContent='the local Kokoro voice'}}).catch(()=>{});
+if(TTS){$('speakl').hidden=false;$('voice').hidden=false;$('vkind').textContent='voices on this computer';$('speak').checked=localStorage.getItem('gardener-speak')==='1';
+$('speak').onchange=()=>{localStorage.setItem('gardener-speak',$('speak').checked?'1':'0');if(!$('speak').checked)halt()}}
+if(SR){$('talk').hidden=false;$('voice').hidden=false;$('talk').onclick=()=>{if(rec){rec.stop();return}halt();rec=new SR();rec.interimResults=false;rec.continuous=true;
 rec.onresult=ev=>{let t='';for(let i=ev.resultIndex;i<ev.results.length;i++)if(ev.results[i].isFinal)t+=ev.results[i][0].transcript;if(t){const a=$('text');a.value=(a.value?a.value+' ':'')+t.trim()}};
 rec.onend=()=>{rec=null;$('talk').textContent='Talk'};rec.onerror=ev=>{$('banner').textContent='Speech recognition: '+ev.error};$('talk').textContent='Stop talking';rec.start()}}
 async function refresh(){if(!cur)return;let j;try{j=await api('/api/chat/conversations/'+cur)}catch(e){$('banner').textContent=e.message;return}
@@ -194,7 +225,7 @@ const t=$('tmp');t.replaceChildren();const a=el('a','','Open this conversation i
 if(s)for(const x of s.timeline.slice(-10))t.append(el('div','',x))}
 $('new').onclick=async()=>{try{open((await api('/api/chat/conversations',{})).id)}catch(e){$('banner').textContent=e.message}};
 $('form').onsubmit=async e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;if(!cur){try{open((await api('/api/chat/conversations',{})).id)}catch(x){$('banner').textContent=x.message;return}}
-$('text').value='';if(TTS)TTS.cancel();said='';try{await api('/api/chat/conversations/'+cur+'/messages',{text:t});$('banner').textContent=''}catch(x){$('banner').textContent=x.message}refresh();list()};
-$('stop').onclick=()=>{if(TTS)TTS.cancel();return cur&&api('/api/chat/conversations/'+cur+'/cancel',{}).then(refresh)};
+$('text').value='';halt();said='';try{await api('/api/chat/conversations/'+cur+'/messages',{text:t});$('banner').textContent=''}catch(x){$('banner').textContent=x.message}refresh();list()};
+$('stop').onclick=()=>{halt();return cur&&api('/api/chat/conversations/'+cur+'/cancel',{}).then(refresh)};
 $('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))$('form').requestSubmit()});
 list();setInterval(()=>{if(cur&&!document.hidden)refresh()},5000)})();"""

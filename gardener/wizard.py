@@ -26,6 +26,8 @@ CATALOGUE = {
            "services": ["ui"]},
     "wispr": {"name": "Wispr Flow", "what": "to turn your meetings into notes (with Claude on, their titles, attendees and summaries "
               "go to Claude to choose a folder)", "login": ["wispr", "login"], "logout": ["wispr", "logout"], "services": []},
+    "speech": {"name": "spoken replies", "what": "to read the chat's replies aloud in a natural local voice (Kokoro; needs `uv`, downloads a 350 MB model once, "
+               "nothing leaves this computer)", "services": ["speech"], "default": False},   # a big download: never on by default
     "mcp": {"name": "search for Claude agents", "what": "so Claude agents and apps can search and read your notes (read-only; `gardener mcp` is "
             "the command to register with them)", "services": []},
 }
@@ -232,6 +234,9 @@ def _plugin_stale(name: str) -> bool:
 
 def add_plugin(name: str, again: bool = False) -> bool:
     """Install a plugin (`again`: over the one there) from where Gardener came from; the web page is turned on as well."""
+    if name == "speech" and not shutil.which("uv"):
+        print("  spoken replies need `uv` (brew install uv), then run setup again")
+        return False
     if again or name not in plugins.installed():
         source, tool = plugin_source(name), _installer()
         if not source or not tool:
@@ -244,7 +249,7 @@ def add_plugin(name: str, again: bool = False) -> bool:
                     doing=f"installing {CATALOGUE[name]['name']}"):
             print(f"  the {name} plugin did not install (see above)")
             return False
-    if name in ("ui", "mcp") and name not in plugins.configured():   # nothing to sign in to: choosing it turns it on. wispr: its sign-in does
+    if name in ("ui", "mcp", "speech") and name not in plugins.configured():   # nothing to sign in to: choosing it turns it on. wispr: its sign-in does
         plugins.set_enabled(name, True)
     return True
 
@@ -282,7 +287,7 @@ def _plugins(ask: Ask, first: bool) -> set[str]:
         if n in on:
             if ask.yes(f"You have {info['name']}. Remove it? (signs out and uninstalls it)", False):
                 remove_plugin(n)
-        elif ask.yes(f"Add {info['name']}, {info['what']}?", first) and add_plugin(n):
+        elif ask.yes(f"Add {info['name']}, {info['what']}?", first and info.get("default", True)) and add_plugin(n):
             added.add(n)
     return added
 
