@@ -1,4 +1,4 @@
-"""The `ui` plugin: a read-only page on this computer to search the vault and watch Gardener work."""
+"""The `ui` plugin: the one page on this computer: chat about the vault, search it, and watch Gardener work."""
 from gardener.plugins import Plugin
 
 
@@ -7,5 +7,5 @@ def _main(argv: list[str]) -> int:
     return main(argv)
 
 
-plugin = Plugin(name="ui", help="search your notes and watch the jobs in your browser (read-only)",
+plugin = Plugin(name="ui", help="chat with Claude about your notes, search them and watch the jobs, in your browser",
                 commands={"ui": _main}, services={"ui": (["gardener_ui.web", "--no-open"], 8765)})   # http://127.0.0.1:8765

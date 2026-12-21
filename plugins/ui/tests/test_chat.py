@@ -8,7 +8,7 @@ from temporalio.worker import Worker
 from gardener import chat_activities as chat_acts, worker as gw
 from gardener.chat_flow import ChatWorkflow
 from gardener.workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE
-from gardener_chat import server
+from gardener_ui import chat as chat_tab, web
 
 
 
@@ -59,8 +59,8 @@ def home(tmp_path):
 
 @contextlib.contextmanager
 def serving(home, address="127.0.0.1:1"):
-    app = server.App(home, address, 1)
-    httpd = server.serve(app, 0)
+    app = web.App(home, address, "http://127.0.0.1:1", "none", 1)
+    httpd = web.serve(app, 0)
     app.port = httpd.server_address[1]
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
@@ -86,54 +86,71 @@ def call(app, path, body=None, method=None, **headers):
 
 def good(app, **extra):
     o = f"http://127.0.0.1:{app.port}"
-    return {"X-Chat-Token": app.token, "Origin": o, "Content-Type": "application/json", **extra}
+    return {"X-Chat-Token": app.chat.token, "Origin": o, "Content-Type": "application/json", **extra}
 
 
 def test_every_method_checks_the_host(home):
     with serving(home) as app:
         for method in ("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"):
             assert call(app, "/", {} if method == "POST" else None, method, Host="evil.test")[0] == 403, method
-            assert call(app, "/api/conversations", {} if method == "POST" else None, method, **{"Host": "evil.test:80", **good(app)})[0] == 403
+            assert call(app, "/api/chat/conversations", {} if method == "POST" else None, method, **{"Host": "evil.test:80", **good(app)})[0] == 403
 
 
 def test_the_api_needs_the_token_and_writes_need_origin_and_json(home):
     with serving(home) as app:
-        assert call(app, "/api/conversations")[0] == 403
-        assert call(app, "/api/conversations", **{"X-Chat-Token": "wrong"})[0] == 403
-        assert call(app, "/api/conversations", **{"X-Chat-Token": app.token})[0] == 200
-        t = {"X-Chat-Token": app.token, "Content-Type": "application/json"}
-        assert call(app, "/api/conversations", {}, **t)[0] == 403                                   # no Origin
-        assert call(app, "/api/conversations", {}, **{**t, "Origin": "http://evil.test"})[0] == 403
-        assert call(app, "/api/conversations", {}, **{**good(app), "Content-Type": "text/plain"})[0] == 415
-        assert call(app, "/", {}, "POST", **good(app))[0] == 405                                    # no write outside /api
-        assert call(app, "/api/conversations/chat-x/messages", {"text": "x"}, **good(app))[0] == 404
-        assert call(app, "/api/conversations/../../etc/passwd", **good(app))[0] == 404
+        assert call(app, "/api/chat/conversations")[0] == 403
+        assert call(app, "/api/chat/conversations", **{"X-Chat-Token": "wrong"})[0] == 403
+        assert call(app, "/api/chat/conversations", **{"X-Chat-Token": app.chat.token})[0] == 200
+        t = {"X-Chat-Token": app.chat.token, "Content-Type": "application/json"}
+        assert call(app, "/api/chat/conversations", {}, **t)[0] == 403                                   # no Origin
+        assert call(app, "/api/chat/conversations", {}, **{**t, "Origin": "http://evil.test"})[0] == 403
+        assert call(app, "/api/chat/conversations", {}, **{**good(app), "Content-Type": "text/plain"})[0] == 415
+        assert call(app, "/", {}, "POST", **good(app))[0] == 405                                    # no write outside the chat API
+        assert call(app, "/api/chat/conversations", {}, "PUT", **good(app))[0] == 405
+        assert call(app, "/api/chat/conversations/chat-x/messages", {"text": "x"}, **good(app))[0] == 404
+        assert call(app, "/api/chat/conversations/../../etc/passwd", **good(app))[0] == 404
 
 
 def test_the_page_is_served_with_a_strict_policy_and_no_inline_script(home):
     with serving(home) as app:
-        code, page = call(app, "/")
-        assert code == 200 and app.token in page and "<script src=/app.js>" in page and "onclick" not in page
-        req = urllib.request.Request(f"http://127.0.0.1:{app.port}/", headers={"Host": f"127.0.0.1:{app.port}"})
+        code, page = call(app, "/chat")
+        assert code == 200 and app.chat.token in page and "<script src=/chat.js>" in page and "onclick" not in page
+        assert app.chat.token not in call(app, "/")[1]                                              # only the Chat page carries it
+        req = urllib.request.Request(f"http://127.0.0.1:{app.port}/chat", headers={"Host": f"127.0.0.1:{app.port}"})
         csp = urllib.request.urlopen(req).headers["Content-Security-Policy"]
-        assert "script-src 'self'" in csp and "unsafe-inline" not in csp and "frame-ancestors 'none'" in csp
-        assert "innerHTML" not in server.JS                                                          # model text only via textContent
+        assert "default-src 'self'" in csp and "unsafe-inline" not in csp and "frame-ancestors 'none'" in csp
+        assert "innerHTML" not in chat_tab.JS                                                       # model text only via textContent
 
 
 def test_chat_is_refused_when_claude_is_off(home):
     (home / "config.json").write_text(json.dumps({"vault": "x", "claude": False}))
     with serving(home) as app:
-        code, body = call(app, "/api/conversations", {}, **good(app))
+        code, body = call(app, "/api/chat/conversations", {}, **good(app))
         assert code == 403 and "turned off" in body["error"]
 
 
 def test_too_large_or_malformed_bodies_are_refused(home):
     with serving(home) as app:
-        assert call(app, "/api/conversations", {"x": "y" * 30_000}, **good(app))[0] == 413
-        req = urllib.request.Request(f"http://127.0.0.1:{app.port}/api/conversations", b"[1]", {"Host": f"127.0.0.1:{app.port}", **good(app)})
+        assert call(app, "/api/chat/conversations", {"x": "y" * 30_000}, **good(app))[0] == 413
+        req = urllib.request.Request(f"http://127.0.0.1:{app.port}/api/chat/conversations", b"[1]", {"Host": f"127.0.0.1:{app.port}", **good(app)})
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(req)
         assert e.value.code == 400
+
+
+def read_events(app, convo, stop):
+    """Read the page's server-sent events for a conversation until `stop(event)` says so (or the stream closes)."""
+    req = urllib.request.Request(f"http://127.0.0.1:{app.port}/api/chat/conversations/{convo}/stream",
+                                 headers={"Host": f"127.0.0.1:{app.port}", "X-Chat-Token": app.chat.token})
+    events = []
+    with urllib.request.urlopen(req, timeout=60) as r:
+        for raw in r:
+            line = raw.decode().strip()
+            if line.startswith("data: "):
+                events.append(json.loads(line[6:]))
+                if stop(events[-1]) or events[-1]["k"] == "closed":
+                    break
+    return events
 
 
 @pytest.mark.asyncio
@@ -152,21 +169,27 @@ async def test_a_conversation_through_the_page_api(home, monkeypatch):
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=gw.WRITE), Worker(env.client, task_queue=LLM_QUEUE, activities=gw.LLM):
             with serving(home, env.client.service_client.config.target_host) as app:
                 io = lambda *a, **k: asyncio.to_thread(call, app, *a, **k)
-                code, made = await io("/api/conversations", {}, **good(app))
+                code, made = await io("/api/chat/conversations", {}, **good(app))
                 assert code == 200
                 convo = made["id"]
-                assert (await io(f"/api/conversations/{convo}/messages", {"text": "change the plan"}, **good(app)))[0] == 200
+                watching = asyncio.create_task(asyncio.to_thread(read_events, app, convo, lambda e: e["k"] == "status" and e["t"] == "idle"))
+                await asyncio.sleep(1)                                                                      # the stream follows from now on
+                assert (await io(f"/api/chat/conversations/{convo}/messages", {"text": "change the plan"}, **good(app)))[0] == 200
                 for _ in range(200):
-                    code, view = await io(f"/api/conversations/{convo}", **{"X-Chat-Token": app.token})
+                    code, view = await io(f"/api/chat/conversations/{convo}", **{"X-Chat-Token": app.chat.token})
                     if view["state"] and view["state"]["status"] == "idle" and view["pending"]:
                         break
                     await asyncio.sleep(0.05)
                 card = view["pending"][0]
+                events = await asyncio.wait_for(watching, 30)
+                assert "".join(e["t"] for e in events if e["k"] == "text") == "I proposed the change."     # the reply arrived live, in pieces
+                assert [e["k"] for e in events if e["k"] != "text"] == ["status", "tool", "approval", "status"]
+                assert view["temporal_url"].endswith(f"/workflows/{convo}") and view["context"]["read"] == []
                 assert plan.read_text() == "# Plan\nship soon\n" and "+ship tomorrow" in card["diff"]       # shown, not written
                 assert [m["role"] for m in view["messages"]][:1] == ["user"] and view["messages"][-1]["text"] == "I proposed the change."
-                bad = await io(f"/api/conversations/{convo}/decide", {"approval_id": card["id"], "digest": "0" * 64, "accept": True}, **good(app))
+                bad = await io(f"/api/chat/conversations/{convo}/decide", {"approval_id": card["id"], "digest": "0" * 64, "accept": True}, **good(app))
                 assert bad[0] == 409 and plan.read_text() == "# Plan\nship soon\n"
-                ok = await io(f"/api/conversations/{convo}/decide", {"approval_id": card["id"], "digest": card["digest"], "accept": True}, **good(app))
+                ok = await io(f"/api/chat/conversations/{convo}/decide", {"approval_id": card["id"], "digest": card["digest"], "accept": True}, **good(app))
                 assert ok == (200, {"result": "applied"}) and plan.read_text() == "# Plan\nship tomorrow\n"
-                listing = (await io("/api/conversations", **{"X-Chat-Token": app.token}))[1]["conversations"]
+                listing = (await io("/api/chat/conversations", **{"X-Chat-Token": app.chat.token}))[1]["conversations"]
                 assert [c["id"] for c in listing] == [convo]

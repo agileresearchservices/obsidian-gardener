@@ -65,8 +65,8 @@ To move Gardener to another vault, uninstall (keeping the backup), then run `gar
 ## The web page
 The optional `ui` plugin (add it in `gardener setup`). Its service (`logs/ui.log`) serves http://127.0.0.1:8765. It can also be started
 by hand with the `ui` command, where `--port` picks another port. It listens on 127.0.0.1 only, refuses requests addressed to any other host name (so a web page cannot reach it
-through DNS rebinding), accepts only GET, and opens the index and `state.db` read-only. It does not log requests, so search terms are not
-written anywhere. It shows every note, so do not expose the port (an SSH tunnel or a reverse proxy) without adding sign-in.
+through DNS rebinding), accepts only GET except for the Chat API (which needs a token and the page's own Origin, and changes a note only after you approve its diff), and opens the index and `state.db` read-only. It does not log requests, so search terms and chats are not
+written to its log (a chat's transcript is a file in `~/.gardener/chat/`). It shows every note, so do not expose the port (an SSH tunnel or a reverse proxy) without adding sign-in.
 
 ## Releasing (maintainers)
 1. In a PR: if the Temporal CLI has a newer release, update its version and both checksums at the top of `install.sh` (from that release's

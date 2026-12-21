@@ -1,0 +1,188 @@
+"""The Chat tab of the one UI: Claude searches the vault and proposes changes you approve. The conversation is a Temporal workflow
+(gardener/chat_flow.py, run by the worker); this module is the page's small API over it.
+
+The rest of the UI only reads. These endpoints (under /api/chat/) are the one place the UI can start a change, so they are held to more:
+the Host check of every request, a per-process token that only the page serves, and for writes the page's own Origin and a JSON body. A
+change is written only after the person approves the exact diff, and `gardener undo` reverses it. Model text is only put on the page as text."""
+from __future__ import annotations
+import asyncio, queue, secrets, uuid
+from pathlib import Path
+from gardener import chat_store
+from gardener.paths import TEMPORAL_UI
+from gardener.settings import claude_allowed, load_settings
+
+READ_TOOLS = ("read_note", "search_notes", "backlinks", "list_tags")
+
+
+class Chat:
+    def __init__(self, app) -> None:
+        self.app = app                                   # the UI's App: home, temporal(), loop
+        self.token = secrets.token_urlsafe(32)
+
+    @property
+    def home(self) -> Path:
+        return self.app.home
+
+    def _input(self, convo: str):
+        from gardener.chat_flow import ChatInput
+        conf = load_settings(self.home)
+        return ChatInput(convo, str(Path(conf.get("vault", "")).expanduser()), str(self.home), sqlite_path=str(self.home / "index.db"),
+                         ollama_url=conf.get("ollama_url", "http://localhost:11434"), embed_model=conf.get("embed_model", "nomic-embed-text"),
+                         **({"model": conf["chat_model"]} if isinstance(conf.get("chat_model"), str) else {}))
+
+    def _ensure(self, convo: str) -> None:
+        """Make sure the conversation's workflow is running (it ends after 30 idle minutes; the transcript stays)."""
+        from gardener.chat_flow import ChatWorkflow
+        from gardener.workflows import SLOW_QUEUE
+        from temporalio.common import WorkflowIDConflictPolicy
+
+        async def go(c):
+            await c.start_workflow(ChatWorkflow.run, self._input(convo), id=convo, task_queue=SLOW_QUEUE,
+                                   id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING)
+        self.app.temporal(go)
+
+    def new(self) -> dict:
+        if not claude_allowed(self.home):
+            raise PermissionError('Claude is turned off in Gardener\'s config.json ("claude": false), so the chat is off. Run `gardener setup` to change it.')
+        convo = f"chat-{uuid.uuid4()}"
+        self._ensure(convo)
+        return {"id": convo}
+
+    def conversations(self) -> dict:
+        return {"conversations": chat_store.conversations(self.home)}
+
+    def conversation(self, convo: str) -> dict:
+        from gardener.chat_flow import ChatWorkflow
+
+        async def go(c):
+            return await c.get_workflow_handle(convo).query(ChatWorkflow.state)
+        state, pending = None, []
+        try:
+            s = self.app.temporal(go, 10)
+            state = {"status": s.status, "queued": s.queued, "tokens_used": s.tokens_used, "token_budget": s.token_budget, "turns": s.turns,
+                     "last_error": s.last_error, "timeline": s.timeline}
+            for p in s.pending:
+                data = chat_store.load_proposal(self.home, convo, p.id) or {}
+                pending.append({"id": p.id, "op": p.op, "path": p.path, "digest": p.digest, "diff": data.get("diff", ""), "memory": bool(data.get("memory"))})
+        except Exception:  # noqa: BLE001 - not running (idle timeout), or Temporal is down: the transcript still shows
+            pass
+        shown, read, searched = [], [], []
+        for m in chat_store.load(self.home, convo):
+            c = m["content"]
+            if isinstance(c, str):
+                shown.append({"role": "gardener" if c.startswith("[Gardener]") else m["role"], "text": c})
+                if not c.startswith("[Gardener]"):
+                    read, searched = [], []              # the context panel shows the latest turn
+            elif m["role"] == "assistant":
+                shown.append({"role": "assistant", "text": "".join(b.get("text", "") for b in c if b.get("type") == "text"),
+                              "tools": [b["name"] for b in c if b.get("type") == "tool_use"]})
+                for b in c:
+                    if b.get("type") == "tool_use" and isinstance(b.get("input"), dict):
+                        if b["name"] == "read_note" and b["input"].get("path"):
+                            read.append(str(b["input"]["path"]))
+                        elif b["name"] == "search_notes":
+                            searched.append(str(b["input"].get("query", "")))
+        return {"id": convo, "messages": shown, "state": state, "pending": pending, "temporal_url": f"{TEMPORAL_UI}/namespaces/default/workflows/{convo}",
+                "context": {"read": read[-12:], "searched": searched[-8:]}}
+
+    def send(self, convo: str, text: str) -> dict:
+        from gardener.chat_flow import ChatWorkflow, SendMessage
+        if not claude_allowed(self.home):
+            raise PermissionError("Claude is turned off in Gardener's config.json")
+        self._ensure(convo)
+
+        async def go(c):
+            return await c.get_workflow_handle(convo).execute_update(ChatWorkflow.send_message, SendMessage(text), id=str(uuid.uuid4()))
+        return {"n": self.app.temporal(go)}
+
+    def decide(self, convo: str, approval: str, digest: str, accept: bool) -> dict:
+        from gardener.chat_flow import ChatWorkflow, Decide
+
+        async def go(c):
+            return await c.get_workflow_handle(convo).execute_update(ChatWorkflow.decide, Decide(approval, digest, accept), id=str(uuid.uuid4()))
+        return {"result": self.app.temporal(go, 360)}
+
+    def cancel(self, convo: str) -> dict:
+        from gardener.chat_flow import ChatWorkflow
+
+        async def go(c):
+            await c.get_workflow_handle(convo).signal(ChatWorkflow.cancel_turn)
+        self.app.temporal(go)
+        return {"ok": True}
+
+    def subscribe(self, convo: str, out: "queue.Queue") -> "asyncio.Future":
+        """Feed the conversation's Workflow Stream into `out` (dicts; {"k": "closed"} at the end) from now on. Cancel the returned future to stop."""
+        from gardener.chat_activities import ChatEvent
+        from temporalio.contrib.workflow_streams import WorkflowStreamClient
+
+        async def go():
+            try:
+                client = self.app.client
+                if client is None:
+                    from temporalio.client import Client
+                    client = self.app.client = await asyncio.wait_for(Client.connect(self.app.address), 5)
+                stream = WorkflowStreamClient.create(client, convo)
+                async for item in stream.subscribe(["events"], from_offset=await stream.get_offset(), result_type=ChatEvent):
+                    e = item.data
+                    out.put({"k": e.k, "t": e.t, "path": e.path, "id": e.id})
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - the workflow ended, or Temporal went away: the page falls back to polling
+                pass
+            out.put({"k": "closed"})
+        return asyncio.run_coroutine_threadsafe(go(), self.app.loop)
+
+
+PAGE_BODY = """<div class=chat><aside><button id=new>New chat</button><ul id=list></ul></aside>
+<section><div id=banner class=bad></div><div id=log></div><div id=cards></div>
+<form id=form><textarea id=text rows=3 maxlength=8000 placeholder="Ask about your notes, or tell me what to change (Cmd-Enter sends)"></textarea>
+<div><button id=send>Send</button> <button id=stop type=button class=ghost>Stop</button> <span id=meta class="muted small"></span></div></form></section>
+<aside class=ctx><h4>Context</h4><div id=ctx class="small muted">Nothing read yet.</div><h4>Temporal</h4><div id=tmp class="small muted"></div></aside></div>"""
+
+CSS = """
+.chat{display:grid;grid-template-columns:200px 1fr 230px;gap:20px;height:calc(100vh - 110px)}.chat aside{overflow:auto}.chat section{display:flex;flex-direction:column;min-width:0}
+.chat ul{list-style:none;padding:0;margin:8px 0}.chat li{padding:6px 8px;cursor:pointer;border-radius:6px;font-size:14px}.chat li:hover,.chat li.on{background:var(--soft)}
+#log{flex:1;overflow:auto}.m{margin:8px 0;padding:8px 12px;border-radius:8px;white-space:pre-wrap}.m.user{background:var(--soft)}.m.assistant{border:1px solid var(--line)}
+.m.gardener{font-size:13px;color:var(--warn)}.tools{font-size:12px;color:var(--muted)}.card{border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0}
+.card pre{max-height:260px;overflow:auto;background:var(--soft);padding:8px;font-size:12px;white-space:pre-wrap;border-radius:6px}
+#form textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit}
+button.ghost{background:transparent;color:var(--accent)}.ctx h4{margin:12px 0 4px;font-size:12px;color:var(--muted);text-transform:uppercase}
+.ctx div{overflow-wrap:anywhere}@media (max-width:900px){.chat{grid-template-columns:1fr;height:auto}}
+"""
+
+JS = r"""(()=>{const tok=document.querySelector('meta[name=chat-token]').content;let cur=null,busy=false,live=null,ctl=null;
+const $=id=>document.getElementById(id);
+async function api(path,body){const o={headers:{'X-Chat-Token':tok}};if(body!==undefined){o.method='POST';o.headers['Content-Type']='application/json';o.body=JSON.stringify(body)}
+const r=await fetch(path,o);const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+async function list(){const j=await api('/api/chat/conversations');const ul=$('list');ul.replaceChildren();
+for(const c of j.conversations){const li=el('li',c.id===cur?'on':'',c.title);li.onclick=()=>open(c.id);ul.append(li)}}
+function open(id){cur=id;live=null;if(ctl)ctl.abort();refresh();list();stream()}
+async function stream(){const id=cur;ctl=new AbortController();
+try{const r=await fetch('/api/chat/conversations/'+id+'/stream',{headers:{'X-Chat-Token':tok},signal:ctl.signal});const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+for(;;){const {done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
+while((i=buf.indexOf('\n\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+2);if(!line.startsWith('data: '))continue;const e=JSON.parse(line.slice(6));onEvent(e)}}}catch(x){}
+if(cur===id)setTimeout(()=>{if(cur===id)stream()},3000)}
+function onEvent(e){if(e.k==='text'){if(!live){live=el('div','m assistant');$('log').append(live)}live.textContent+=e.t;$('log').scrollTop=$('log').scrollHeight}
+else{live=null;refresh()}}
+async function refresh(){if(!cur)return;let j;try{j=await api('/api/chat/conversations/'+cur)}catch(e){$('banner').textContent=e.message;return}
+const log=$('log');log.replaceChildren();
+for(const m of j.messages){if(!m.text&&!(m.tools&&m.tools.length))continue;const d=el('div','m '+m.role,m.text);
+if(m.tools&&m.tools.length)d.append(el('div','tools','used: '+m.tools.join(', ')));log.append(d)}
+if(live&&busy)log.append(live);log.scrollTop=log.scrollHeight;const cards=$('cards');cards.replaceChildren();
+for(const p of j.pending){const c=el('div','card');c.append(el('b','',(p.memory?'Remember: ':'')+p.op+' '+p.path),el('pre','',p.diff));
+const ok=el('button','','Approve'),no=el('button','ghost','Decline');
+const go=async a=>{ok.disabled=no.disabled=true;try{await api('/api/chat/conversations/'+cur+'/decide',{approval_id:p.id,digest:p.digest,accept:a})}catch(e){$('banner').textContent=e.message}refresh()};
+ok.onclick=()=>go(true);no.onclick=()=>go(false);c.append(ok,' ',no);cards.append(c)}
+const s=j.state;busy=!!s&&s.status==='thinking';$('meta').textContent=s?(busy?'thinking… ':'')+'tokens '+s.tokens_used+'/'+s.token_budget:'';
+$('banner').textContent=s&&s.last_error?'Stopped: '+s.last_error:'';
+const ctx=$('ctx');ctx.replaceChildren();const cx=j.context;
+if(cx.read.length||cx.searched.length){if(cx.searched.length)ctx.append(el('div','','searched: '+cx.searched.join(' · ')));for(const p of cx.read)ctx.append(el('div','','read '+p));ctx.append(el('div','','These were sent to Claude.'))}else ctx.textContent='Nothing read yet.';
+const t=$('tmp');t.replaceChildren();const a=el('a','','Open this conversation in Temporal ↗');a.href=j.temporal_url;a.target='_blank';a.rel='noopener';t.append(a);
+if(s)for(const x of s.timeline.slice(-10))t.append(el('div','',x))}
+$('new').onclick=async()=>{try{open((await api('/api/chat/conversations',{})).id)}catch(e){$('banner').textContent=e.message}};
+$('form').onsubmit=async e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;if(!cur){try{open((await api('/api/chat/conversations',{})).id)}catch(x){$('banner').textContent=x.message;return}}
+$('text').value='';try{await api('/api/chat/conversations/'+cur+'/messages',{text:t});$('banner').textContent=''}catch(x){$('banner').textContent=x.message}refresh();list()};
+$('stop').onclick=()=>cur&&api('/api/chat/conversations/'+cur+'/cancel',{}).then(refresh);
+$('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))$('form').requestSubmit()});
+list();setInterval(()=>{if(cur&&!document.hidden)refresh()},5000)})();"""

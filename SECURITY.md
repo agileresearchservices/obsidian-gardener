@@ -5,7 +5,7 @@ Gardener edits a folder of your notes, so it is built to be conservative.
 **What changes your vault.** Gardener changes notes without asking. A rule in code (`gardener/decisions.py`) decides: an enabled action, at or above
 its confidence floor and passing its safety condition. A model never applies anything or decides what passes: it proposes (link choices and addendum text), and a rule in code decides. Every apply is preceded and
 followed by a git snapshot (kept outside the vault, in `~/.gardener/snapshots.git`), `gardener undo` reverses a batch, and what you undo is not done
-again. `--preview`, or `"automation": "off"` in `config.json`, writes nothing. The one change that no rule decides is one you direct from the chat (once it exists): you see the exact diff, your approval is a hash of what you saw and is checked again at write time against the file as it is then (a note edited since, or a proposal altered after you saw it, is refused), a delete moves the note to `.trash/`, and it is snapshotted like any batch. Anything that can reach the chat server could ask for a change, but none is written without that approval.
+again. `--preview`, or `"automation": "off"` in `config.json`, writes nothing. The one change that no rule decides is one you direct from the chat: you see the exact diff, your approval is a hash of what you saw and is checked again at write time against the file as it is then (a note edited since, or a proposal altered after you saw it, is refused), a delete moves the note to `.trash/`, and it is snapshotted like any batch. Anything that can reach the chat server could ask for a change, but none is written without that approval.
 
 **Model-written text enters your notes unread.** `propagate` writes a sentence or two composed by Claude into older notes. A model reads note text,
 so a note can contain instructions that try to steer what it writes (prompt injection), and the result can simply be wrong. Before it is written the
@@ -29,7 +29,7 @@ Claude jobs only when Claude is turned on and the credential works; `--paused` e
 **Memory.** `Memory/` notes (the chat agent's long-term memory, once it exists) are persistent, searched and trusted by later conversations, so a bad one would keep misleading the agent. They are ordinary notes you can read and delete; their text is made inert (no links, tags, embeds or code); one proposed after the agent read text you did not write is marked `provenance: untrusted` and says so at the top; and the jobs never edit them.
 
 **Plugins.** A plugin is extra code you install; it runs with your permissions, so install only what you trust. Set-up installs
-plugins from the same commit as Gardener itself. The `ui` plugin serves a read-only page on 127.0.0.1 only. The `mcp` plugin is a stdio server for your own Claude clients: it returns
+plugins from the same commit as Gardener itself. The `ui` plugin serves one page on 127.0.0.1 only: every part of it only reads, except Chat, whose changes need your approval of their exact diff. The `mcp` plugin is a stdio server for your own Claude clients: it returns
 any note the agent asks for (search results and full text), so with it registered, any note can be sent to the Anthropic API by that agent. It
 refuses everything when `"claude": false`, reorders its search results with a small Claude model (the query and the best 20 matching passages are sent to it; it returns scores only, and any failure keeps the search order), never writes, and never reads outside the index or through a symlink. The Wispr Flow plugin
 reads your own meetings through Wispr's MCP server, calling only its two read tools. With Claude on, each meeting's title, date,
@@ -46,8 +46,8 @@ text of every note.
 
 **No login on this computer.** Neither Temporal nor the `ui` page asks who is calling. Any program or user account on this
 computer that can reach those ports can read your notes (the page and the job history) and start jobs that change the vault.
-Do not run Gardener on a computer you share with people you would not show the vault to. The `chat` page (127.0.0.1:8766) can start a change, so
-it checks more than the others: every request, whatever its method, must carry this computer's Host header; API calls need a token that only the page it
+Do not run Gardener on a computer you share with people you would not show the vault to. The Chat part of the page (127.0.0.1:8765) can start a change, so
+its API checks more than the other pages: every request, whatever its method, must carry this computer's Host header; API calls need a token that only the page it
 serves holds; writes need the page's own Origin and a JSON body; replies never use inline script and model text is only ever put on the page as text.
 A program running as you can still read the page and so the token: what it could then do is ask for a change, which is written only after the
 person approves its exact diff on this page, and which `gardener undo` reverses.
