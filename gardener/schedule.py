@@ -5,6 +5,7 @@
   python -m gardener.schedule list
   python -m gardener.schedule enable gardener-propagate       start one (the LLM ones call the Anthropic API on vault content)
   python -m gardener.schedule disable gardener-propagate
+  python -m gardener.schedule run briefing                    run one now (the morning briefing is created paused: `enable briefing` turns it on)
 
 The Claude jobs (links, propagate) start enabled only when a Claude credential works; they send note excerpts to the Anthropic API.
 A scheduled run plans and applies what passes the rule in decisions.py; nobody is asked. Overlap is SKIP, so a job never
@@ -14,14 +15,15 @@ from __future__ import annotations
 import argparse, asyncio, sys
 from datetime import timedelta
 from pathlib import Path
-from temporalio.client import (Client, Schedule, ScheduleActionStartWorkflow, ScheduleAlreadyRunningError, ScheduleIntervalSpec,
-                               ScheduleOverlapPolicy, SchedulePolicy, ScheduleSpec, ScheduleState, ScheduleUpdate)
+from temporalio.client import (Client, Schedule, ScheduleActionStartWorkflow, ScheduleAlreadyRunningError, ScheduleCalendarSpec, ScheduleIntervalSpec,
+                               ScheduleOverlapPolicy, ScheduleRange, SchedulePolicy, ScheduleSpec, ScheduleState, ScheduleUpdate)
 from .run import flags_to_input, make_parser
 from .llm import DEFAULT_MODEL
 from .workflows import SLOW_QUEUE, ReorgPlanWorkflow
 from .paths import HOME, vault_arg, temporal_address
 from . import plugins
 from .settings import claude_allowed
+from .briefing import SCHEDULE as BRIEFING, BriefingInput, BriefingWorkflow
 
 # name -> (mode, interval, uses the Anthropic API)
 PLANS = {
@@ -61,6 +63,17 @@ def build_schedules(vault: str, home: str = HOME, *, paused: bool = False, claud
     return out
 
 
+def build_briefing(home: str = HOME) -> Schedule:
+    """Weekdays at 7:30 local time. Always created paused: it spends money on Claude every morning, so turning it on is your decision."""
+    import os
+    zone = os.path.realpath("/etc/localtime").split("zoneinfo/")[-1] if "zoneinfo/" in os.path.realpath("/etc/localtime") else "UTC"
+    return Schedule(
+        action=ScheduleActionStartWorkflow(BriefingWorkflow.run, BriefingInput(home), id=f"{BRIEFING}-run", task_queue=SLOW_QUEUE, static_summary="morning briefing"),
+        spec=ScheduleSpec(calendars=[ScheduleCalendarSpec(hour=[ScheduleRange(7)], minute=[ScheduleRange(30)], day_of_week=[ScheduleRange(1, 5)])], time_zone_name=zone),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP, catchup_window=timedelta(hours=3)),
+        state=ScheduleState(paused=True, note="created paused: `gardener schedule enable briefing` (uses Claude every weekday morning)"))
+
+
 async def _client() -> Client:
     return await Client.connect(temporal_address())
 
@@ -71,6 +84,7 @@ async def install(vault: str, home: str, rules_note: str = "Folder Rules.md", pa
     created = []
     full = str(Path(vault).expanduser())
     wanted = build_schedules(full, home, paused=paused, claude=claude, rules_note=rules_note)
+    wanted[BRIEFING] = build_briefing(home)
     wanted |= {name: build(full, home, paused) for name, build in plugins.schedules(home).items()}
     for name, sched in wanted.items():
         try:
@@ -127,7 +141,8 @@ def main(argv: list[str]) -> None:
     i = sub.add_parser("install"); vault_arg(i); i.add_argument("--home", default=HOME); i.add_argument("--rules-note", default="Folder Rules.md")
     i.add_argument("--paused", action="store_true", help="create new schedules paused instead of enabled")
     sub.add_parser("list")
-    known = {*PLANS, *plugins.schedules()}
+    sub.add_parser("run", help="run a schedule once now, even if it is paused (gardener schedule run briefing)").add_argument("names", nargs="+", type=lambda n: n if n.startswith("gardener-") else f"gardener-{n}")
+    known = {*PLANS, BRIEFING, *plugins.schedules()}
 
     def name(n: str) -> str:   # an import schedule can outlive its plugin, and must still be possible to pause
         for full in (n, f"gardener-{n}"):   # `gardener status` prints the short name
@@ -139,7 +154,7 @@ def main(argv: list[str]) -> None:
         sub.add_parser(c).add_argument("names", nargs="+", type=name)
     a = ap.parse_args(argv)
     asyncio.run({"install": lambda: install(a.vault, a.home, a.rules_note, a.paused), "list": list_all,
-                 "enable": lambda: set_paused(a.names, False), "disable": lambda: set_paused(a.names, True)}[a.cmd]())
+                 "run": lambda: trigger(a.names), "enable": lambda: set_paused(a.names, False), "disable": lambda: set_paused(a.names, True)}[a.cmd]())
 
 
 if __name__ == "__main__":
