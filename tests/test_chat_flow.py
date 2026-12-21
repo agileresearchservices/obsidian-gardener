@@ -239,3 +239,30 @@ async def test_cancelling_a_turn_stops_the_loop(home):
                 break
             await __import__("asyncio").sleep(0.05)
         assert len(model.sent) <= 2
+
+
+def server(kind, **fields):
+    """A block Anthropic's own tools return (a web search and its result), with the model_dump a real SDK block has."""
+    d = {"type": kind, **fields}
+    return NS(type=kind, model_dump=lambda exclude_none=True: d, **fields)
+
+
+async def test_the_web_is_offered_only_on_an_explicit_yes_and_its_blocks_are_replayed(home):
+    search = server("server_tool_use", id="srvtoolu_1", name="web_search", input={"query": "temporal community discord"})
+    found = server("web_search_tool_result", tool_use_id="srvtoolu_1", content=[{"type": "web_search_result", "url": "https://x.example", "encrypted_content": "abc"}])
+    off = Script(reply(text("I only have your notes.")))
+    async with chatting(home, off) as (h, inp, env):
+        await say(h, "find the discord")
+        assert not any(t.get("name", "").startswith("web_") for t in off.sent[0]["tools"]) and "web_search" not in off.sent[0]["system"]
+    conf = json.loads((home / "config.json").read_text())
+    (home / "config.json").write_text(json.dumps({**conf, "web": True}))
+    on = Script(reply(search, found, text("It is on the community page."), stop="pause_turn"), reply(text("Done.")))
+    async with chatting(home, on) as (h, inp, env):
+        s = await say(h, "find the discord")
+        assert [t["name"] for t in on.sent[0]["tools"] if t["name"].startswith("web_")] == ["web_search", "web_fetch"] and "never put note text" in on.sent[0]["system"]
+        kept = chat_store.load(home, inp.convo_id)[1]["content"]
+        assert [b["type"] for b in kept] == ["server_tool_use", "web_search_tool_result", "text"]
+        assert on.sent[1]["messages"][1]["content"][0]["input"] == {"query": "temporal community discord"}      # replayed unchanged on the next call
+        assert s.last_error == "" and len(on.sent) == 2                                                    # pause_turn carried on
+        (home / "config.json").write_text(json.dumps({**conf, "web": True, "claude": False}))
+        assert not __import__("gardener.settings", fromlist=["x"]).web_allowed(home)                       # never without Claude

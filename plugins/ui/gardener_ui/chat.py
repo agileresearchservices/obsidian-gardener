@@ -69,24 +69,26 @@ class Chat:
                 pending.append({"id": p.id, "op": p.op, "path": p.path, "digest": p.digest, "diff": data.get("diff", ""), "memory": bool(data.get("memory"))})
         except Exception:  # noqa: BLE001 - not running (idle timeout), or Temporal is down: the transcript still shows
             pass
-        shown, read, searched = [], [], []
+        shown, read, searched, web = [], [], [], []
         for m in chat_store.load(self.home, convo):
             c = m["content"]
             if isinstance(c, str):
                 shown.append({"role": "gardener" if c.startswith("[Gardener]") else m["role"], "text": c})
                 if not c.startswith("[Gardener]"):
-                    read, searched = [], []              # the context panel shows the latest turn
+                    read, searched, web = [], [], []     # the context panel shows the latest turn
             elif m["role"] == "assistant":
                 shown.append({"role": "assistant", "text": "".join(b.get("text", "") for b in c if b.get("type") == "text"),
-                              "tools": [b["name"] for b in c if b.get("type") == "tool_use"]})
+                              "tools": [b["name"] for b in c if b.get("type") in ("tool_use", "server_tool_use")]})
                 for b in c:
+                    if b.get("type") == "server_tool_use" and isinstance(b.get("input"), dict):
+                        web.append(str(b["input"].get("query") or b["input"].get("url") or "")[:200])
                     if b.get("type") == "tool_use" and isinstance(b.get("input"), dict):
                         if b["name"] == "read_note" and b["input"].get("path"):
                             read.append(str(b["input"]["path"]))
                         elif b["name"] == "search_notes":
                             searched.append(str(b["input"].get("query", "")))
         return {"id": convo, "messages": shown, "state": state, "pending": pending, "temporal_url": f"{TEMPORAL_UI}/namespaces/default/workflows/{convo}",
-                "context": {"read": read[-12:], "searched": searched[-8:]}}
+                "context": {"read": read[-12:], "searched": searched[-8:], "web": [w for w in web if w][-8:]}}
 
     def send(self, convo: str, text: str) -> dict:
         from gardener.chat_flow import ChatWorkflow, SendMessage
@@ -220,7 +222,8 @@ ok.onclick=()=>go(true);no.onclick=()=>go(false);c.append(ok,' ',no);cards.appen
 const s=j.state;busy=!!s&&s.status==='thinking';$('meta').textContent=s?(busy?'thinking… ':'')+'tokens '+s.tokens_used+'/'+s.token_budget:'';
 $('banner').textContent=s&&s.last_error?'Stopped: '+s.last_error:'';
 const ctx=$('ctx');ctx.replaceChildren();const cx=j.context;
-if(cx.read.length||cx.searched.length){if(cx.searched.length)ctx.append(el('div','','searched: '+cx.searched.join(' · ')));for(const p of cx.read)ctx.append(el('div','','read '+p));ctx.append(el('div','','These were sent to Claude.'))}else ctx.textContent='Nothing read yet.';
+if(cx.web.length)ctx.append(el('div','bad','sent to the web: '+cx.web.join(' · ')));
+if(cx.read.length||cx.searched.length){if(cx.searched.length)ctx.append(el('div','','searched: '+cx.searched.join(' · ')));for(const p of cx.read)ctx.append(el('div','','read '+p));ctx.append(el('div','','These were sent to Claude.'))}else if(!cx.web.length)ctx.textContent='Nothing read yet.';
 const t=$('tmp');t.replaceChildren();const a=el('a','','Open this conversation in Temporal ↗');a.href=j.temporal_url;a.target='_blank';a.rel='noopener';t.append(a);
 if(s)for(const x of s.timeline.slice(-10))t.append(el('div','',x))}
 $('new').onclick=async()=>{try{open((await api('/api/chat/conversations',{})).id)}catch(e){$('banner').textContent=e.message}};

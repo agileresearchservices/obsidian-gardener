@@ -18,6 +18,9 @@ Claude jobs only when Claude is turned on and the credential works; `--paused` e
 - Claude is on unless you say no. `gardener setup` asks (Enter means yes) and records the answer in `config.json`; a missing key means on, and
   a config that cannot be read counts as off. It only works once you have signed in or given an API key. To turn it off, answer no in setup
   or set `"claude": false`.
+- **Web research is a separate yes.** Only with `"web": true` (setup asks; the default is no, and it needs Claude on) can the chat search the web and read pages, using Anthropic's
+  own search and fetch tools (Gardener fetches nothing itself). What it searches for and the page addresses leave this computer; the model is told never to put note text or private names in them,
+  and the Chat page lists everything sent to the web, but that is a request to a model, not a guarantee. Pages it reads are untrusted data and can never approve a change.
 - **With Claude on, any note can be sent to the Anthropic API.** `links` and `propagate` send titles, tags and excerpts of the notes
   involved, and imported meetings are filed with it. There are no private folders: no setting keeps a folder, or a single note, out.
   `## Never move` in `Folder Rules.md` only stops filing. The only control is turning Claude on or off (`gardener setup`). If a note must

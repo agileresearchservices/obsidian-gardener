@@ -13,7 +13,7 @@ from . import paths, plugins, preflight, record, schedule, service
 from .llm import DEFAULT_MODEL
 from .models import DriftConfig
 from .rawio import write_atomic
-from .settings import claude_allowed
+from .settings import claude_allowed, web_allowed
 from .snapshot import vault_lock
 
 EMBED_MODEL = "nomic-embed-text"
@@ -489,6 +489,10 @@ def _claude(ask: Ask, first: bool = False) -> tuple[bool, bool]:
     _update(claude=True)
     if not before:
         print("  Claude is on")
+    web = web_allowed(paths.home())
+    if (said := ask.yes("Let the chat search the web and read pages when you ask it to? (what it searches for and the page addresses go to "
+                        "Anthropic's web search; it is told never to include your notes)", web)) != web:
+        _update(web=said)                      # a missing key means no: nothing is written unless the answer changes
     return before, True
 
 

@@ -247,6 +247,8 @@ class ChatWorkflow:
                                                        start_to_close_timeout=timedelta(minutes=3), retry_policy=STEP_RETRY)
                 self.tokens_used += step.tokens
                 self._log(f"model call {n + 1}: {step.stop_reason}, {len(step.tool_calls)} tool request(s)")
+                if step.stop_reason == "pause_turn":      # Anthropic's own tools (web) ran long: ask again, the transcript carries on from there
+                    continue
                 if step.stop_reason != "tool_use" or not step.tool_calls:
                     break
                 allow = calls + len(step.tool_calls) <= inp.max_tool_calls and self.tokens_used < inp.token_budget
