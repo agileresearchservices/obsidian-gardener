@@ -138,7 +138,9 @@ class Chat:
 PAGE_BODY = """<div class=chat><aside><button id=new>New chat</button><ul id=list></ul></aside>
 <section><div id=banner class=bad></div><div id=log></div><div id=cards></div>
 <form id=form><textarea id=text rows=3 maxlength=8000 placeholder="Ask about your notes, or tell me what to change (Cmd-Enter sends)"></textarea>
-<div><button id=send>Send</button> <button id=stop type=button class=ghost>Stop</button> <span id=meta class="muted small"></span></div></form></section>
+<div><button id=send>Send</button> <button id=stop type=button class=ghost>Stop</button> <button id=talk type=button class=ghost hidden>Talk</button>
+<label class="small muted" id=speakl hidden><input type=checkbox id=speak> Speak replies</label> <span id=meta class="muted small"></span></div>
+<div id=voice class="muted small" hidden>Talk types what you say into the box; you press Send. It uses your browser's speech recognition: Chrome sends the audio to Google, Safari can keep it on this computer. Speak replies uses voices on this computer; nothing is sent anywhere.</div></form></section>
 <aside class=ctx><h4>Context</h4><div id=ctx class="small muted">Nothing read yet.</div><h4>Temporal</h4><div id=tmp class="small muted"></div></aside></div>"""
 
 CSS = """
@@ -152,7 +154,7 @@ button.ghost{background:transparent;color:var(--accent)}.ctx h4{margin:12px 0 4p
 .ctx div{overflow-wrap:anywhere}@media (max-width:900px){.chat{grid-template-columns:1fr;height:auto}}
 """
 
-JS = r"""(()=>{const tok=document.querySelector('meta[name=chat-token]').content;let cur=null,busy=false,live=null,ctl=null,retry=0;
+JS = r"""(()=>{const tok=document.querySelector('meta[name=chat-token]').content;let cur=null,busy=false,live=null,ctl=null,retry=0,said='';
 const $=id=>document.getElementById(id);
 async function api(path,body){const o={headers:{'X-Chat-Token':tok}};if(body!==undefined){o.method='POST';o.headers['Content-Type']='application/json';o.body=JSON.stringify(body)}
 const r=await fetch(path,o);const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
@@ -165,8 +167,16 @@ try{const r=await fetch('/api/chat/conversations/'+id+'/stream',{headers:{'X-Cha
 for(;;){const {done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
 while((i=buf.indexOf('\n\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+2);if(!line.startsWith('data: '))continue;retry=0;const e=JSON.parse(line.slice(6));onEvent(e)}}}catch(x){}
 if(cur===id)setTimeout(()=>{if(cur===id&&!document.hidden)stream()},retry=Math.min(30000,(retry||3000)*2))}
-function onEvent(e){if(e.k==='text'){if(!live){live=el('div','m assistant');$('log').append(live)}live.textContent+=e.t;$('log').scrollTop=$('log').scrollHeight}
-else{live=null;refresh()}}
+function onEvent(e){if(e.k==='text'){if(!live){live=el('div','m assistant');$('log').append(live)}live.textContent+=e.t;said+=e.t;$('log').scrollTop=$('log').scrollHeight}
+else{if(e.k==='status'&&e.t==='idle'){if(said)say(said);said=''}if(e.t==='retrying')said='';live=null;refresh()}}
+/* voice: both off until the person turns them on; only the model's reply text is ever spoken (never approvals, notes or tool output), and nothing is sent without Send */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition,TTS=window.speechSynthesis;let rec=null;
+function say(t){if(!TTS||!$('speak').checked)return;TTS.cancel();TTS.speak(new SpeechSynthesisUtterance(t.slice(0,4000)))}
+if(TTS){$('speakl').hidden=false;$('voice').hidden=false;$('speak').checked=localStorage.getItem('gardener-speak')==='1';
+$('speak').onchange=()=>{localStorage.setItem('gardener-speak',$('speak').checked?'1':'0');if(!$('speak').checked)TTS.cancel()}}
+if(SR){$('talk').hidden=false;$('voice').hidden=false;$('talk').onclick=()=>{if(rec){rec.stop();return}if(TTS)TTS.cancel();rec=new SR();rec.interimResults=false;rec.continuous=true;
+rec.onresult=ev=>{let t='';for(let i=ev.resultIndex;i<ev.results.length;i++)if(ev.results[i].isFinal)t+=ev.results[i][0].transcript;if(t){const a=$('text');a.value=(a.value?a.value+' ':'')+t.trim()}};
+rec.onend=()=>{rec=null;$('talk').textContent='Talk'};rec.onerror=ev=>{$('banner').textContent='Speech recognition: '+ev.error};$('talk').textContent='Stop talking';rec.start()}}
 async function refresh(){if(!cur)return;let j;try{j=await api('/api/chat/conversations/'+cur)}catch(e){$('banner').textContent=e.message;return}
 const log=$('log');log.replaceChildren();
 for(const m of j.messages){if(!m.text&&!(m.tools&&m.tools.length))continue;const d=el('div','m '+m.role,m.text);
@@ -184,7 +194,7 @@ const t=$('tmp');t.replaceChildren();const a=el('a','','Open this conversation i
 if(s)for(const x of s.timeline.slice(-10))t.append(el('div','',x))}
 $('new').onclick=async()=>{try{open((await api('/api/chat/conversations',{})).id)}catch(e){$('banner').textContent=e.message}};
 $('form').onsubmit=async e=>{e.preventDefault();const t=$('text').value.trim();if(!t)return;if(!cur){try{open((await api('/api/chat/conversations',{})).id)}catch(x){$('banner').textContent=x.message;return}}
-$('text').value='';try{await api('/api/chat/conversations/'+cur+'/messages',{text:t});$('banner').textContent=''}catch(x){$('banner').textContent=x.message}refresh();list()};
-$('stop').onclick=()=>cur&&api('/api/chat/conversations/'+cur+'/cancel',{}).then(refresh);
+$('text').value='';if(TTS)TTS.cancel();said='';try{await api('/api/chat/conversations/'+cur+'/messages',{text:t});$('banner').textContent=''}catch(x){$('banner').textContent=x.message}refresh();list()};
+$('stop').onclick=()=>{if(TTS)TTS.cancel();return cur&&api('/api/chat/conversations/'+cur+'/cancel',{}).then(refresh)};
 $('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey))$('form').requestSubmit()});
 list();setInterval(()=>{if(cur&&!document.hidden)refresh()},5000)})();"""

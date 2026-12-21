@@ -52,6 +52,10 @@ serves holds; writes need the page's own Origin and a JSON body; replies never u
 A program running as you can still read the page and so the token: what it could then do is ask for a change, which is written only after the
 person approves its exact diff on this page, and which `gardener undo` reverses.
 
+Voice in the chat is off until you turn it on. Talk uses your browser's speech recognition and only fills the text box (you press Send): in Chrome the audio goes
+to Google, in Safari it can stay on this computer; Gardener never receives audio. Speak replies reads the model's reply text with voices on this computer. Approvals, notes
+and tool output are never spoken, and nothing is approved by voice.
+
 The chat also spends money and keeps text. Each conversation has a token budget (400,000, kept in the transcript so waiting does not reset it), a turn is
 limited in model and tool calls, and `gardener stop` cancels running chat turns. Transcripts (`~/.gardener/chat/<id>.jsonl`) and the proposals beside them
 (`<id>.proposals/`, with full diffs, so a deleted note's whole text) are plain files readable only by you and are kept until you delete them; delete a
