@@ -37,6 +37,11 @@ JOBS = {"gardener-frontmatter": "add missing properties to notes (daily)", "gard
         "gardener-propagate": "add updates from new notes to older ones (every 30 minutes, uses Claude)"}
 EXTRAS = {"watcher": ("tidy new notes at once", "Tidy a new note within minutes of saving it, not just once a day?", True),   # name, question,
           "keepawake": ("keep the Mac awake", "Stop your Mac sleeping while it is plugged in, so jobs run on time?", True)}  # first-run default
+def _extras() -> dict:
+    """The optional services this computer can run (keeping a Mac awake means nothing on Linux)."""
+    return {n: v for n, v in EXTRAS.items() if n != "keepawake" or sys.platform == "darwin"}
+
+
 BREW = {"temporal": "the Temporal CLI", "ollama": "Ollama", "anthropics/tap/ant": "the Claude sign-in tool `ant`"}
 CLAUDE_TEXT = ("Claude is Anthropic's AI. Gardener uses it to link related notes, to add updates from new notes to older ones, and to\n"
                "file your meetings. This means any note in your vault may be sent to Anthropic, and you pay for what is used.\n"
@@ -258,7 +263,7 @@ def remove_plugin(name: str) -> None:
     info = CATALOGUE[name]
     if info.get("logout") and name in plugins.installed():
         _run([sys.executable, "-m", "gardener.cli", *info["logout"]])
-    if sys.platform == "darwin" and (running := [s for s in info["services"] if s in service.managed()]):
+    if service.supported() and (running := [s for s in info["services"] if s in service.managed()]):
         service.uninstall(running, quiet=True)
     if name in plugins.configured():
         plugins.set_enabled(name, False)
@@ -501,13 +506,13 @@ def _claude(ask: Ask, first: bool = False) -> tuple[bool, bool]:
 
 
 def _services(ask: Ask, vault: Path, first: bool, questions: bool = True) -> None:
-    if sys.platform != "darwin":
-        print("Background services are macOS only. Run `gardener up` under your own service manager, then run setup again\n"
+    if not service.supported():
+        print("Background services need macOS or Linux with systemd. Run `gardener up` under your own service manager, then run setup again\n"
               "to schedule the jobs.")
         return
     managed = service.managed()
     wanted = ["temporal", "worker", *(s for n in sorted(_plugins_on()) for s in CATALOGUE[n]["services"])]
-    for name, (_, question, first_default) in EXTRAS.items():
+    for name, (_, question, first_default) in _extras().items():
         current = name in managed
         if ask.yes(question, first_default if first else current) if questions else current:
             wanted.append(name)
@@ -516,7 +521,7 @@ def _services(ask: Ask, vault: Path, first: bool, questions: bool = True) -> Non
                 service.uninstall([name], quiet=True)
     if not shutil.which("temporal") and not (shutil.which("brew") and ask.yes("The Temporal CLI is missing. Install it with Homebrew?")
                                              and _brew("temporal")):
-        raise Stop("install the Temporal CLI (`brew install temporal`), then run setup again")
+        raise Stop("install the Temporal CLI (" + ("`brew install temporal`" if sys.platform == "darwin" else "https://docs.temporal.io/cli/setup-cli, or run install.sh") + "), then run setup again")
     if "temporal" not in managed and _listening(7233):
         print("  a Temporal server is running on port 7233: Gardener leaves it alone and runs its own")
     print("  starting...", flush=True)
@@ -602,7 +607,7 @@ def _repair(conf: dict) -> bool:
             print(f"The {n} plugin is older than this Gardener (reinstalling Gardener keeps plugins as they were): installing it again")
             add_plugin(n, again=True)
             did = True
-    if sys.platform != "darwin":
+    if not service.supported():
         return did
     managed = service.managed()
     known = [n for n in managed if n in ("temporal", "worker", "watcher", "keepawake", "ollama", *plugins.services(every=True))]
@@ -628,9 +633,9 @@ def _menu(ask: Ask, vault: Path) -> int:
     if states is not None:
         mine = [states[n] for n in schedule.PLANS if n in states]
         jobs = f"{mine.count(False)} on, {mine.count(True)} off" if mine else "none scheduled"
-    managed = service.managed() if sys.platform == "darwin" else []
-    background = (", ".join(f"{label}: {'on' if n in managed else 'off'}" for n, (label, _, _) in EXTRAS.items())
-                  if sys.platform == "darwin" else "macOS only")
+    managed = service.managed() if service.supported() else []
+    background = (", ".join(f"{label}: {'on' if n in managed else 'off'}" for n, (label, _, _) in _extras().items())
+                  if service.supported() else "not available here")
     print(f"\nGardener is set up for {vault}\n")
     items = [("Add-ons", plug), ("Claude", "on" if claude_allowed(paths.home()) else "off"), ("Jobs", jobs),
              ("Background options", background), ("Go through everything", "")]
@@ -769,7 +774,7 @@ def repair() -> int:
     _repair(conf)
     if _states():
         _schedule(Path(conf["vault"]).expanduser())
-    if sys.platform != "darwin":
+    if not service.supported():
         return 0
     managed = [n for n in service.managed() if n in plugins.services(every=True) or n in ("temporal", "worker", "watcher")]
     return int(bool(service.changed(managed, paths.home(), conf["vault"], service.installed_rules_note())))
@@ -890,7 +895,7 @@ def uninstall(argv: list[str]) -> int:
     _own_server()
     ask = Ask()
     home, vault, backups = paths.home(), paths.vault_default() or "", Path.home() / "gardener-backups"
-    services = service.managed() if sys.platform == "darwin" else []
+    services = service.managed() if service.supported() else []
     problem = data_problem(home, vault, backups) if home.exists() else ""
     notes = [] if problem else imported_notes(home, vault)
     recorded = record.read()

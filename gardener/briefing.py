@@ -7,13 +7,14 @@ It never speaks aloud by itself. It uses Claude (a few cents a day), so it does 
 
 Changing this workflow while it runs needs `workflow.patched`."""
 from __future__ import annotations
-import asyncio, subprocess, sys, uuid
+import asyncio, uuid
 from dataclasses import dataclass
 from datetime import timedelta
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy
 
 with workflow.unsafe.imports_passed_through():
+    from . import notify as notify_
     from .settings import claude_allowed
     from .workflows import SLOW_QUEUE
 
@@ -32,9 +33,7 @@ class BriefingInput:
 
 
 def notify(text: str) -> None:
-    if sys.platform == "darwin":
-        subprocess.run(["osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Gardener"', "-e", "end run", text],
-                       capture_output=True, timeout=10, check=False)
+    notify_.send("Gardener", text)
 
 
 @activity.defn

@@ -44,8 +44,9 @@ def test_llm_flag_needs_no_model_name():
     assert make_parser().parse_args(["links", "--vault", "/v"]).llm == ""
 
 
-def test_services_are_macos_only(monkeypatch, capsys):
+def test_services_need_launchd_or_systemd(monkeypatch, capsys):
     monkeypatch.setattr(service.sys, "platform", "linux")
+    monkeypatch.setattr(service.shutil, "which", lambda n: None)          # a Linux without systemd
     assert service.main(["install"]) == 2
     assert "gardener up" in capsys.readouterr().err
 

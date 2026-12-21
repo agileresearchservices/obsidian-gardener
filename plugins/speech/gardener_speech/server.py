@@ -4,14 +4,23 @@ Standard library plus Kokoro (and numpy), run by `launch.py` under Python 3.12. 
 header is this computer's, and keeps nothing: the text is spoken and forgotten. The Gardener page's server is its only client.
 
 The model files (about 350 MB) are the ones the audio-overview project downloads; they are used from there if present, otherwise fetched
-once into the same folder and checked against fixed SHA-256 hashes (a file that does not match is discarded)."""
+once into this add-on's own cache folder (`~/Library/Caches/gardener/speech`, or `~/.cache/gardener/speech` on Linux) and checked against fixed SHA-256 hashes (a file that does not match is discarded)."""
 from __future__ import annotations
 import hashlib, io, json, os, re, struct, sys, threading, urllib.request, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PORT = 8767
-MODEL_DIR = Path(os.environ.get("AUDIO_OVERVIEW_MODEL_DIR") or Path.home() / "Library/Caches/audio-overview/models")
+def model_dir() -> Path:
+    """AUDIO_OVERVIEW_MODEL_DIR if set; else the audio-overview project's folder if it already has the models; else this add-on's own cache."""
+    if os.environ.get("AUDIO_OVERVIEW_MODEL_DIR"):
+        return Path(os.environ["AUDIO_OVERVIEW_MODEL_DIR"])
+    cache = Path.home() / "Library/Caches" if sys.platform == "darwin" else Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    other = cache / "audio-overview/models"
+    return other if (other / "kokoro-v1.0.onnx").exists() else cache / "gardener/speech"
+
+
+MODEL_DIR = model_dir()
 RELEASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
 MODEL_FILES = {   # name -> (sha256, size)
     "kokoro-v1.0.onnx": ("7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5", 325_532_387),

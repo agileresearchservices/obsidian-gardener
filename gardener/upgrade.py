@@ -77,9 +77,9 @@ def _install(version: str) -> bool:
 
 def _stop_writers() -> None:
     """Stop the services that change the vault, between two writes. `setup --repair` starts them again."""
-    if sys.platform != "darwin":
-        return
     from . import service
+    if not service.supported():
+        return
     from .snapshot import vault_lock
     if writers := [s for s in service.managed() if s in service.WRITERS]:
         with vault_lock(str(paths.home() / "snapshots.git"),
@@ -124,7 +124,8 @@ def upgrade(version: str) -> int:
         return 1
     print(f"\nUpgraded to {version}.")
     if set_up:
-        if sys.platform != "darwin":
+        from . import service
+        if not service.supported():
             print("Restart `gardener up` (or your service manager), so that the worker runs the new version.")
         _gardener("doctor")
     return 0

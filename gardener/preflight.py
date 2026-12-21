@@ -102,10 +102,10 @@ def check_plugins(home: str) -> list[Check]:
 
 
 def check_services() -> list[Check]:
-    """Installed background services that cannot run (macOS)."""
-    if sys.platform != "darwin":
-        return []
+    """Installed background services that cannot run (macOS launchd, Linux systemd)."""
     from . import service
+    if not service.supported():
+        return []
     return [Check(f"service:{n}", FAIL, why) for n, why in service.problems().items()]
 
 

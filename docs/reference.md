@@ -198,10 +198,11 @@ The search index covers every note except `.obsidian`, `.git` and `.trash` (arch
 Deploying workflow code changes: pause the schedules, wait until nothing is running, restart the worker, unpause.
 
 ## Running unattended
-- **Services (macOS launchd):** `gardener setup` installs them. By hand: `gardener service plist` previews, `install` writes
-  `~/Library/LaunchAgents/com.gardener.*.plist` for Temporal (ports 7234 and 8234, 127.0.0.1 only), the worker and the services of
-  plugins that are on; they start at login and restart on crash, logs in `~/.gardener/logs/`. The rest is opt-in: `--only ollama`,
-  `keepawake`, `watcher`. Stop copies started by hand first. `status` / `uninstall` manage them.
+- **Services (macOS launchd, Linux systemd):** `gardener setup` installs them. By hand: `gardener service plist` previews, `install` writes
+  `~/Library/LaunchAgents/com.gardener.*.plist` (Linux: `~/.config/systemd/user/gardener-*.service`, started with `systemctl --user`; run
+  `loginctl enable-linger $USER` once to keep them running after logout) for Temporal (ports 7234 and 8234, 127.0.0.1 only), the worker and the services of
+  plugins that are on; they start at login and restart on crash, logs in `~/.gardener/logs/`. The rest is opt-in: `--only watcher` (macOS also `ollama`,
+  `keepawake`). Stop copies started by hand first. `status` / `uninstall` manage them.
 - **Ollama:** the `ollama` service runs `ollama serve`, so embeddings survive a reboot (stop a hand-started `ollama serve`, or quit the Ollama
   app, first: both use port 11434). If embedding fails during a run, notes are indexed without vectors, retried next run, and `gardener status`
   reports it.

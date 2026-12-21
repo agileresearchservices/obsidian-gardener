@@ -7,7 +7,7 @@ notification and the note in the chat do not call Claude. A reminder writes noth
 
 Changing this workflow while reminders wait needs `workflow.patched`."""
 from __future__ import annotations
-import asyncio, hashlib, subprocess, sys
+import asyncio, hashlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from temporalio import activity, workflow
@@ -17,7 +17,7 @@ from temporalio.exceptions import CancelledError
 from temporalio.service import RPCError
 
 with workflow.unsafe.imports_passed_through():
-    from . import chat_store
+    from . import chat_store, notify as notify_
     from .activities import offload
     from .workflows import SLOW_QUEUE
 
@@ -37,10 +37,8 @@ class ReminderInput:
 
 
 def notify(text: str) -> None:
-    """A macOS notification (best effort: the chat note is the record). The text is an argument, never part of the script."""
-    if sys.platform == "darwin":
-        subprocess.run(["osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Gardener reminder"', "-e", "end run", text[:MAX_TEXT]],
-                       capture_output=True, timeout=10, check=False)
+    """A desktop notification (best effort: the chat note is the record)."""
+    notify_.send("Gardener reminder", text[:MAX_TEXT])
 
 
 @activity.defn
