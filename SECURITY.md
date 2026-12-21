@@ -61,6 +61,8 @@ Voice in the chat is off until you turn it on. Talk uses your browser's speech r
 to Google, in Safari it can stay on this computer; Gardener never receives audio. Speak replies reads the model's reply text, with the `speech` add-on's Kokoro voice if it is running and otherwise the browser's voices on this computer. Approvals, notes
 and tool output are never spoken, and nothing is approved by voice.
 
+Reminders set in the chat are Temporal workflows of their own (up to 20 waiting, 30 days ahead): Temporal keeps their short text, time and conversation id, they write nothing to the vault, and when one is due Gardener shows a macOS notification and leaves a note in the chat; neither calls Claude. `gardener stop` does not cancel them; ask the chat to cancel one, or cancel it in the Temporal UI.
+
 The chat also spends money and keeps text. Each conversation has a token budget (400,000, kept in the transcript so waiting does not reset it), a turn is
 limited in model and tool calls, and `gardener stop` cancels running chat turns. Transcripts (`~/.gardener/chat/<id>.jsonl`) and the proposals beside them
 (`<id>.proposals/`, with full diffs, so a deleted note's whole text) are plain files readable only by you and are kept until you delete them; delete a

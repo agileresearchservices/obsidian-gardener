@@ -6,12 +6,13 @@ tools (propose_create_note, propose_replace_note, propose_delete_note, save_memo
 person to approve (`userwrite`)."""
 from __future__ import annotations
 import asyncio, hashlib, json, logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from temporalio import activity
 from . import chat_store
-from .activities import heartbeat, offload
+from . import reminder_flow
+from .activities import _LOOP, heartbeat, offload
 from .llm import ClaudeNotEnabled, new_client
 from .memory import MemoryError, build_memory_note
 from .settings import claude_allowed, load_settings, web_allowed
@@ -22,6 +23,8 @@ log = logging.getLogger(__name__)
 DEFAULT_CHAT_MODEL = "claude-sonnet-5-5"
 MAX_RESULT_CHARS = 20_000   # of one tool result put in the transcript
 READ_TOOLS = ("search_notes", "read_note", "list_tags", "backlinks")
+REMINDER_NOTE = """
+- Reminders: set_reminder(at, text) rings a notification and leaves a note in this chat at that time; use it when the person asks to be reminded. `at` is local time like 2026-12-22T09:00 (work it out from the current time below); the text is short and plain. list_reminders and cancel_reminder manage them. Say the time you set."""
 
 SYSTEM = """You are the assistant inside Gardener, a tool that keeps a person's Obsidian vault tidy. You help them think, recall and keep their notes.
 
@@ -55,6 +58,11 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {"path": {"type": "string"}, "text": {"type": "string"}}, "required": ["path", "text"]}},
     {"name": "propose_delete_note", "description": "Propose deleting a note (it goes to the vault's trash). Needs the person's approval.",
      "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
+    {"name": "set_reminder", "description": "Remind the person at a local date and time (up to 30 days ahead): a notification, and a note in this chat. Not a change to the vault.",
+     "input_schema": {"type": "object", "properties": {"at": {"type": "string", "description": "e.g. 2026-12-22T09:00"}, "text": {"type": "string"}}, "required": ["at", "text"]}},
+    {"name": "list_reminders", "description": "The reminders still waiting in this conversation.", "input_schema": {"type": "object", "properties": {}}},
+    {"name": "cancel_reminder", "description": "Cancel a waiting reminder by the id list_reminders or set_reminder gave.",
+     "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
     {"name": "save_memory", "description": "Propose remembering one short fact about the person. kind: preference, fact, decision, person or project.",
      "input_schema": {"type": "object", "properties": {"kind": {"type": "string"}, "title": {"type": "string"}, "text": {"type": "string"}}, "required": ["kind", "title", "text"]}},
 ]
@@ -129,7 +137,7 @@ async def chat_step_activity(home: str, convo: str, model: str, key: str = "") -
     if done:                              # a retry after the reply was already saved: do not ask (or pay) twice
         calls = [ToolCall(b["id"], b["name"]) for b in done["content"] if b.get("type") == "tool_use"]
         return StepResult(done.get("stop_reason", "end_turn"), calls, 0)
-    params = dict(model=model or DEFAULT_CHAT_MODEL, max_tokens=4000, system=SYSTEM + (WEB_NOTE if web else ""), tools=TOOLS + (WEB_TOOLS if web else []),
+    params = dict(model=model or DEFAULT_CHAT_MODEL, max_tokens=4000, system=SYSTEM + REMINDER_NOTE + (WEB_NOTE if web else "") + f"\nCurrent local time: {datetime.now().astimezone():%A %Y-%m-%d %H:%M %Z}.", tools=TOOLS + (WEB_TOOLS if web else []),
                   output_config={"effort": "medium"}, messages=chat_store.for_model(messages))
     loop = asyncio.get_running_loop()
     stream = WorkflowStreamClient.from_within_activity(batch_interval=timedelta(milliseconds=250))
@@ -190,6 +198,12 @@ def _run_tool(home: str, convo: str, vault: Vault, vault_path: str, call: ToolCa
         return json.dumps(vault.list_tags(str(args.get("prefix", "")))), None
     if name == "backlinks":
         return json.dumps(vault.backlinks(str(args.get("path", "")))), None
+    if name in ("set_reminder", "list_reminders", "cancel_reminder"):
+        client, loop = activity.client(), _LOOP.get()      # the reminder is a workflow of its own (it must outlive this conversation's workflow)
+        coro = {"set_reminder": lambda: reminder_flow.start(client, home, convo, call.id, str(args.get("at", "")), str(args.get("text", ""))),
+                "list_reminders": lambda: reminder_flow.listing(client, convo),
+                "cancel_reminder": lambda: reminder_flow.cancel(client, convo, str(args.get("id", "")))}[name]()
+        return asyncio.run_coroutine_threadsafe(coro, loop).result(30), None
     if name == "save_memory":
         provenance = "untrusted" if _read_since_the_person_spoke(messages) else "user"
         path, text = build_memory_note(str(args.get("kind", "")), str(args.get("title", "")), str(args.get("text", "")), "chat", provenance)
