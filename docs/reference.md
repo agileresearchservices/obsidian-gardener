@@ -77,6 +77,14 @@ meaning-only hit the start of the passage that matched. `--json` also has `passa
 meaning. Passages are stored in the index (a table filled from the notes already indexed the first time a writer opens an older index, no
 re-embedding); a read-only opener of an older index still searches, with no passages.
 
+**Ranking signals and `gardener eval`.** Each note also stores a date (frontmatter `updated`, `date` or `created`, else the file's modification
+time) and its links. `search.Weights` (built into `gardener/query.py`, not settings) can lift recent notes (`recency`, halving every
+`half_life_days`) and notes linked to or from the best few hits (`link`); both are 0 (off) until an evaluation shows they help. `gardener eval`
+scores search against questions you keep in `~/.gardener/eval/queries.jsonl` (one JSON object per line: `id`, `query`, `expected` paths,
+`status` `proposed` or `confirmed`, optional `tags`, `folder`): recall@5, recall@10, MRR and nDCG@10 on a private copy of the index, with a quarter of
+the questions held out. `--sweep` tries the weights on the rest and reports the held-out quarter; `--include-proposed` also counts rows you have
+not confirmed. It never changes the index or the vault and prints no note text. Keep that file out of the repository: it is about your notes.
+
 **Tags and relatedness.** Link candidates get a boost of up to 0.15 for shared tags, weighted by rarity (a tag on every note counts for
 nothing, two notes sharing a rare tag score high), shown as `tags` in a link proposal's reason. It is a boost on top of the other signals,
 so notes without tags score exactly as before. Tagging more notes (the `tags` job) therefore also improves link suggestions.

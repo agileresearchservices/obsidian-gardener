@@ -4,7 +4,7 @@ Hybrid: BM25 (FTS5) and, when Ollama is reachable and the index holds vectors, n
 reciprocal-rank fusion. If the query cannot be embedded it falls back to keyword-only and says so on stderr.
 """
 from __future__ import annotations
-import argparse, json, re, sys
+import argparse, json, re, sys, time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from .frontmatter import normalize_tag
@@ -12,6 +12,20 @@ from .sqlite_index import SqliteIndex, _fts_quote, ollama_embedder
 from .paths import HOME
 
 RRF_K = 60
+LINK_TOP = 5   # how many of the best fused hits lend their link neighbours a boost
+
+
+@dataclass(frozen=True)
+class Weights:
+    """How much the signals beyond the two searches count. Built-in numbers, tuned with `gardener eval --sweep`, not settings.
+    recency: a note dated today scores (1 + recency) times, halving every `half_life_days`; link: a candidate that links to, or is linked
+    from, one of the best hits scores (1 + link) times. 0 turns a signal off."""
+    recency: float = 0.0
+    link: float = 0.0
+    half_life_days: float = 180.0
+
+
+DEFAULT_WEIGHTS = Weights()
 STOPWORDS = frozenset("""a about above after again all also am an and any are as at be because been before being below between both but
 by can could did do does doing down during each few for from further had has have having he her here hers him his how i if in into
 is it its me more most my no nor not of off on once only or other our out over own same she should so some such than that the their
@@ -103,10 +117,29 @@ def browse(index: SqliteIndex, tags: list[str] = (), folder: str = "") -> list[H
             if (tagged is None or p in tagged) and (in_folder is None or p in in_folder)]
 
 
+def _linked_to_top(index: SqliteIndex, ranked: list[str]) -> set[str]:
+    """Candidates that link to one of the best LINK_TOP candidates, or that one of them links to (never because of a link to itself)."""
+    stem = lambda p: p.rsplit("/", 1)[-1].removesuffix(".md").lower()
+    top = ranked[:LINK_TOP]
+    by_stem: dict[str, list[str]] = {}
+    for p in ranked:
+        by_stem.setdefault(stem(p), []).append(p)
+    out: set[str] = set()
+    for src, dst in index.db.execute("select src, dst from links where src in (select value from json_each(?))", (json.dumps(ranked),)):
+        for target in by_stem.get(dst, ()):
+            if target == src:
+                continue
+            if target in top:
+                out.add(src)       # src links to one of the best
+            if src in top:
+                out.add(target)    # one of the best links to target
+    return out
+
+
 def search(index: SqliteIndex, query: str, limit: int = 10, embed=None, tags: list[str] = (), folder: str = "",
-           marks: tuple[str, str] = ("[", "]")) -> tuple[list[Hit], str]:
+           marks: tuple[str, str] = ("[", "]"), weights: Weights = DEFAULT_WEIGHTS, now: float | None = None) -> tuple[list[Hit], str]:
     """(hits, mode). mode is "hybrid", or "keyword: <why it fell back>". `tags`: only notes carrying all of them;
-    `folder`: only notes in that top-level folder ("." = the vault root)."""
+    `folder`: only notes in that top-level folder ("." = the vault root). `weights`: recency and link signals on top of the fusion."""
     pool = limit * 2
     allowed = tagged_paths(index, list(tags))
     in_folder = folder_paths(index, folder)
@@ -130,7 +163,19 @@ def search(index: SqliteIndex, query: str, limit: int = 10, embed=None, tags: li
         score[p] = score.get(p, 0.0) + 1 / (RRF_K + rank)
         via.setdefault(p, set()).add("semantic")
     snippets, chunk_of = dict(kw), dict(sem)
-    ranked = sorted(score, key=lambda p: -score[p])
+    if weights.link or weights.recency:
+        ranked = sorted(score, key=lambda p: -score[p])
+        top = score[ranked[0]] if ranked else 1.0
+        score = {p: s / top for p, s in score.items()}
+        if weights.link:
+            for p in _linked_to_top(index, ranked):
+                score[p] *= 1 + weights.link
+        if weights.recency:
+            now = time.time() if now is None else now
+            for p, dated in index.dates().items():
+                if p in score and dated > 0:
+                    score[p] *= 1 + weights.recency * 0.5 ** (max(0.0, now - dated) / 86400 / max(weights.half_life_days, 1.0))
+    ranked = sorted(score, key=lambda p: (-score[p], p))
     passages = {p: index.passage_text(chunk_of[p])[:1200] for p in ranked[:limit] if p in chunk_of}
     titles = dict(index.db.execute("select path, title from notes"))
     top = max(score.values(), default=1.0)

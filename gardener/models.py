@@ -14,6 +14,7 @@ class Note:
     frontmatter: dict = field(default_factory=dict)
     size: int = 0
     body: str = ""  # text without frontmatter; filled by scan_vault
+    mtime: float = 0.0  # file modification time (seconds); 0 = unknown. Not part of the content hash
 
 
 @dataclass

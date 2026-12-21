@@ -216,6 +216,7 @@ def demo(argv: list[str]) -> int:
 COMMANDS = {"init": init, "doctor": doctor, "status": lambda argv: asyncio.run(status(argv)), "up": up, "demo": demo, "run": _forward("run"), "history": _forward("history"),
             "undo": _forward("undo"), "stop": _forward("stop"), "schedule": _forward("schedule"), "service": _forward("service"), "watch": _forward("watch"),
             "query": _forward("query"),
+            "eval": _forward("evalset"),
             "setup": _forward("wizard"), "uninstall": lambda argv: _forward("wizard")(["uninstall", *argv]),
             "upgrade": _forward("upgrade"),
             "worker": lambda argv: asyncio.run(__import__("gardener.worker", fromlist=["main"]).main()) or 0}
