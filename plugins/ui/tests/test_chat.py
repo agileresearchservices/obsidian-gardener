@@ -119,6 +119,7 @@ def test_the_page_is_served_with_a_strict_policy_and_no_inline_script(home):
         req = urllib.request.Request(f"http://127.0.0.1:{app.port}/chat", headers={"Host": f"127.0.0.1:{app.port}"})
         csp = urllib.request.urlopen(req).headers["Content-Security-Policy"]
         assert "default-src 'self'" in csp and "unsafe-inline" not in csp and "frame-ancestors 'none'" in csp
+        assert "media-src 'self' blob:" in csp and "id=testv" in page                                 # the voice's audio is a blob: without this the browser silently refuses it
         assert "Chrome sends the audio to Google" in page and "id=speak" in page                   # voice is explained, and both parts start off
         assert "checked" not in page.split("id=speak")[1].split(">")[0] and "requestSubmit" in chat_tab.JS and "fetch" not in chat_tab.JS.split("function say")[1].split("}")[0]
         assert "innerHTML" not in chat_tab.JS                                                       # model text only via textContent
