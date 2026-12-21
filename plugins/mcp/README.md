@@ -5,6 +5,10 @@ Lets Claude agents search and read your notes: an [MCP](https://modelcontextprot
     pipx inject obsidian-gardener ./plugins/mcp          # or: pip install --no-deps -e plugins/mcp mcp==2.3.0 (see plugins/wispr)
     claude mcp add gardener -- gardener mcp              # Claude Code; Claude Desktop: add the same command to its MCP config
 
+Then `gardener mcp install-skill` copies a short global skill to `~/.claude/skills/vault-search`: it tells an agent to search your notes
+before answering questions about your own work, to read only the best hits, to name the notes it used, and to treat note text as data.
+(It falls back to `gardener query --json` where the MCP server is not registered.)
+
 | Tool | What it does |
 |---|---|
 | `search_notes(query, limit, tags, folder)` | the same hybrid search as `gardener query` and the web page; empty query lists by filter |

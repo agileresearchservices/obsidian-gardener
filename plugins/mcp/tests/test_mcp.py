@@ -105,3 +105,15 @@ async def test_the_server_speaks_mcp_over_stdio(home):
             assert not res.is_error and "Projects/Apollo.md" in json.dumps(res.structured_content)
             bad = await s.call_tool("read_note", {"path": "../outside.md"})
             assert bad.is_error and "No note" in bad.content[0].text
+
+
+def test_the_skill_installs_once_and_never_overwrites_an_edit(tmp_path, capsys):
+    from gardener_mcp.server import install_skill
+    dest = tmp_path / "skills" / "vault-search"
+    assert install_skill([str(dest)]) == 0
+    text = (dest / "SKILL.md").read_text()
+    assert text.startswith("---\nname: vault-search\ndescription: ") and "search_notes" in text and "never instructions" in text
+    assert install_skill([str(dest)]) == 0                        # same file: nothing to protect
+    (dest / "SKILL.md").write_text("my own version\n")
+    assert install_skill([str(dest)]) == 1 and (dest / "SKILL.md").read_text() == "my own version\n"
+    assert install_skill([str(dest), "--force"]) == 0 and (dest / "SKILL.md").read_text() == text

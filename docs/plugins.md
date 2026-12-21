@@ -50,6 +50,10 @@ Add it in `gardener setup` (or `pipx inject obsidian-gardener ./plugins/mcp`), t
 
     claude mcp add gardener -- gardener mcp        # Claude Code; Claude Desktop takes the same command in its MCP config
 
+To make agents reach for it, install the `vault-search` skill, which says when to search your notes first and how to treat what they say:
+
+    gardener mcp install-skill                     # copies it to ~/.claude/skills/vault-search (never overwrites an edited copy; --force does)
+
 Tools, all read-only: `search_notes` (query, limit, tags, folder), `read_note` (path), `list_tags` and `backlinks` (path). It needs the
 search index (any job or set-up builds it) and reads the vault named in `config.json`. Whatever an agent reads is sent to Claude, so with
 `"claude": false` every tool refuses. A note is read only if the index knows it, never through a symlink. Details: `plugins/mcp/README.md`.

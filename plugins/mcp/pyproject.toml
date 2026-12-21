@@ -36,3 +36,6 @@ mcp = "gardener_mcp:plugin"
 
 [tool.setuptools]
 packages = ["gardener_mcp"]
+
+[tool.setuptools.package-data]
+gardener_mcp = ["skill/SKILL.md"]

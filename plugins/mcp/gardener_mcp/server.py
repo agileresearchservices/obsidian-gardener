@@ -55,9 +55,32 @@ def build(vault: Vault | None = None) -> MCPServer:
     return server
 
 
+def install_skill(argv: list[str]) -> int:
+    """Copy the `vault-search` skill (when an agent should search the vault first) to ~/.claude/skills. It never overwrites a file
+    you have edited unless you pass --force."""
+    from importlib.resources import files
+    from pathlib import Path
+    force = "--force" in argv
+    rest = [a for a in argv if a != "--force"]
+    target = Path(rest[0]).expanduser() if rest else Path.home() / ".claude" / "skills" / "vault-search"
+    text = files("gardener_mcp").joinpath("skill/SKILL.md").read_text(encoding="utf-8")
+    dest = target / "SKILL.md"
+    if dest.exists() and dest.read_text(encoding="utf-8") != text and not force:
+        print(f"{dest} differs from the one that ships (edited, or from another version): run with --force to replace it")
+        return 1
+    target.mkdir(parents=True, exist_ok=True)
+    dest.write_text(text, encoding="utf-8")
+    print(f"installed {dest}")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if argv and argv[0] in ("-h", "--help"):
-        print("usage: gardener mcp\nServes the vault's search over MCP (stdio). Register: claude mcp add gardener -- gardener mcp")
+        print("usage: gardener mcp                      serve the vault's search over MCP (stdio)\n"
+              "       gardener mcp install-skill [--force] [DIR]   install the vault-search skill for Claude (default ~/.claude/skills/vault-search)\n"
+              "Register the server: claude mcp add gardener -- gardener mcp")
         return 0
+    if argv and argv[0] == "install-skill":
+        return install_skill(argv[1:])
     build().run("stdio")
     return 0
