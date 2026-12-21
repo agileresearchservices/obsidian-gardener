@@ -52,8 +52,10 @@ serves holds; writes need the page's own Origin and a JSON body; replies never u
 A program running as you can still read the page and so the token: what it could then do is ask for a change, which is written only after the
 person approves its exact diff on this page, and which `gardener undo` reverses.
 
+The optional `speech` add-on is a local service on 127.0.0.1:8767 that turns reply text into audio with Kokoro on this computer: it answers only this computer's Host header, keeps nothing, and only the Gardener page's server calls it (through the same token and Origin checks as the rest of the chat API). Its model files are fetched once from the kokoro-onnx GitHub release and checked against fixed SHA-256 hashes.
+
 Voice in the chat is off until you turn it on. Talk uses your browser's speech recognition and only fills the text box (you press Send): in Chrome the audio goes
-to Google, in Safari it can stay on this computer; Gardener never receives audio. Speak replies reads the model's reply text with voices on this computer. Approvals, notes
+to Google, in Safari it can stay on this computer; Gardener never receives audio. Speak replies reads the model's reply text, with the `speech` add-on's Kokoro voice if it is running and otherwise the browser's voices on this computer. Approvals, notes
 and tool output are never spoken, and nothing is approved by voice.
 
 The chat also spends money and keeps text. Each conversation has a token budget (400,000, kept in the transcript so waiting does not reset it), a turn is

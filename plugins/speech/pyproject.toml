@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gardener-speech"
+version = "0.1.0"
+description = "Optional Obsidian Gardener plugin: reads the chat's replies aloud with a local Kokoro voice (nothing leaves this computer)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+# Nothing is listed here on purpose. Kokoro needs onnxruntime, which has no build for the newest Pythons, so the voice runs in its own
+# Python 3.12 environment that `uv` makes when the service starts (see launch.py); this package itself is standard library only.
+dependencies = []
+
+[project.entry-points."gardener.plugins"]
+speech = "gardener_speech:plugin"
+
+[tool.setuptools]
+packages = ["gardener_speech"]
