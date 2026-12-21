@@ -86,7 +86,7 @@ main() {
     PATH=$PATH:$bin          # so a second run finds what the first one installed, before you open a new terminal
 
     # this clone if the script was run from one, else GitHub
-    source="git+$REPO@${GARDENER_REF:-v0.2.2}"
+    source="git+$REPO@${GARDENER_REF:-v0.3.0}"
     if [ -f "$0" ] && [ "${0##*/}" = install.sh ]; then
         here=$(cd "$(dirname "$0")" && pwd)
         if grep -q '^name = "obsidian-gardener"' "$here/pyproject.toml" 2>/dev/null; then source=$here; fi
