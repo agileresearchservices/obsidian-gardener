@@ -8,7 +8,7 @@ from .import_flow import ImportWorkflow
 from .paths import secure_home, temporal_address
 from .workflows import LLM_QUEUE, SLOW_QUEUE, WRITE_QUEUE, ApplyBatchesWorkflow, ReorgPlanWorkflow
 
-READ = [a.resolve_input_activity, a.plan_reorg_activity, a.plan_links_activity, a.index_vault_activity, a.plan_frontmatter_activity,
+READ = [a.resolve_input_activity, a.plan_reorg_activity, a.plan_links_activity, a.index_vault_activity, a.reindex_paths_activity, a.plan_frontmatter_activity,
         a.plan_tags_activity, a.detect_changes_activity, a.mark_seen_activity, a.filter_rejected_activity, a.record_skipped_activity,
         a.log_would_apply_activity, a.record_applied_activity, a.record_event_activity, a.log_run_activity]
 LLM = [a.plan_propagation_activity, a.submit_judge_batch_activity, a.judge_batch_status_activity, a.cancel_judge_batch_activity, a.collect_judge_batch_activity]

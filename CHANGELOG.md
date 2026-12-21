@@ -5,6 +5,8 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 
 ## [Unreleased]
 ### Added
+- Search hits show the passage that matched by meaning (`passage` in `gardener query --json` and the `search_notes` MCP tool), also for meaning-only hits, which had no snippet before. An index made earlier is upgraded in place by its next writer.
+- `reindex_paths_activity` brings the search index up to date for just the notes a write touched (nothing calls it yet; the chat will).
 - `gardener mcp install-skill` installs the `vault-search` skill, which tells Claude agents when to search your notes first.
 - `mcp` plugin: `gardener mcp` serves `search_notes`, `read_note`, `list_tags` and `backlinks` to Claude agents over MCP (stdio, read-only, refuses when Claude is off). Setup offers it as "search for Claude agents".
 - `gardener stop` ends an apply after the batch in progress.

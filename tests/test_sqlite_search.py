@@ -306,3 +306,116 @@ def test_query_tag_filters_keyword_and_semantic_and_nested(tmp_path):
         assert [h.path for h in search(ix, "renewal contract", 10, embed=embed, tags=["project"])[0]] == ["A/one.md"]   # nested
         assert [h.path for h in search(ix, "renewal contract", 10, embed=embed, tags=["ops", "project/alpha"])[0]] == ["A/one.md"]
         assert search(ix, "renewal contract", 10, embed=embed, tags=["ops", "personal"])[0] == []                       # all must match
+
+
+# ---------------------------------------------------------------- passages: every hit shows the part that matched
+
+LONG = "\n\n".join([f"Paragraph {i} " + "word " * 150 for i in range(5)])
+
+
+def test_chunk_spans_agree_with_chunk_text_and_point_into_the_body():
+    from gardener.sqlite_index import chunk_spans
+    n = parse_note("a/Long.md", LONG)
+    spans = chunk_spans(n.body)
+    assert [f"Long\n\n{t}" for _, _, t in spans] == chunk_text(n) and len(spans) > 1
+    for start, end, text in spans:
+        assert n.body[start:end] == text           # blank-line separators only, so the chunk is a slice of the body
+    assert chunk_spans("") == [] and chunk_spans("\n\n  \n\n") == []
+
+
+def test_passages_are_stored_with_each_chunk_and_leave_with_the_note(tmp_path):
+    v = tmp_path / "v"
+    v.mkdir()
+    (v / "Long.md").write_text(LONG)
+    (v / "Empty.md").write_text("")
+    ix = SqliteIndex(str(tmp_path / "i.db"), None)
+    ix.index_notes(notes_of(v))
+    n_chunks = ix.db.execute("select count(*) from chunks where path='Long.md'").fetchone()[0]
+    assert n_chunks > 1 and ix.db.execute("select count(*) from passages where path='Long.md'").fetchone()[0] == n_chunks
+    first = ix.db.execute("select id from chunks where path='Long.md' order by id").fetchone()[0]
+    assert ix.passage_text(first).startswith("Paragraph 0")
+    empty = ix.db.execute("select id from chunks where path='Empty.md'").fetchone()[0]
+    assert ix.passage_text(empty) == "Empty"        # a note with no body is its title, as chunk_text has it
+    (v / "Long.md").unlink()
+    ix.index_notes(notes_of(v))
+    assert ix.db.execute("select count(*) from passages where path='Long.md'").fetchone()[0] == 0
+
+
+@requires_vec
+def test_a_meaning_only_hit_shows_the_passage_that_matched(tmp_path, monkeypatch):
+    from gardener import query
+    ix = _qindex(tmp_path)
+    monkeypatch.setattr(query, "keyword_hits", lambda *a, **k: [])        # nothing matches by word: only meaning is left
+    hits, mode = query.search(ix, "tax 2025", 5, embed=fake_embed)
+    assert mode == "hybrid" and hits and all(h.via == "semantic" for h in hits)
+    top = next(h for h in hits if h.path == "Projects/Taxes.md")
+    assert "2025 tax return" in top.passage and top.snippet and top.snippet in " ".join(top.passage.split())
+
+
+@requires_vec
+def test_a_hit_by_both_keeps_the_highlighted_words_and_adds_the_passage(tmp_path):
+    from gardener.query import search
+    hits, _ = search(_qindex(tmp_path), "tax 2025", 5, embed=fake_embed)
+    both = next(h for h in hits if h.via == "both")
+    assert "[" in both.snippet and both.passage
+
+
+def test_an_old_index_still_searches_read_only_and_gets_its_passages_from_the_next_writer(tmp_path):
+    from gardener.query import search
+    ix = _qindex(tmp_path, embed=None)
+    ix.db.execute("drop table passages")
+    ix.db.execute("delete from meta where k='passages_v'")                # what an index made before passages looks like
+    ix.db.commit()
+    ix.db.close()
+    old = SqliteIndex(str(tmp_path / "i.db"), readonly=True)               # a read-only opener cannot upgrade it, and must not break
+    assert not old.passages_enabled
+    hits, _ = search(old, "basil", 5)
+    assert [h.path for h in hits] == ["Projects/Garden.md"] and hits[0].passage == ""
+    old.db.close()
+    new = SqliteIndex(str(tmp_path / "i.db"), None)                        # the next writer fills them in, without re-indexing notes
+    assert new.db.execute("select count(*) from passages").fetchone()[0] == new.db.execute("select count(*) from chunks").fetchone()[0] > 0
+    assert new.db.execute("select v from meta where k='passages_v'").fetchone()[0] == "1"
+    first = new.db.execute("select id from chunks where path='Projects/Garden.md'").fetchone()[0]
+    assert "Tomatoes and basil" in new.passage_text(first)
+
+
+# ---------------------------------------------------------------- fresh after a write
+
+def test_index_paths_updates_only_what_it_is_given(tmp_path):
+    v = tmp_path / "v"
+    v.mkdir()
+    for name in ("A", "B", "C"):
+        (v / f"{name}.md").write_text(f"{name} original text\n")
+    ix = SqliteIndex(str(tmp_path / "i.db"), None)
+    ix.index_notes(notes_of(v))
+    (v / "A.md").write_text("A changed text\n")
+    (v / "B.md").write_text("B also changed but nobody told the index\n")
+    (v / "C.md").unlink()
+    stats = ix.index_paths([n for n in notes_of(v) if n.path == "A.md"], ["C.md", "Never There.md"])
+    assert stats == {"indexed": 1, "unchanged": 0, "deleted": 1}
+    assert ix.db.execute("select count(*) from fts where fts match 'changed' and path='A.md'").fetchone()[0] == 1
+    assert ix.db.execute("select count(*) from notes where path='C.md'").fetchone()[0] == 0
+    assert ix.db.execute("select count(*) from fts where fts match 'nobody'").fetchone()[0] == 0     # B was not looked at
+
+
+def test_reindex_paths_activity_adds_changes_and_drops_what_is_gone_or_not_allowed(tmp_path):
+    from gardener.models import DriftConfig
+    v = tmp_path / "v"
+    (v / "archive").mkdir(parents=True)
+    (v / ".obsidian").mkdir()
+    (v / "Keep.md").write_text("Keep this note\n")
+    (v / "Gone.md").write_text("About to be deleted\n")
+    (v / "Outside.md").symlink_to(tmp_path / "elsewhere.md")
+    (tmp_path / "elsewhere.md").write_text("not in the vault\n")
+    db = str(tmp_path / "i.db")
+    asyncio.run(a.index_vault_activity(str(v), DriftConfig(), db, "", ""))
+    (v / "Keep.md").write_text("Keep this note, now with rhubarb\n")
+    (v / "Gone.md").unlink()
+    (v / "New.md").write_text("A new note about quinces\n")
+    (v / ".obsidian/x.md").write_text("never indexed\n")
+    got = asyncio.run(a.reindex_paths_activity(str(v), DriftConfig(), db, "", "",
+                                               ["Keep.md", "Gone.md", "New.md", ".obsidian/x.md", "Outside.md", "../evil.md", "notes.txt"]))
+    assert got["indexed"] == 2 and got["deleted"] == 1
+    idx = SqliteIndex(db, None)
+    assert {r[0] for r in idx.db.execute("select path from notes")} == {"Keep.md", "New.md"}
+    assert idx.db.execute("select count(*) from fts where fts match 'rhubarb' or fts match 'quinces'").fetchone()[0] == 2

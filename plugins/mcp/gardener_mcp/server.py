@@ -31,7 +31,8 @@ def build(vault: Vault | None = None) -> MCPServer:
     def search_notes(query: str, limit: int = 10, tags: list[str] | None = None, folder: str = "") -> dict[str, Any]:
         """Search the vault (hybrid: keywords plus meaning). Returns the best notes with a snippet, tags and path. `tags` keeps notes
         carrying all of them (a parent tag matches its children); `folder` is one top-level folder ("." = the vault root). An empty
-        query lists notes that pass the filters. Use `path` as is with read_note and backlinks."""
+        query lists notes that pass the filters. `passage` is the part of the note that matched by meaning. Use `path` as is with
+        read_note and backlinks."""
         return v.search_notes(query, limit, tags, folder)
 
     @server.tool(annotations=READ_ONLY)
