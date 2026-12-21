@@ -15,7 +15,9 @@ and is worth running before you do. Do not add CI triggers (Actions minutes are 
 user can understand over a clever one.
 
 ## Rules that must not be broken
-- **Claude only by explicit yes** (`"claude": true` in `config.json`): without it no note is sent to the Anthropic API. With it, any note can be.
+- **Claude is on by default, off only by an explicit no** (`"claude": false` in `config.json`; a missing key means on; a config that cannot be
+  read, or holds anything but true or false, counts as off): with it off no note is sent to the Anthropic API. With it on, any note can be.
+  Without a credential nothing can be sent either way. Setup asks, defaults to yes, and records the answer.
 - **Only what passes the rule is written** (`decisions.skip_reason`): an enabled action at or above its floor. Nobody is asked, so a new action
   needs a floor or a safety condition, and tests for it.
 - **An import never makes a second note** for an item already in the vault, wherever it is: checked when listing and again when

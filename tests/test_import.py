@@ -291,8 +291,8 @@ def test_dollar_amounts_do_not_become_formulas_but_code_is_left_alone():
     assert importing.no_math("from $5 to $10, see `a$b` and \\$2") == "from \\$5 to \\$10, see `a$b` and \\$2"
 
 
-async def test_without_a_yes_a_meeting_is_imported_and_claude_is_not_asked(setup):
-    (setup.home / "config.json").write_text(json.dumps({"plugins": ["fake"], "sync_check": False}))
+async def test_with_claude_off_a_meeting_is_imported_and_claude_is_not_asked(setup):
+    (setup.home / "config.json").write_text(json.dumps({"plugins": ["fake"], "claude": False, "sync_check": False}))
     async with await WorkflowEnvironment.start_time_skipping() as env:
         made, _ = await run(env, setup)
     assert made[0].status == "applied" and made[0].target.startswith("Meetings/")

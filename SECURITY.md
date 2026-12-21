@@ -14,13 +14,14 @@ names its source note. To turn it off, leave `add_addendum` out of `actions`, or
 Claude jobs only when Claude is turned on and the credential works; `--paused` enables none.
 
 **What leaves your machine.**
-- By default, nothing from your notes. Search runs on a local SQLite index with embeddings from Ollama on this computer.
-- Claude is off until you say yes in `gardener setup`, which records it in `config.json`. Having a sign-in or an API key on the computer is
-  not enough.
+- Search runs on a local SQLite index with embeddings from Ollama on this computer; it sends nothing.
+- Claude is on unless you say no. `gardener setup` asks (Enter means yes) and records the answer in `config.json`; a missing key means on, and
+  a config that cannot be read counts as off. It only works once you have signed in or given an API key. To turn it off, answer no in setup
+  or set `"claude": false`.
 - **With Claude on, any note can be sent to the Anthropic API.** `links` and `propagate` send titles, tags and excerpts of the notes
   involved, and imported meetings are filed with it. There are no private folders: no setting keeps a folder, or a single note, out.
   `## Never move` in `Folder Rules.md` only stops filing. The only control is turning Claude on or off (`gardener setup`). If a note must
-  never be sent, leave Claude off or keep the note outside the vault.
+  never be sent, turn Claude off or keep the note outside the vault.
 - Symlinks inside the vault are never read or written.
 - `gardener upgrade` and `gardener doctor` read the version tags of the project's GitHub repository (`git ls-remote`), sending
   nothing about you or your vault. `GARDENER_NO_UPDATE_CHECK=1` stops `doctor` doing it.

@@ -4,7 +4,7 @@
     .venv/bin/pytest -q
 
 Tests use Temporal's local test server (downloaded on first run). Keep changes small and tested; the design rule is simplicity: only what
-passes the rule in `decisions.py` is written, and nothing is sent to the Anthropic API unless `config.json` says `"claude": true` (there are tests for both).
+passes the rule in `decisions.py` is written, and nothing is sent to the Anthropic API when `config.json` says `"claude": false` (Claude is on when it says nothing; there are tests for both).
 A workflow change needs a `workflow.patched` guard unless it is deployed with nothing running; new `Proposal` fields need defaults.
 
 ## Workflow

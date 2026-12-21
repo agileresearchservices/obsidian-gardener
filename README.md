@@ -8,10 +8,10 @@
 
 Keeps an [Obsidian](https://obsidian.md) vault tidy on its own. Small, durable [Temporal](https://temporal.io) workflows look through your notes
 for missing frontmatter, duplicate or missing tags, loose notes that belong in a folder and related notes worth linking. What passes a strict rule is
-applied; the rest is left alone and logged. Nothing to review and nothing to click. [Claude](https://www.anthropic.com) is an optional extra.
+applied; the rest is left alone and logged. Nothing to review and nothing to click. [Claude](https://www.anthropic.com) is on by default and can be turned off.
 
 - **Self-sustaining.** Schedules run the jobs; a rule in code, not you and not a model, decides what is applied.
-- **Local unless you say so.** Claude is off until you turn it on. With Claude on, **any note can be sent to the Anthropic API**.
+- **Claude is on unless you say no.** Search and indexing stay on your computer. With Claude on, **any note can be sent to the Anthropic API**; turn it off in `gardener setup`.
 - **Reversible.** A git snapshot (outside your vault) before and after every batch; `gardener undo` reverses one, and it is never redone. Each change is made only once, so reverting by hand sticks too.
 - **Boring to run.** Plain Temporal workflows and a SQLite index; a worker you can leave running, or schedule.
 
