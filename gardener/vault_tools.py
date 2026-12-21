@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 from . import paths
 from .frontmatter import normalize_tag
+from .memory import is_memory_path
 from .paths_guard import safe_path
 from .query import browse, search
 from .rerank import Reranker
@@ -51,7 +52,7 @@ class Vault:
             tag_of = dict(index.db.execute("select path, tags from fts"))
             return {"mode": mode, "hits": [
                 {"path": h.path, "title": h.title, "score": h.score, "matched_by": h.via, "snippet": h.snippet,
-                 "passage": h.passage, "tags": tag_of.get(h.path, "").split(), "file": str(Path(vault) / h.path)} for h in hits]}
+                 "passage": h.passage, "memory": is_memory_path(h.path), "tags": tag_of.get(h.path, "").split(), "file": str(Path(vault) / h.path)} for h in hits]}
         finally:
             index.db.close()
 
