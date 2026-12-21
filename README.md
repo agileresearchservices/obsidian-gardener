@@ -92,7 +92,7 @@ Choose these in `gardener setup`, now or later.
 - **Claude:** finds links, carries updates between notes and files imported meetings. You sign in through your browser or paste an
   API key, and it is billed to your Claude Console account. **With it on, any note can be sent to the Anthropic API.** There is no way
   to mark a folder private; the only control is turning Claude on or off. See [SECURITY.md](SECURITY.md).
-- **Web page** (plugin `ui`): search your notes and watch the jobs at http://127.0.0.1:8765. Read-only.
+- **Web page** (plugin `ui`): one page at http://127.0.0.1:8765 to chat with Claude about your notes (it proposes changes, you approve their exact diff), search them, and watch the jobs.
 - **Meetings from Wispr Flow** (plugin `wispr`): see [docs/plugins.md](docs/plugins.md).
 - **Search for Claude agents** (plugin `mcp`): `claude mcp add gardener -- gardener mcp` lets Claude Code, Claude Desktop and other MCP clients
   search and read your notes. Read-only; what an agent reads goes to Claude. See [docs/plugins.md](docs/plugins.md).

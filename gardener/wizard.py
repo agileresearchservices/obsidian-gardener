@@ -22,11 +22,10 @@ UI_ADDRESS = "http://127.0.0.1:8765"
 SECRETS = ("anthropic_api_key", "wispr_token.json")     # deleted by uninstall, never backed up
 # The optional plugins in plugins/ (a test keeps the two equal): what each is for, its sign-in and sign-out, and its services.
 CATALOGUE = {
-    "ui": {"name": "the search page", "what": "to search your notes in your browser and see what Gardener is doing", "services": ["ui"]},
+    "ui": {"name": "the Gardener page", "what": "to search your notes, chat with Claude about them (it proposes, you approve) and see what Gardener is doing, in your browser",
+           "services": ["ui"]},
     "wispr": {"name": "Wispr Flow", "what": "to turn your meetings into notes (with Claude on, their titles, attendees and summaries "
               "go to Claude to choose a folder)", "login": ["wispr", "login"], "logout": ["wispr", "logout"], "services": []},
-    "chat": {"name": "chat with your notes", "what": "to talk to Claude about your notes in your browser; it can propose changes, and nothing is "
-             "written until you approve its exact diff (what you discuss goes to Claude)", "services": ["chat"]},
     "mcp": {"name": "search for Claude agents", "what": "so Claude agents and apps can search and read your notes (read-only; `gardener mcp` is "
             "the command to register with them)", "services": []},
 }
@@ -245,7 +244,7 @@ def add_plugin(name: str, again: bool = False) -> bool:
                     doing=f"installing {CATALOGUE[name]['name']}"):
             print(f"  the {name} plugin did not install (see above)")
             return False
-    if name in ("ui", "mcp", "chat") and name not in plugins.configured():   # nothing to sign in to: choosing it turns it on. wispr: its sign-in does
+    if name in ("ui", "mcp") and name not in plugins.configured():   # nothing to sign in to: choosing it turns it on. wispr: its sign-in does
         plugins.set_enabled(name, True)
     return True
 

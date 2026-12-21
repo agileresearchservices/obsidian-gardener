@@ -25,8 +25,6 @@ plugin_tests() {
     else
         echo "note: the wispr plugin is not installed, so its tests were skipped (pip install --no-deps -e plugins/wispr mcp==2.3.0)" >&2
     fi
-    # chat has no dependencies of its own either
-    "$python" -m pip install -q --no-deps -e plugins/chat && "$python" -m pytest -q plugins/chat/tests || return 1
     # mcp likewise needs the mcp library
     if "$python" -c "import gardener_mcp" 2>/dev/null; then
         "$python" -m pytest -q plugins/mcp/tests
@@ -38,7 +36,7 @@ plugin_tests() {
 builds() {   # a fresh install must work, and hold only what is in the source: tests run on an editable install, which shows neither
     out=$(mktemp -d) && git archive HEAD | tar -x -C "$out" || return 1
     ok=0
-    for spec in .:gardener plugins/ui:gardener_ui plugins/wispr:gardener_wispr plugins/mcp:gardener_mcp plugins/chat:gardener_chat; do
+    for spec in .:gardener plugins/ui:gardener_ui plugins/wispr:gardener_wispr plugins/mcp:gardener_mcp; do
         dir=$out/${spec%:*} pkg=${spec#*:}
         mkdir -p "$dir/build/lib/$pkg" && touch "$dir/build/lib/$pkg/leftover.py" \
             && "$python" -m pip wheel -q --no-deps -w "$dir/dist" "$dir" >/dev/null 2>&1 \

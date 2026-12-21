@@ -1,26 +1,33 @@
-"""gardener ui: search the vault and watch Gardener work, in your browser. Read-only, and only on this computer.
+"""gardener ui: the one page for Gardener: search the vault, chat with Claude about it, and watch Gardener work. Only on this computer.
 
   gardener ui [--port 8765] [--no-open]
 
-Tabs: Search (hybrid keyword + meaning search over the local index, falling back to keyword only when Ollama is not running;
+Tabs: Chat (Claude searches your notes and proposes changes you approve: see chat.py), Search (hybrid keyword + meaning search over the local index, falling back to keyword only when Ollama is not running;
 facets and pages), Running (jobs in progress and the workers), Schedules, Worker log, and Recent results (runs, a by-day chart
 of what was applied, skipped and undone, the latest decisions and problems).
 
 It listens on 127.0.0.1 only and answers only requests addressed to 127.0.0.1 or localhost, so other computers and web pages
-cannot reach it. It has no button that changes anything: it opens the index and the decision log read-only and never touches
-the vault. Every note is searchable: nothing here leaves your computer. Searches are not logged."""
+cannot reach it. Every page but Chat only reads: the index and the decision log are opened read-only. Chat is the one thing that can start a
+change, through its own token-guarded API, and only after you approve the exact diff. Searches are not logged; with Claude on, what you say in
+Chat and the notes Claude reads go to Anthropic."""
 from __future__ import annotations
-import argparse, asyncio, html, os, re, sys, threading, time, webbrowser
+import argparse, asyncio, hmac, html, json, os, queue, re, sys, threading, time, webbrowser
 from collections import Counter, defaultdict
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
+from gardener import chat_store
 from gardener.paths import HOME, TEMPORAL_UI, temporal_address
+from . import chat as chat_tab
 
 PORT, PAGE_SIZE, POOL = 8765, 20, 200
-TABS = (("/", "Search"), ("/jobs", "Running"), ("/schedules", "Schedules"), ("/log", "Worker log"), ("/recent", "Recent results"))
+# The page has four parts: talk to Claude about your notes (Chat), find them (Search), see what Gardener is doing and will do (Work), and check what
+# it did and that it is healthy (Monitor). Work and Monitor each hold two pages.
+GROUPS = (("Chat", ("/chat",)), ("Search", ("/",)), ("Work", ("/jobs", "/schedules")), ("Monitor", ("/recent", "/log")))
+PAGES = {"/chat": "Chat", "/": "Search", "/jobs": "Running", "/schedules": "Schedules", "/recent": "Recent results", "/log": "Worker log"}
 RUN_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (\w+): (\d+) notes checked, (\d+) applied, (\d+) skipped(.*)$")
+CHAT_ROUTE = re.compile(r"^/api/chat/conversations/(chat-[0-9a-f-]{36})(?:/(messages|decide|cancel|stream))?$")
 MARK_ON, MARK_OFF = "\x02", "\x03"     # around matches in snippets: never in a note, so escaping cannot break them
 VIA = {"keyword": "keyword", "semantic": "meaning", "both": "both"}
 e = html.escape
@@ -46,8 +53,9 @@ button{padding:8px 16px;border-radius:8px;border:1px solid var(--accent);backgro
 .ok{color:var(--accent)}.warn{color:var(--warn)}.bad{color:var(--bad)}pre.log{font:13px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;margin:0}
 pre.log .run{color:var(--accent);font-weight:600}.note{padding:10px 14px;border:1px solid var(--line);border-radius:8px;margin-bottom:16px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 12px}.grow{flex:1}.k-applied{background:var(--accent)}.k-skipped{background:var(--muted)}.k-undone{background:var(--warn)}
+nav.sub{padding:6px 24px;border-bottom:1px solid var(--line)}nav.sub a{font-size:14px;padding:3px 10px}
 @media (max-width:760px){.layout{grid-template-columns:1fr}}
-"""
+""" + chat_tab.CSS
 
 JS = """
 // Live tabs: fetch this page again every 5 s and swap in the #live part, unless paused or the tab is hidden.
@@ -64,14 +72,16 @@ if (live) setInterval(async () => {
 """
 
 
-def _page(path: str, title: str, body: str, live: bool = False) -> str:
-    tabs = "".join(f'<a href="{href}"{" class=on" if href == path else ""}>{name}</a>' for href, name in TABS)
+def _page(path: str, title: str, body: str, live: bool = False, head: str = "", script: str = "/app.js") -> str:
+    tabs = "".join(f'<a href="{paths[0]}"{" class=on" if path in paths else ""}>{name}</a>' for name, paths in GROUPS)
+    here = next((paths for _, paths in GROUPS if path in paths), ())
+    sub = ("<nav class=sub>" + "".join(f'<a href="{p}"{" class=on" if p == path else ""}>{PAGES[p]}</a>' for p in here) + "</nav>") if len(here) > 1 else ""
     pause = '<label class="small muted"><input type=checkbox id=pause> pause updates</label>' if live else ""
     return (f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>{e(title)} · Gardener</title><link rel=stylesheet href=/app.css></head><body>"
+            f"<title>{e(title)} · Gardener</title>{head}<link rel=stylesheet href=/app.css></head><body>"
             f"<header><b>Gardener</b><nav>{tabs}</nav><span class=grow></span>{pause}"
             f"<a class=small href='{TEMPORAL_UI}' target=_blank rel=noopener>Temporal UI ↗</a></header>"
-            f"<main>{body}</main><script src=/app.js></script></body></html>")
+            f"{sub}<main>{body}</main><script src=/app.js></script>{'<script src=' + script + '></script>' if script != '/app.js' else ''}</body></html>")
 
 
 def _when(ts: float) -> str:
@@ -109,6 +119,7 @@ class App:
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
         self.client = None
+        self.chat = chat_tab.Chat(self)
 
     def temporal(self, work, timeout: float = 15):
         """Run `work(client)` on the Temporal loop. Raises when Temporal cannot be reached."""
@@ -418,17 +429,47 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def do_GET(self) -> None:
+    # --- every request: this computer's Host header only (a page on another site reaching us through DNS rebinding gets nothing) ---
+
+    def _host_ok(self) -> bool:
         port = self.app.port
-        if self.headers.get("Host", "") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
-            return self._send(403, "forbidden", "text/plain")   # another site's page reaching us through DNS rebinding
+        if self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return True
+        self._send(403, "forbidden", "text/plain")
+        return False
+
+    def _api_ok(self, write: bool) -> bool:
+        """The chat API can start a change, so beyond the Host check it needs the token only the Chat page holds, and a write must also come from
+        this page's own Origin and say it is JSON (a form on another site can send neither)."""
+        if not hmac.compare_digest(self.headers.get("X-Chat-Token", ""), self.app.chat.token):
+            self._send(403, json.dumps({"error": "missing or wrong token: reload the page"}), "application/json")
+            return False
+        if write:
+            own = tuple(f"http://{h}:{self.app.port}" for h in ("127.0.0.1", "localhost"))
+            if self.headers.get("Origin", "") not in own:
+                self._send(403, json.dumps({"error": "wrong origin"}), "application/json")
+                return False
+            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                self._send(415, json.dumps({"error": "send JSON"}), "application/json")
+                return False
+        return True
+
+    def do_GET(self) -> None:
+        if not self._host_ok():
+            return
         url = urlparse(self.path)
+        if url.path.startswith("/api/chat/"):
+            return self._chat_get(url.path) if self._api_ok(False) else None
         route = {"/": self.app.search, "/jobs": self.app.jobs, "/schedules": self.app.schedules, "/log": self.app.log,
                  "/recent": self.app.recent}.get(url.path)
         if url.path == "/app.css":
             return self._send(200, CSS, "text/css; charset=utf-8")
         if url.path == "/app.js":
             return self._send(200, JS, "text/javascript; charset=utf-8")
+        if url.path == "/chat.js":
+            return self._send(200, chat_tab.JS, "text/javascript; charset=utf-8")
+        if url.path == "/chat":
+            return self._send(200, _page("/chat", "Chat", chat_tab.PAGE_BODY, head=f"<meta name=chat-token content=\"{self.app.chat.token}\">", script="/chat.js"))
         if route is None:
             return self._send(404, _page("", "Not found", "<p>Not found. <a href=/>Search</a></p>"))
         try:
@@ -436,10 +477,90 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as err:  # noqa: BLE001 - show it, keep serving
             self._send(500, _page(url.path, "Error", f"<p class=bad>Something went wrong: {e(type(err).__name__)}: {e(str(err))}</p>"))
 
-    def _refuse(self) -> None:
-        self._send(405, "read-only: only GET is allowed", "text/plain")
+    def _json(self, code: int, body: dict) -> None:
+        self._send(code, json.dumps(body), "application/json")
 
-    do_POST = do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _refuse
+    def _chat_get(self, path: str) -> None:
+        chat = self.app.chat
+        if path == "/api/chat/conversations":
+            return self._json(200, chat.conversations())
+        m = CHAT_ROUTE.match(path)
+        if not m or not chat_store.ID.match(m.group(1)):
+            return self._send(404, "not found", "text/plain")
+        if m.group(2) is None:
+            return self._json(200, chat.conversation(m.group(1)))
+        if m.group(2) == "stream":
+            return self._stream(m.group(1))
+        self._send(404, "not found", "text/plain")
+
+    def _stream(self, convo: str) -> None:
+        """Server-sent events from the conversation's Workflow Stream, until the page goes away or the workflow ends."""
+        out: queue.Queue = queue.Queue()
+        feed = self.app.chat.subscribe(convo, out)
+        self.send_response(200)
+        for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                     ("Content-Security-Policy", "default-src 'none'")):
+            self.send_header(k, v)
+        self.end_headers()
+        try:
+            while True:
+                try:
+                    item = out.get(timeout=15)
+                except queue.Empty:
+                    self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+                    continue
+                self.wfile.write(b"data: " + json.dumps(item).encode() + b"\n\n")
+                self.wfile.flush()
+                if item["k"] == "closed":
+                    return
+        except OSError:
+            pass   # the page went away
+        finally:
+            feed.cancel()
+
+    def do_POST(self) -> None:
+        if not self._host_ok():
+            return
+        path = urlparse(self.path).path
+        if not path.startswith("/api/chat/"):
+            return self._send(405, "read-only: only GET is allowed here", "text/plain")
+        if not self._api_ok(True):
+            return
+        chat = self.app.chat
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > 20_000:
+                return self._json(413, {"error": "too large"})
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self._json(400, {"error": "bad request"})
+        try:
+            if path == "/api/chat/conversations":
+                return self._json(200, chat.new())
+            m = CHAT_ROUTE.match(path)
+            if not m or m.group(2) not in ("messages", "decide", "cancel") or not chat_store.ID.match(m.group(1)):
+                return self._send(404, "not found", "text/plain")
+            convo, what = m.group(1), m.group(2)
+            if what == "messages":
+                return self._json(200, chat.send(convo, str(body.get("text", ""))))
+            if what == "cancel":
+                return self._json(200, chat.cancel(convo))
+            return self._json(200, chat.decide(convo, str(body.get("approval_id", "")), str(body.get("digest", "")), body.get("accept") is True))
+        except PermissionError as err:
+            self._json(403, {"error": str(err)})
+        except Exception as err:  # noqa: BLE001 - say what kind of thing went wrong, never more
+            cause = getattr(err, "cause", None)
+            why = getattr(cause, "message", "") if cause is not None else ""
+            self._json(409 if why else 502, {"error": why or f"could not reach the chat ({type(err).__name__}). Is Temporal running?"})
+
+    def _refuse(self) -> None:
+        if self._host_ok():
+            self._send(405, "read-only: only GET is allowed", "text/plain")
+
+    do_PUT = do_DELETE = do_PATCH = do_HEAD = do_OPTIONS = _refuse
 
 
 def serve(app: App, port: int) -> ThreadingHTTPServer:

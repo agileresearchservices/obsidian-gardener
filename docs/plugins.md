@@ -8,7 +8,7 @@ signs you in; removing it signs out, removes its service and uninstalls it.
 
 | Plugin | What it does |
 |---|---|
-| `ui` | a read-only web page to search your notes and watch the jobs, at http://127.0.0.1:8765 |
+| `ui` | the one web page: chat with Claude about your notes, search them, and watch the jobs, at http://127.0.0.1:8765 (see below) |
 | `wispr` | imports your Wispr Flow meetings as notes |
 | `mcp` | an MCP server so Claude agents can search and read your notes (read-only) (see below) |
 
@@ -58,15 +58,18 @@ Tools, all read-only: `search_notes` (query, limit, tags, folder), `read_note` (
 search index (any job or set-up builds it) and reads the vault named in `config.json`. `search_notes` also has a small Claude model reorder the best 20 hits by meaning (one Haiku call per search; if it fails the search order stands). Whatever an agent reads is sent to Claude, so with
 `"claude": false` every tool refuses. A note is read only if the index knows it, never through a symlink. Details: `plugins/mcp/README.md`.
 
-## The chat plugin: talk to Claude about your notes
-`chat` serves a page at http://127.0.0.1:8766 where Claude searches your vault (the same hybrid search and reranking as the MCP plugin) and answers
-with the notes it used. It can also *propose* creating, replacing or deleting a note, or remembering something under `Memory/`: you see the exact
-diff and approve or decline. Nothing is written without that, a note you edited since the proposal is never overwritten, every change is
-snapshotted and `gardener undo` reverses it, and what you undo is not done again. A conversation is a Temporal workflow (`chat-<id>`, visible in the
-Temporal UI): your messages and decisions are Updates, each model call and tool call is an activity that is retried on failure, and a long
-conversation continues as new. Transcripts are files in `~/.gardener/chat/` (owner only); note text never enters Temporal's history. Everything
-you say and every note Claude reads goes to Anthropic, so it refuses to start with `"claude": false`. Limits per message: 8 model calls, 12 tool
-calls; per conversation: 400,000 tokens. Reminders, sub-agents, streaming replies and calendar, Slack and email look-ups come later.
+## The page: search, chat, work, monitor
+The `ui` plugin is the one page for Gardener, at http://127.0.0.1:8765, with four parts: **Chat**, **Search**, **Work** (running jobs and schedules) and
+**Monitor** (recent results and the worker log).
+
+Chat is where Claude searches your vault (the same hybrid search and reranking as the MCP plugin) and answers with the notes it used, streaming as it
+writes. It can also *propose* creating, replacing or deleting a note, or remembering something under `Memory/`: you see the exact diff and approve
+or decline. Nothing is written without that, a note you edited since the proposal is never overwritten, every change is snapshotted and `gardener
+undo` reverses it, and what you undo is not done again. A conversation is a Temporal workflow (`chat-<id>`, with a link to it in the Temporal UI beside
+the chat): your messages and decisions are Updates, each model call and tool call is an activity that is retried on failure, the reply streams over a
+Workflow Stream, and a long conversation continues as new. Transcripts are files in `~/.gardener/chat/` (owner only); note text never enters
+Temporal's history. Everything you say and every note Claude reads goes to Anthropic, so Chat refuses to start with `"claude": false`. Limits per
+message: 8 model calls, 12 tool calls; per conversation: 400,000 tokens. Reminders, sub-agents and calendar, Slack and email look-ups come later.
 
 ## Writing a plugin
 A package declares one `gardener.plugins.Plugin` under the entry-point group `gardener.plugins` (see `plugins/wispr/`), and set-up's
