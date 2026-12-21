@@ -246,7 +246,7 @@ def test_a_pasted_key_is_saved_for_the_owner_only(machine, monkeypatch):
     replies = iter([FAIL, OK])
     monkeypatch.setattr(preflight, "check_anthropic", lambda model: preflight.Check("anthropic", next(replies), ""))
     monkeypatch.setattr(wizard.getpass, "getpass", lambda prompt: "test-key")
-    answers(monkeypatch, "y", "2")
+    answers(monkeypatch, "y", "2", "")      # use Claude; paste a key; no web
     assert wizard._claude(wizard.Ask()) == (False, True)
     f = machine.home / "anthropic_api_key"
     assert f.read_text() == "test-key\n" and f.stat().st_mode & 0o777 == 0o600
@@ -269,8 +269,11 @@ def test_a_first_run_leaves_claude_off_and_says_so_without_a_working_sign_in(mac
 
 def test_a_first_run_records_claude_on_when_the_sign_in_works(machine, monkeypatch):
     machine.claude = OK
-    answers(monkeypatch, "")
-    assert wizard._claude(wizard.Ask(), first=True) == (False, True) and config(machine)["claude"] is True
+    answers(monkeypatch, "", "")                # use Claude; no web (the default)
+    assert wizard._claude(wizard.Ask(), first=True) == (False, True) and config(machine)["claude"] is True and "web" not in config(machine)
+    answers(monkeypatch, "", "y")
+    wizard._claude(wizard.Ask())
+    assert config(machine)["web"] is True and settings.web_allowed(machine.home)
 
 
 def test_claude_is_on_without_a_recorded_answer(machine):

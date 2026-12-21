@@ -36,6 +36,15 @@ def claude_allowed(home: str | Path) -> bool:
         return False
 
 
+def web_allowed(home: str | Path) -> bool:
+    """The chat may search the web and read pages only on an explicit yes (`"web": true`, asked in setup, default no): a query or an address
+    leaves this computer, and the model could put note text in it. Needs Claude on as well."""
+    try:
+        return claude_allowed(home) and load_settings(home).get("web", False) is True
+    except (OSError, ValueError):
+        return False
+
+
 def _union(*lists) -> list:
     return list(dict.fromkeys(x for xs in lists for x in xs))
 

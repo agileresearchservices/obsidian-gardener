@@ -18,6 +18,8 @@ user can understand over a clever one.
 - **Claude is on by default, off only by an explicit no** (`"claude": false` in `config.json`; a missing key means on; a config that cannot be
   read, or holds anything but true or false, counts as off): with it off no note is sent to the Anthropic API. With it on, any note can be.
   Without a credential nothing can be sent either way. Setup asks, defaults to yes, and records the answer.
+- **The web is off unless `"web": true`** (asked in setup, default no, and only with Claude on): then the chat may use Anthropic's web search and fetch tools, whose queries
+  and addresses leave this computer. Web results are untrusted data like notes (fenced, never an approval; a memory saved after browsing is flagged untrusted).
 - **Only what passes the rule is written** (`decisions.skip_reason`): an enabled action at or above its floor. Nobody is asked, so a new action
   needs a floor or a safety condition, and tests for it. The one exception is a change the person directs from the chat (`userwrite.py`:
   create, replace, delete): they see its exact diff and approve it, the approval (a hash of what was shown) is checked again under `vault_lock`,
