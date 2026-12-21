@@ -335,7 +335,9 @@ def reindex_paths_activity(vault_path: str, cfg: DriftConfig, sqlite_path: str, 
         if file is None or not rel.endswith(".md") or any(part in cfg.index_ignore_dirs for part in Path(rel).parts[:-1]) or not file.is_file():
             gone.append(rel)
             continue
-        notes.append(parse_note(rel, file.read_text(encoding="utf-8-sig", errors="replace")))
+        note = parse_note(rel, file.read_text(encoding="utf-8-sig", errors="replace"))
+        note.mtime = file.stat().st_mtime
+        notes.append(note)
     index = SqliteIndex(os.path.expanduser(sqlite_path), _embedder(ollama_url, embed_model))
     try:
         return {**index.index_paths(notes, gone), "embed_failed": index.embed_failed}

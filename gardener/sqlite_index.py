@@ -2,7 +2,7 @@
 chunk embeddings. Incremental: a note is re-indexed only when its content hash changes.
 Vectors are optional: without sqlite-vec or an embedder the index is FTS5-only."""
 from __future__ import annotations
-import hashlib, json, logging, re, sqlite3, struct, urllib.request
+import datetime, hashlib, json, logging, re, sqlite3, struct, urllib.request
 from typing import Callable
 from .models import Note
 
@@ -52,6 +52,23 @@ def content_hash(note: Note) -> str:
     return h.hexdigest()
 
 
+def note_dated(note: Note) -> float:
+    """When the note is from, as a Unix time: the frontmatter `updated`, `date` or `created` if one parses, else the file's modification
+    time, else 0 (unknown). Search uses it to prefer recent notes; it is not part of the content hash."""
+    for key in ("updated", "date", "created"):
+        v = note.frontmatter.get(key)
+        try:
+            if isinstance(v, datetime.datetime):
+                return (v if v.tzinfo else v.replace(tzinfo=datetime.timezone.utc)).timestamp()
+            if isinstance(v, datetime.date):
+                return datetime.datetime(v.year, v.month, v.day, tzinfo=datetime.timezone.utc).timestamp()
+            if isinstance(v, str) and re.match(r"\d{4}-\d{2}-\d{2}", v):
+                return datetime.datetime.fromisoformat(v[:10]).replace(tzinfo=datetime.timezone.utc).timestamp()
+        except (ValueError, OverflowError, OSError):
+            continue
+    return float(note.mtime or 0.0)
+
+
 def ollama_embedder(url: str, model: str, timeout: float = 120) -> Embedder:
     """Batch embeddings from a local Ollama (`/api/embed`)."""
     def embed(texts: list[str]) -> list[list[float]]:
@@ -73,6 +90,7 @@ class SqliteIndex:
         else:
             self.db = sqlite3.connect(path, timeout=30)  # wait for a competing writer instead of failing after the default 5 s
             self.db.execute("pragma journal_mode=wal")      # readers (planners) never block the indexer, or the other way round
+        self._dated: bool | None = None                 # whether notes has the `dated` column (an old index may not)
         self._passages: bool | None = None              # whether this index has the passages table (an old one may not)
         self.embed_failed = 0                           # notes whose embedding failed in this run (Ollama down)
         self.embed = embed
@@ -97,7 +115,7 @@ class SqliteIndex:
 
     def _init_schema(self) -> None:
         self.db.executescript("""
-            create table if not exists notes(path text primary key, title text, hash text);
+            create table if not exists notes(path text primary key, title text, hash text, dated real default 0);
             create table if not exists links(src text, dst text);
             create index if not exists links_dst on links(dst);
             create table if not exists chunks(id integer primary key, path text);
@@ -111,6 +129,9 @@ class SqliteIndex:
         if row and self.has_vec:
             self.dim = int(row[0])
             self._ensure_vec_table()
+        if not self.dated_enabled:
+            self.db.execute("alter table notes add column dated real default 0")   # an index made before search knew dates; filled as notes are seen
+            self._dated = True
         self._backfill_passages()
 
     def _backfill_passages(self) -> None:
@@ -129,6 +150,19 @@ class SqliteIndex:
                 self.db.executemany("insert into passages values (?,?,?,?,?)", [(i, path, s, e, t) for i, (s, e, t) in zip(ids, spans)])
         self.db.execute("insert or replace into meta values ('passages_v', ?)", (PASSAGES_VERSION,))
         self.db.commit()
+
+    @property
+    def dated_enabled(self) -> bool:
+        """False on an index that no writer has upgraded yet: search then treats every note's date as unknown."""
+        if self._dated is None:
+            self._dated = any(r[1] == "dated" for r in self.db.execute("pragma table_info(notes)"))
+        return self._dated
+
+    def dates(self) -> dict[str, float]:
+        """path -> Unix time of the note (see `note_dated`); 0 or absent = unknown."""
+        if not self.dated_enabled:
+            return {}
+        return dict(self.db.execute("select path, dated from notes"))
 
     @property
     def passages_enabled(self) -> bool:
@@ -154,16 +188,16 @@ class SqliteIndex:
     def index_notes(self, notes: list[Note], on_progress=None) -> dict[str, int]:
         """Sync the index to `notes`: add/update changed, delete vanished. Returns counts. Commits per note, so a run that is
         interrupted keeps what it already indexed; `on_progress()` is called after each (the activity heartbeats with it)."""
-        known = dict(self.db.execute("select path, hash from notes"))
+        known = {p: (h, d) for p, h, d in self.db.execute("select path, hash, dated from notes")}
         return self._sync(notes, set(known) - {n.path for n in notes}, known, on_progress)
 
     def index_paths(self, notes: list[Note], removed: list[str] = ()) -> dict[str, int]:
         """Bring only these notes up to date and drop the `removed` paths: what is left of the index is not looked at. For right
         after a write, so that search shows the change without waiting for the next run."""
-        known = dict(self.db.execute("select path, hash from notes"))
+        known = {p: (h, d) for p, h, d in self.db.execute("select path, hash, dated from notes")}
         return self._sync(notes, {p for p in removed if p in known}, known, None)
 
-    def _sync(self, notes: list[Note], gone: set[str], known: dict[str, str], on_progress) -> dict[str, int]:
+    def _sync(self, notes: list[Note], gone: set[str], known: dict[str, tuple[str, float]], on_progress) -> dict[str, int]:
         stats = {"indexed": 0, "unchanged": 0, "deleted": 0}
         for path in gone:
             self._delete(path)
@@ -171,12 +205,16 @@ class SqliteIndex:
         self.db.commit()
         changed = bool(stats["deleted"])
         for n in notes:
-            h = content_hash(n)
-            if known.get(n.path) == h:
+            h, dated = content_hash(n), note_dated(n)
+            old = known.get(n.path)
+            if old and old[0] == h:
+                if abs((old[1] or 0.0) - dated) > 1:   # only the date moved (touched, or an index from before dates): no re-embedding
+                    self.db.execute("update notes set dated=? where path=?", (dated, n.path))
+                    self.db.commit()
                 stats["unchanged"] += 1
                 continue
             self._delete(n.path)
-            self._insert(n, h)
+            self._insert(n, h, dated)
             self.db.commit()
             stats["indexed"] += 1
             changed = True
@@ -212,8 +250,8 @@ class SqliteIndex:
         self.db.execute("delete from links where src=?", (path,))
         self.db.execute("delete from notes where path=?", (path,))
 
-    def _insert(self, n: Note, h: str) -> None:
-        self.db.execute("insert into notes values (?,?,?)", (n.path, n.title, h))
+    def _insert(self, n: Note, h: str, dated: float = 0.0) -> None:
+        self.db.execute("insert into notes(path, title, hash, dated) values (?,?,?,?)", (n.path, n.title, h, dated))
         self.db.execute("insert into fts(path,title,tags,body) values (?,?,?,?)", (n.path, n.title, " ".join(n.tags), n.body))
         self.db.executemany("insert into links values (?,?)", [(n.path, t) for t in n.links])
         spans = chunk_spans(n.body)
