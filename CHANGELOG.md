@@ -30,6 +30,7 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 - Runs have a summary and a current step in the Temporal UI.
 
 ### Changed
+- Chat: the Talk button is gone (it needed a browser feature most do not have and sent audio to Google in Chrome; use macOS Dictation or Wispr), and Stop shows only while a reply is being written or spoken.
 - **Claude is on by default.** A `config.json` with no `claude` key now means on; `"claude": false` (setup's "no") turns it off, and a config that cannot be read counts as off. Setup still asks, defaults to yes and records the answer. Nothing is sent without a working sign-in or key.
 - After the Mac sleeps, schedules make up only runs missed in the last hour.
 
