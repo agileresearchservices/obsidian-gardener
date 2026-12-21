@@ -153,3 +153,10 @@ def test_the_eval_command_prints_scores_and_no_note_text(tmp_path, capsys, monke
     assert evalset.main(["--home", str(home)]) == 0
     out = capsys.readouterr().out
     assert "recall@5 1.000" in out and "swordfish" not in out and "keyword" in out
+
+
+def test_a_question_keeps_its_answer_when_the_note_is_moved(tmp_path):
+    vault(tmp_path, {"Archive/Budget plan.md": ("quarterly budget plan", 5)})
+    idx = index_of(tmp_path, tmp_path / "i.db")
+    r = evalset.evaluate(idx, [Case("q", "budget plan", ["Articles/Budget plan.md"], status="confirmed")], None)
+    assert r["recall@5"] == 1 and not r["missed"]

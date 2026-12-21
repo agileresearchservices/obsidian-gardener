@@ -5,6 +5,7 @@ All notable changes are recorded here, in the format of [Keep a Changelog](https
 
 ## [Unreleased]
 ### Added
+- `search_notes` (MCP) reorders its best 20 hits with a small Claude model, which only returns scores; if it fails or Claude is off, the search order stands. `gardener eval --rerank` measures it; questions now match on the note's file name, so moved notes stay answers.
 - `gardener eval` scores search (recall@5/@10, MRR, nDCG@10) on questions you confirmed, on a copy of the index, and `--sweep` tunes recency and link-neighbour weights with a held-out quarter. The weights are built in and off until the evaluation shows a gain; the index now stores each note's date.
 - Search hits show the passage that matched by meaning (`passage` in `gardener query --json` and the `search_notes` MCP tool), also for meaning-only hits, which had no snippet before. An index made earlier is upgraded in place by its next writer.
 - `reindex_paths_activity` brings the search index up to date for just the notes a write touched (nothing calls it yet; the chat will).

@@ -137,10 +137,11 @@ def _linked_to_top(index: SqliteIndex, ranked: list[str]) -> set[str]:
 
 
 def search(index: SqliteIndex, query: str, limit: int = 10, embed=None, tags: list[str] = (), folder: str = "",
-           marks: tuple[str, str] = ("[", "]"), weights: Weights = DEFAULT_WEIGHTS, now: float | None = None) -> tuple[list[Hit], str]:
+           marks: tuple[str, str] = ("[", "]"), weights: Weights = DEFAULT_WEIGHTS, now: float | None = None, rerank=None) -> tuple[list[Hit], str]:
     """(hits, mode). mode is "hybrid", or "keyword: <why it fell back>". `tags`: only notes carrying all of them;
-    `folder`: only notes in that top-level folder ("." = the vault root). `weights`: recency and link signals on top of the fusion."""
-    pool = limit * 2
+    `folder`: only notes in that top-level folder ("." = the vault root). `weights`: recency and link signals on top of the fusion.
+    `rerank`: a callable (query, hits) -> hits (see rerank.Reranker) that reorders the best hits; it must return the same hits."""
+    pool = max(limit * 2, 20) if rerank else limit * 2   # the reranker looks at the best 20
     allowed = tagged_paths(index, list(tags))
     in_folder = folder_paths(index, folder)
     if in_folder is not None:
@@ -176,12 +177,15 @@ def search(index: SqliteIndex, query: str, limit: int = 10, embed=None, tags: li
                 if p in score and dated > 0:
                     score[p] *= 1 + weights.recency * 0.5 ** (max(0.0, now - dated) / 86400 / max(weights.half_life_days, 1.0))
     ranked = sorted(score, key=lambda p: (-score[p], p))
-    passages = {p: index.passage_text(chunk_of[p])[:1200] for p in ranked[:limit] if p in chunk_of}
+    shown = ranked[:max(limit, 20)] if rerank else ranked[:limit]
+    passages = {p: index.passage_text(chunk_of[p])[:1200] for p in shown if p in chunk_of}
     titles = dict(index.db.execute("select path, title from notes"))
     top = max(score.values(), default=1.0)
     hits = [Hit(p, titles.get(p, p), round(score[p] / top, 3), "both" if len(via[p]) == 2 else next(iter(via[p])),
-                snippets.get(p) or _brief(passages.get(p, "")), passages.get(p, "")) for p in ranked[:limit]]
-    return hits, mode
+                snippets.get(p) or _brief(passages.get(p, "")), passages.get(p, "")) for p in shown]
+    if rerank:
+        hits = rerank(query, hits)
+    return hits[:limit], mode
 
 
 def main(argv: list[str] | None = None) -> int:

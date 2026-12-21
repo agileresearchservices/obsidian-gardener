@@ -55,6 +55,12 @@ def split(cases: list[Case]) -> tuple[list[Case], list[Case]]:
     return [c for c in cases if not is_held_out(c)], [c for c in cases if is_held_out(c)]
 
 
+def stem(path: str) -> str:
+    """The note's file name without folder or .md. Questions are matched on it, because the gardener moves notes between folders on purpose
+    and a question must keep its answer when that happens."""
+    return path.rsplit("/", 1)[-1].removesuffix(".md").casefold()
+
+
 def metrics(ranked: list[str], expected: list[str]) -> dict[str, float]:
     want = set(expected)
     first = next((i for i, p in enumerate(ranked, 1) if p in want), 0)
@@ -76,13 +82,15 @@ class CachedEmbed:
         return [self.cache[t] for t in texts]
 
 
-def evaluate(index: SqliteIndex, cases: list[Case], embed, weights: Weights = DEFAULT_WEIGHTS, now: float | None = None) -> dict:
+def evaluate(index: SqliteIndex, cases: list[Case], embed, weights: Weights = DEFAULT_WEIGHTS, now: float | None = None, rerank=None) -> dict:
     """Mean of each metric over `cases`, plus the ids of the cases whose expected notes did not all come back in the top 10."""
     rows, missed, modes = [], [], set()
     for c in cases:
-        hits, mode = search(index, c.query, 10, embed, c.tags, c.folder, weights=weights, now=now)
+        hits, mode = search(index, c.query, 10, embed, c.tags, c.folder, weights=weights, now=now, rerank=rerank)
         modes.add(mode)
-        m = metrics([h.path for h in hits], c.expected)
+        if rerank is not None and getattr(rerank, "failed", ""):
+            modes.add(f"rerank fell back ({rerank.failed})")
+        m = metrics([stem(h.path) for h in hits], [stem(e) for e in c.expected])
         rows.append(m)
         if m["recall@10"] < 1:
             missed.append(c.id)
@@ -126,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--queries", help="the questions file (default: <home>/eval/queries.jsonl)")
     ap.add_argument("--sweep", action="store_true", help="try recency and link weights on the dev questions, report the held-out ones")
     ap.add_argument("--include-proposed", action="store_true", help="also count questions you have not confirmed yet")
+    ap.add_argument("--rerank", action="store_true", help="also score with the Claude reranker (sends each question and its top passages to Claude)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--ollama-url", default="http://localhost:11434")
     ap.add_argument("--embed-model", default="nomic-embed-text")
@@ -148,6 +157,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             embed = CachedEmbed(ollama_embedder(a.ollama_url, a.embed_model, timeout=15))
             out = {"now": evaluate(index, cases, embed), "dev": evaluate(index, dev, embed), "held_out": evaluate(index, held, embed)}
+            if a.rerank:
+                from .rerank import Reranker
+                out["reranked"] = evaluate(index, cases, embed, rerank=Reranker())
             if a.sweep:
                 out["sweep"] = sweep(index, dev, held, embed)
         finally:
@@ -155,8 +167,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.json:
         print(json.dumps(out, indent=1))
         return 0
-    for label in ("now", "dev", "held_out"):
-        print(_line(label, out[label]))
+    for label in ("now", "reranked", "dev", "held_out"):
+        if label in out:
+            print(_line(label, out[label]))
     if out["now"]["modes"] != ["hybrid"]:
         print("note: " + "; ".join(out["now"]["modes"]) + " (meaning-based search was not used)")
     if out["now"]["missed"]:

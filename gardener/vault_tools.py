@@ -10,6 +10,7 @@ from . import paths
 from .frontmatter import normalize_tag
 from .paths_guard import safe_path
 from .query import browse, search
+from .rerank import Reranker
 from .settings import claude_allowed, load_settings
 from .sqlite_index import SqliteIndex, ollama_embedder
 
@@ -23,6 +24,7 @@ class ToolError(Exception):
 class Vault:
     def __init__(self, home: str | Path | None = None) -> None:
         self.home = Path(home or paths.home()).expanduser()
+        self.rerank = Reranker()   # reorders the best hits with a small Claude model; on any failure the search order stands
 
     def _open(self) -> tuple[SqliteIndex, str]:
         if not claude_allowed(self.home):
@@ -43,7 +45,7 @@ class Vault:
             embed = ollama_embedder(conf.get("ollama_url", "http://localhost:11434"), conf.get("embed_model", "nomic-embed-text"), timeout=15)
             limit = max(1, min(int(limit), 50))
             if query.strip():
-                hits, mode = search(index, query, limit, embed, tags or [], folder, marks=("**", "**"))
+                hits, mode = search(index, query, limit, embed, tags or [], folder, marks=("**", "**"), rerank=self.rerank)
             else:
                 hits, mode = browse(index, tags or [], folder)[:limit], "browse"
             tag_of = dict(index.db.execute("select path, tags from fts"))
