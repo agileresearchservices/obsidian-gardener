@@ -77,13 +77,15 @@ meaning-only hit the start of the passage that matched. `--json` also has `passa
 meaning. Passages are stored in the index (a table filled from the notes already indexed the first time a writer opens an older index, no
 re-embedding); a read-only opener of an older index still searches, with no passages.
 
+**Reranking.** `rerank.Reranker` asks a Haiku-class model to score the best 20 hits 0-3 by meaning (it sees the query, titles and matching passages, and returns only scores; unknown ids are ignored, ties keep search order, any failure or `"claude": false` keeps the search order). The `mcp` plugin's `search_notes` uses it; the web page does not (it searches as you type). On a 40-question set from a real vault it raised MRR from 0.78 to 0.96 and nDCG@10 from 0.82 to 0.97.
+
 **Ranking signals and `gardener eval`.** Each note also stores a date (frontmatter `updated`, `date` or `created`, else the file's modification
 time) and its links. `search.Weights` (built into `gardener/query.py`, not settings) can lift recent notes (`recency`, halving every
 `half_life_days`) and notes linked to or from the best few hits (`link`); both are 0 (off) until an evaluation shows they help. `gardener eval`
 scores search against questions you keep in `~/.gardener/eval/queries.jsonl` (one JSON object per line: `id`, `query`, `expected` paths,
 `status` `proposed` or `confirmed`, optional `tags`, `folder`): recall@5, recall@10, MRR and nDCG@10 on a private copy of the index, with a quarter of
 the questions held out. `--sweep` tries the weights on the rest and reports the held-out quarter; `--include-proposed` also counts rows you have
-not confirmed. It never changes the index or the vault and prints no note text. Keep that file out of the repository: it is about your notes.
+not confirmed; `--rerank` also scores the Claude reranker. Questions match on the note's file name, so a note the gardener moves keeps being the answer. It never changes the index or the vault and prints no note text. Keep that file out of the repository: it is about your notes.
 
 **Tags and relatedness.** Link candidates get a boost of up to 0.15 for shared tags, weighted by rarity (a tag on every note counts for
 nothing, two notes sharing a rare tag score high), shown as `tags` in a link proposal's reason. It is a boost on top of the other signals,

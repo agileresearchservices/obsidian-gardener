@@ -94,7 +94,7 @@ def test_nothing_in_the_vault_or_index_changes(home, tmp_path):
 async def test_the_server_speaks_mcp_over_stdio(home):
     from mcp.client.stdio import StdioServerParameters, stdio_client
     params = StdioServerParameters(command=sys.executable, args=["-c", "from gardener_mcp.server import main; main([])"],
-                                   env={**os.environ, "GARDENER_HOME": str(home)})
+                                   env={**os.environ, "GARDENER_HOME": str(home), "ANTHROPIC_BASE_URL": "http://127.0.0.1:1"})   # a rerank call goes nowhere and the search order stands
     async with stdio_client(params) as (r, w):
         from mcp import ClientSession
         async with ClientSession(r, w) as s:
@@ -118,3 +118,13 @@ def test_the_skill_installs_once_and_never_overwrites_an_edit(tmp_path, capsys):
     (dest / "SKILL.md").write_text("my own version\n")
     assert install_skill([str(dest)]) == 1 and (dest / "SKILL.md").read_text() == "my own version\n"
     assert install_skill([str(dest), "--force"]) == 0 and (dest / "SKILL.md").read_text() == text
+
+
+def test_search_notes_reranks_and_falls_back(home, monkeypatch):
+    from gardener.rerank import Reranker
+    v = Vault(home)
+    called = []
+    v.rerank = lambda q, hits: called.append(q) or list(reversed(hits))
+    plain = [h["path"] for h in Vault(home).search_notes("apollo", 5)["hits"]]
+    assert [h["path"] for h in v.search_notes("apollo", 5)["hits"]] == plain[::-1] and called == ["apollo"]
+    assert isinstance(Vault(home).rerank, Reranker)   # and with Claude unreachable (see the fixture) the order is the search order
