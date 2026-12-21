@@ -1,7 +1,7 @@
 # Connector look-ups (design note, from a spike on 2026-12-21)
 
 Goal: let the chat (and later a morning briefing) look things up in the person's Google Calendar, Slack and email, as a Temporal activity, without Gardener
-holding any of those credentials. Nothing here is built yet; this records what a spike proved and the rules any implementation must follow.
+holding any of those credentials. Calendar (read-only) is built (`gardener/connectors.py`, the chat's `look_up_calendar` tool, setting `"calendar": true`); Slack, email and the briefing are not. This records what a spike proved and the rules any implementation must follow.
 
 ## What was tried
 
@@ -40,5 +40,5 @@ Claude Code, run headless (`claude -p`) from a plain process, using the claude.a
 
 ## Not yet checked
 
-- Running it from the launchd worker (a background service in the person's login session) rather than a terminal: keychain access there must be confirmed before building on it.
+- (Checked since: run as a launchd job in the login session, with only PATH, HOME and USER, it read the calendar fine.)
 - Slack and Gmail look-ups, rate limits, and how often a connector's sign-in expires ("Needs authentication" in `claude mcp list`).
