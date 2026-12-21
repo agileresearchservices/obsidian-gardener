@@ -5,7 +5,7 @@ Gardener edits a folder of your notes, so it is built to be conservative.
 **What changes your vault.** Gardener changes notes without asking. A rule in code (`gardener/decisions.py`) decides: an enabled action, at or above
 its confidence floor and passing its safety condition. A model never applies anything or decides what passes: it proposes (link choices and addendum text), and a rule in code decides. Every apply is preceded and
 followed by a git snapshot (kept outside the vault, in `~/.gardener/snapshots.git`), `gardener undo` reverses a batch, and what you undo is not done
-again. `--preview`, or `"automation": "off"` in `config.json`, writes nothing.
+again. `--preview`, or `"automation": "off"` in `config.json`, writes nothing. The one change that no rule decides is one you direct from the chat (once it exists): you see the exact diff, your approval is a hash of what you saw and is checked again at write time against the file as it is then (a note edited since, or a proposal altered after you saw it, is refused), a delete moves the note to `.trash/`, and it is snapshotted like any batch. Anything that can reach the chat server could ask for a change, but none is written without that approval.
 
 **Model-written text enters your notes unread.** `propagate` writes a sentence or two composed by Claude into older notes. A model reads note text,
 so a note can contain instructions that try to steer what it writes (prompt injection), and the result can simply be wrong. Before it is written the
