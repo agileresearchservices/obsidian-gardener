@@ -45,6 +45,15 @@ def web_allowed(home: str | Path) -> bool:
         return False
 
 
+def calendar_allowed(home: str | Path) -> bool:
+    """The chat may look at the person's Google Calendar (read-only, through Claude Code) only on an explicit yes (`"calendar": true`, asked in
+    setup, default no): the dates asked for and the events that come back pass through Anthropic. Needs Claude on as well."""
+    try:
+        return claude_allowed(home) and load_settings(home).get("calendar", False) is True
+    except (OSError, ValueError):
+        return False
+
+
 def _union(*lists) -> list:
     return list(dict.fromkeys(x for xs in lists for x in xs))
 
