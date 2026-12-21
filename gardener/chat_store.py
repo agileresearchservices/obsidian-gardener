@@ -2,7 +2,7 @@
 `<home>/chat/<id>.proposals/<approval>.json` (a staged change and its diff, for the page to show). Plain files, owner only: note text the
 model read stays here and never enters Temporal's history. Only activities write them."""
 from __future__ import annotations
-import json, os, re, time
+import json, os, re, shutil, time
 from pathlib import Path
 
 ID = re.compile(r"^chat-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
@@ -122,3 +122,18 @@ def conversations(home: str | Path, limit: int = 50) -> list[dict]:
                 break
         out.append({"id": f.stem, "title": title or "(empty)", "updated": f.stat().st_mtime})
     return sorted(out, key=lambda c: -c["updated"])[:limit]
+
+
+def prune(home: str | Path, days: int = 90, apply: bool = False, now: float | None = None) -> list[str]:
+    """Conversations not touched for `days` days: their transcript and staged diffs. Returns their ids; deletes them only with `apply`
+    (the default shows what would go). Nothing here touches the vault; a conversation's workflow, if still alive, ends by itself when idle."""
+    cutoff = (time.time() if now is None else now) - days * 86400
+    gone = []
+    for f in chat_dir(home).glob("chat-*.jsonl"):
+        if not ID.match(f.stem) or f.stat().st_mtime > cutoff:
+            continue
+        gone.append(f.stem)
+        if apply:
+            shutil.rmtree(f.with_suffix(".proposals"), ignore_errors=True)
+            f.unlink(missing_ok=True)
+    return sorted(gone)
