@@ -9,6 +9,7 @@ from temporalio.worker import Worker
 from gardener import chat_store, undo
 from gardener import worker as gw
 from gardener.chat_flow import ChatInput, ChatWorkflow, Decide, SendMessage
+from gardener.reminder_flow import ReminderWorkflow
 from gardener.llm import ClaudeNotEnabled
 from gardener.sqlite_index import SqliteIndex
 from gardener.vault import scan_vault
@@ -101,7 +102,7 @@ async def chatting(home, model, **overrides):
     vault = json.loads((home / "config.json").read_text())["vault"]
     inp = ChatInput(convo, vault, str(home), sqlite_path=str(home / "index.db"), **overrides)
     async with env:
-        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ChatWorkflow], activities=gw.READ), \
+        async with Worker(env.client, task_queue=SLOW_QUEUE, workflows=[ChatWorkflow, ReminderWorkflow], activities=gw.READ), \
                    Worker(env.client, task_queue=WRITE_QUEUE, activities=gw.WRITE), Worker(env.client, task_queue=LLM_QUEUE, activities=gw.LLM):
             handle = await env.client.start_workflow(ChatWorkflow.run, inp, id=convo, task_queue=SLOW_QUEUE)
             try:
@@ -266,3 +267,32 @@ async def test_the_web_is_offered_only_on_an_explicit_yes_and_its_blocks_are_rep
         assert s.last_error == "" and len(on.sent) == 2                                                    # pause_turn carried on
         (home / "config.json").write_text(json.dumps({**conf, "web": True, "claude": False}))
         assert not __import__("gardener.settings", fromlist=["x"]).web_allowed(home)                       # never without Claude
+
+
+async def test_a_reminder_is_a_durable_timer_that_outlives_the_turn_and_can_be_cancelled(home, monkeypatch):
+    import datetime as dt
+    from gardener import reminder_flow
+    told = []
+    monkeypatch.setattr(reminder_flow, "notify", told.append)
+    when = (dt.datetime.now() + dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+    soon = use("set_reminder", at=when, text="send the report")
+    later = use("set_reminder", at=when, text="never mind")
+    model = Script(reply(soon), reply(use("list_reminders")), reply(text("Set.")),
+                   reply(later), reply(text("Set.")),
+                   reply(use("set_reminder", at="2020-01-01T09:00", text="past"), use("set_reminder", at=when, text="x" * 500)), reply(text("no")))
+    async with chatting(home, model) as (h, inp, env):
+        await say(h, "remind me tomorrow")
+        msgs = chat_store.load(home, inp.convo_id)
+        rid = json.loads(json.dumps(msgs[2]["content"][0]["content"])).split()[1]
+        assert rid.startswith("reminder-") and "send the report" in msgs[2]["content"][0]["content"] and msgs[4]["content"][0]["content"] in ("The list of reminders cannot be read right now.", "")  # this test server cannot list
+        assert "Current local time" in model.sent[0]["system"]
+        await say(h, "another")
+        rid2 = chat_store.load(home, inp.convo_id)[-2]["content"][0]["content"].split()[1]
+        await say(h, "bad ones")
+        bad = chat_store.load(home, inp.convo_id)[-2]["content"]
+        assert [b["is_error"] for b in bad] == [True, True] and "passed" in bad[0]["content"] and "1 to 200" in bad[1]["content"]
+        await env.client.get_workflow_handle(rid2).cancel()
+        assert await env.client.get_workflow_handle(rid2).result() == "cancelled" and told == []
+        await env.sleep(dt.timedelta(days=2))                                         # the test server skips time: the first reminder is due
+        assert await env.client.get_workflow_handle(rid).result() == "fired" and told == ["send the report"]
+        assert any(m["content"] == "[Gardener] Reminder: send the report" for m in chat_store.load(home, inp.convo_id) if isinstance(m["content"], str))
