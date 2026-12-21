@@ -153,7 +153,8 @@ def _undo(vault: str, git_dir: str, sha: str, apply: bool, state_path: str = "")
         if state_path:   # still under the lock, so a run waiting to apply sees it and does not redo what was just undone
             store = DecisionStore(state_path)
             try:
-                if not store.record_undone(_subject(git_dir, before), [path for path, _ in plan]):
+                label = _subject(git_dir, before)
+                if not store.record_undone(label, [path for path, _ in plan]) and "[chat-" not in label:   # a chat change was never a proposal: nothing to remember
                     lines.append("note: there is no record of what this batch was (applied by an earlier version), so it may be applied again")
             finally:
                 store.close()

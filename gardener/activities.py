@@ -20,6 +20,7 @@ from .search import make_searcher
 from .sqlite_index import SqliteIndex, ollama_embedder
 from .llm import (new_client, DEFAULT_MODEL, BatchHandle, apply_verdicts, batch_status, cancel_batch, fetch_batch_verdicts,
                   submit_link_batch, VerdictCache, merge, partition, remember)
+from .userwrite import UserChange, apply_user_change, check_batch
 from .vault import parse_note, scan_vault
 
 log = logging.getLogger(__name__)
@@ -203,6 +204,33 @@ def apply_snapshotted_batch_activity(git_dir: str, vault_path: str, batch_number
                 return out
             finally:
                 store.close()
+        finally:
+            snapshot_or_zip(git_dir, vault_path, after)
+
+
+@activity.defn
+@offload
+def apply_user_changes_activity(git_dir: str, vault_path: str, label: str, number: int, changes: list[UserChange]) -> dict[str, str]:
+    """Changes a person approved in the chat (see userwrite): "before" snapshot, the changes, "after" snapshot, all under the vault lock, so the
+    set can be undone by itself (`gardener undo`). One result per path. Nothing is recorded in the decision store: a chat change is not a
+    proposal the rule made, so undoing it never keeps a later automatic proposal from being made."""
+    before, after = f"before batch {number} [{label}]", f"after batch {number} [{label}]"
+    with heartbeating(), vault_lock(git_dir, stop_if_abandoned):
+        stop_if_abandoned()
+        if head_label(git_dir, vault_path) not in (before, after):
+            snapshot_or_zip(git_dir, vault_path, before)
+        try:
+            out = check_batch(changes)
+            for ch in changes:
+                heartbeat(ch.path)
+                if ch.path in out:
+                    continue
+                try:
+                    out[ch.path] = apply_user_change(vault_path, ch)
+                except Exception as e:  # noqa: BLE001 - the rest still applies and the "after" snapshot is still taken
+                    activity.logger.exception("applying a change to %s failed", ch.path)
+                    out[ch.path] = f"skipped:error:{type(e).__name__}"
+            return out
         finally:
             snapshot_or_zip(git_dir, vault_path, after)
 

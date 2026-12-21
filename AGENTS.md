@@ -19,7 +19,9 @@ user can understand over a clever one.
   read, or holds anything but true or false, counts as off): with it off no note is sent to the Anthropic API. With it on, any note can be.
   Without a credential nothing can be sent either way. Setup asks, defaults to yes, and records the answer.
 - **Only what passes the rule is written** (`decisions.skip_reason`): an enabled action at or above its floor. Nobody is asked, so a new action
-  needs a floor or a safety condition, and tests for it.
+  needs a floor or a safety condition, and tests for it. The one exception is a change the person directs from the chat (`userwrite.py`:
+  create, replace, delete): they see its exact diff and approve it, the approval (a hash of what was shown) is checked again under `vault_lock`,
+  and it is never applied by anything else. Chat changes are not proposals: they record nothing in the decision store.
 - **An import never makes a second note** for an item already in the vault, wherever it is: checked when listing and again when
   writing (`importing.in_vault`), so it holds after a reinstall with no history.
 - **What a user undoes is never redone**, and a change is made once: a hand revert sticks too (addenda: see docs/reference.md).

@@ -12,7 +12,7 @@ READ = [a.resolve_input_activity, a.plan_reorg_activity, a.plan_links_activity, 
         a.plan_tags_activity, a.detect_changes_activity, a.mark_seen_activity, a.filter_rejected_activity, a.record_skipped_activity,
         a.log_would_apply_activity, a.record_applied_activity, a.record_event_activity, a.log_run_activity]
 LLM = [a.plan_propagation_activity, a.submit_judge_batch_activity, a.judge_batch_status_activity, a.cancel_judge_batch_activity, a.collect_judge_batch_activity]
-WRITE = [a.conflicts_activity, a.apply_snapshotted_batch_activity, a.settle_activity]
+WRITE = [a.conflicts_activity, a.apply_snapshotted_batch_activity, a.apply_user_changes_activity, a.settle_activity]
 
 
 def log_to_console() -> None:
